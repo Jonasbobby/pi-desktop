@@ -47,3 +47,7 @@ npm test
 ```
 
 Das Setup erstellt die beiden Windows-Verknüpfungen und kopiert den Launcher nach `~/.pi/agent/extensions/pi-desktop.ts`. `npm test` prüft das RPC-Protokoll sowie den Start mit der installierten Pi-Version ohne Modellanfrage. `npm start` öffnet das Fenster direkt.
+
+## Lizenz
+
+Pi Desktop steht unter der [MIT-Lizenz](LICENSE). Pi selbst und die Drittanbieter-Abhängigkeiten haben ihre eigenen Lizenzen.

@@ -3,6 +3,7 @@
   "productName": "Pi Desktop",
   "version": "1.2.0",
   "private": true,
+  "license": "MIT",
   "main": "main.cjs",
   "scripts": {
     "start": "electron .",
