@@ -24,7 +24,10 @@ function usageHeaders(headers, status) {
   const windows = ['primary', 'secondary'].flatMap((key, index) => {
     const used = number(`x-codex-${key}-used-percent`, 100);
     if (used === undefined) return [];
-    return [{ label: `Kontingent ${index + 1}`, used, minutes: number(`x-codex-${key}-window-minutes`, 100000), resetsAt: number(`x-codex-${key}-reset-at`, 1e11) }];
+    return [{
+      label: `Kontingent ${index + 1}`, used, minutes: number(`x-codex-${key}-window-minutes`, 100000),
+      resetsAt: number(`x-codex-${key}-reset-at`, 1e11), resetAfter: number(`x-codex-${key}-reset-after-seconds`, 31 * 86400),
+    }];
   });
   if (!counters.length && !windows.length && status !== 429) return null;
   return { counters, windows, limited: status === 429, retryAfter: status === 429 ? number('retry-after', 86400) : undefined };

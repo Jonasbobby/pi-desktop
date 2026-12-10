@@ -28,7 +28,7 @@ Mit **+**, **Strg+V** oder per **Drag-and-drop in den Chat** kannst du bis zu vi
 
 Unter **⚙ Einstellungen → Akzentfarbe** kannst du Lila, Grün, Blau oder Weiß wählen. Der dunkle Hintergrund bleibt unverändert. Die Auswahl bleibt beim Neustart erhalten.
 
-**Nutzung** neben der Modellauswahl zeigt die Tokens, den geschätzten Kontextverbrauch, das Modelllimit pro Antwort und die geschätzten API-Kosten dieses Chats. Wenn Pi beim Arbeiten Limit-Angaben vom Anbieter erhält, zeigt die App auch diese mit Zeitstempel an. Nicht gemeldete Abo-Kontingente werden nicht geschätzt; manche Anbieter und Verbindungsarten liefern keine Angaben.
+**Nutzung** neben der Modellauswahl zeigt die Tokens, den geschätzten Kontextverbrauch, das Modelllimit pro Antwort und die geschätzten API-Kosten dieses Chats. Links neben **Nutzung** steht, wie viel vom zuletzt gemeldeten Abo-Kontingent genutzt ist. Meldet der Anbieter mehrere Zeitfenster, zeigt die App deren Prozentwerte getrennt. Im Nutzungsfenster läuft ein Countdown, wenn der Anbieter einen Reset meldet. Bis zur nächsten Meldung steht nach Ablauf `– %` statt eines geschätzten neuen Werts. Manche Anbieter und Verbindungsarten liefern keine Kontingentdaten.
 
 ## Pi-Befehle
 

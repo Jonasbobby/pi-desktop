@@ -73,6 +73,7 @@ function renderModels() {
   const row = model => ({ label: model.name, detail: `${model.provider}/${model.id}` });
   const fallback = currentModel ? row(currentModel) : { label: models.length ? 'Modell auswählen' : 'Kein Modell verfügbar' };
   modelPicker.set(models.map((model, i) => ({ id: i, ...row(model) })), index, fallback);
+  renderQuota();
 }
 function hideCommands() {
   commandMenu.hidden = true;
@@ -508,17 +509,61 @@ const usageNumber = new Intl.NumberFormat('de-DE', { maximumFractionDigits: 2 })
 const usageCost = new Intl.NumberFormat('de-DE', { style: 'currency', currency: 'USD', maximumFractionDigits: 6 });
 const formatCount = value => Number.isFinite(value) ? usageNumber.format(value) : '–';
 let usageRead = 0;
-function usageRow(list, label, value) { list.append(mk('dt', '', label), mk('dd', '', value)); }
-function resetHint(reset) {
-  if (!reset) return '';
-  if (/^\d+$/.test(reset)) return ` · Reset nach ${reset} s`;
-  if (/^\d{4}-/.test(reset)) return ` · Reset ${new Date(reset).toLocaleString('de-DE')}`;
-  return ` · Reset nach ${reset}`;
+const quotaReports = new Map(), usageClocks = [];
+function recordQuota(provider, report) {
+  if (!provider || !report || quotaReports.get(provider)?.timestamp > report.timestamp) return;
+  quotaReports.set(provider, report);
+  renderQuota();
 }
+function renderQuota(now = Date.now()) {
+  const chip = $('quota-used');
+  const report = quotaReports.get(currentModel?.provider);
+  const windows = report?.windows || [];
+  const items = windows.map(period => {
+    const deadline = usageTiming.quotaDeadline(period, period.observedAt ?? report.timestamp);
+    const expired = Number.isFinite(deadline) && deadline <= now;
+    return { label: period.label, value: expired ? '– %' : `${formatCount(period.used)} %`, expired };
+  });
+  const text = items.map(item => item.value).join(' · ') || '– %';
+  const detail = items.map(item => `${item.label}: ${item.expired ? usageTiming.stale : `${item.value} genutzt`}`).join(' · ') || 'Kein Kontingent gemeldet';
+  if (chip.textContent !== text) chip.textContent = text;
+  if (chip.title !== detail) {
+    chip.title = detail;
+    chip.setAttribute('aria-label', detail);
+  }
+  chip.toggleAttribute('data-unavailable', !items.some(item => !item.expired));
+}
+function usageRow(list, label, value) {
+  const detail = mk('dd');
+  detail.append(value);
+  list.append(mk('dt', '', label), detail);
+}
+function timedUsage(list, label, value, deadline) {
+  if (!Number.isFinite(deadline)) return usageRow(list, label, value);
+  const text = mk('span'), clock = mk('span', 'usage-countdown');
+  clock.title = new Date(deadline).toLocaleString('de-DE');
+  const content = mk('span');
+  content.append(text, clock);
+  usageRow(list, label, content);
+  usageClocks.push(now => {
+    const prefix = `${now >= deadline ? 'Zuletzt: ' : ''}${value}`;
+    const suffix = ` · ${usageTiming.countdown(deadline, now)}`;
+    if (text.textContent !== prefix) text.textContent = prefix;
+    if (clock.textContent !== suffix) clock.textContent = suffix;
+  });
+}
+function updateUsageClocks() {
+  const now = Date.now();
+  if (quotaReports.size) renderQuota(now);
+  if (usageDialog.open) for (const update of usageClocks) update(now);
+}
+setInterval(updateUsageClocks, 1000);
+document.addEventListener('visibilitychange', updateUsageClocks);
 function showUsage(info) {
   const chatStats = $('usage-chat'), limitStats = $('usage-limits');
   chatStats.replaceChildren();
   limitStats.replaceChildren();
+  usageClocks.length = 0;
   if (!info) { $('usage-status').textContent = 'Noch keine Nutzungsdaten verfügbar.'; return; }
   $('usage-status').textContent = [info.model, info.provider].filter(Boolean).join(' · ');
   if (info.context) {
@@ -536,29 +581,34 @@ function showUsage(info) {
     const summary = mk('dl');
     for (const window of report.windows || []) {
       const period = Number.isFinite(window.minutes) && window.minutes > 0 ? ` (${formatCount(window.minutes)} Min.)` : '';
-      const reset = Number.isFinite(window.resetsAt) && window.resetsAt > 0 ? ` · Reset ${new Date(window.resetsAt * 1000).toLocaleString('de-DE')}` : '';
-      usageRow(summary, window.label + period, `${formatCount(100 - window.used)} % übrig${reset}`);
+      const deadline = usageTiming.quotaDeadline(window, window.observedAt ?? report.timestamp);
+      timedUsage(summary, window.label + period, `${formatCount(window.used)} % genutzt`, deadline);
     }
     for (const item of report.counters || []) {
       const value = Number.isFinite(item.remaining) ? `${formatCount(item.remaining)}${Number.isFinite(item.limit) ? ` / ${formatCount(item.limit)}` : ''} übrig` : `Limit: ${formatCount(item.limit)}`;
-      usageRow(summary, item.label, value + resetHint(item.reset));
+      timedUsage(summary, item.label, value, usageTiming.counterDeadline(item.reset, report.timestamp));
     }
     if (summary.childElementCount) limitStats.append(summary);
     if (report.limited) limitStats.append(mk('p', 'usage-note', `Der Anbieter meldete HTTP 429.${Number.isFinite(report.retryAfter) ? ` Wartezeit: ${formatCount(report.retryAfter)} s.` : ''}`));
   }
   if (!report?.windows?.length) limitStats.append(mk('p', 'usage-note', 'Kein verbleibendes Abo-Kontingent gemeldet. Die Chat-Tokens sind kein Maß dafür.'));
+  updateUsageClocks();
 }
 async function refreshUsage() {
   if (!usageDialog.open) return;
   const read = ++usageRead;
   try {
     const info = await api.usage();
-    if (usageDialog.open && read === usageRead) showUsage(info);
+    if (usageDialog.open && read === usageRead) {
+      recordQuota(info?.provider, info?.limits);
+      showUsage(info);
+    }
   } catch {
     if (usageDialog.open && read === usageRead) $('usage-status').textContent = 'Die Nutzungsdaten konnten nicht geladen werden.';
   }
 }
 $('usage-open').onclick = () => {
+  usageClocks.length = 0;
   $('usage-chat').replaceChildren();
   $('usage-limits').replaceChildren();
   $('usage-status').textContent = 'Nutzung wird geladen …';
@@ -926,6 +976,7 @@ api.onEvent(event => {
       cwd = event.cwd;
       ready = false;
       models = []; currentModel = undefined; commands = [];
+      quotaReports.clear();
       renderModels(); hideCommands();
       resetChat(); displayPath(); listProjects(); showStatus('Projekt wird geladen …');
       break;
@@ -933,6 +984,7 @@ api.onEvent(event => {
     case 'disconnected':
       ready = busy = false;
       models = []; currentModel = undefined; commands = [];
+      quotaReports.clear();
       renderModels(); hideCommands();
       clearQuestionCards();
       collapseActivity();
@@ -957,7 +1009,7 @@ api.onEvent(event => {
       break;
     case 'agent_start': busy = true; showStatus('Pi arbeitet …'); sync(); break;
     case 'agent_settled': busy = false; collapseActivity(); showStatus(event.aborted ? 'Gestoppt' : 'Bereit'); sync(); void refreshUsage(); break;
-    case 'limits_updated': void refreshUsage(); break;
+    case 'limits_updated': recordQuota(event.provider, event.report); void refreshUsage(); break;
     case 'queue_update': renderQueue(event); break;
     case 'questions_cleared': clearQuestionCards(); break;
     case 'compaction_start': showStatus('Pi fasst den Kontext zusammen …'); break;

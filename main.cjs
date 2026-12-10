@@ -88,8 +88,12 @@ function eventFrom(client, event) {
       const { provider, limits } = JSON.parse(event.message.slice('pi-desktop:usage:'.length));
       if (typeof provider === 'string' && limits) {
         client.reportedLimits ??= new Map();
-        client.reportedLimits.set(provider, { ...limits, timestamp: Date.now() });
-        send({ type: 'limits_updated' });
+        const timestamp = Date.now();
+        const windows = new Map((client.reportedLimits.get(provider)?.windows || []).map(window => [window.label, window]));
+        for (const window of limits.windows || []) windows.set(window.label, { ...window, observedAt: timestamp });
+        const report = { ...limits, timestamp, windows: [...windows.values()].sort((a, b) => a.label.localeCompare(b.label)) };
+        client.reportedLimits.set(provider, report);
+        send({ type: 'limits_updated', provider, report });
       }
     } catch { /* An incomplete provider report should not affect the chat. */ }
     return;

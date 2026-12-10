@@ -85,6 +85,8 @@ textarea, input, select { font: inherit; color: inherit; border: 1px solid var(-
 .footer-tools { display: flex; align-items: center; gap: 7px; min-width: 0; max-width: 74%; }
 #model { width: max-content; font-size: 12px; color: var(--text); }
 #usage-open { flex: none; padding: 5px 8px; }
+.quota-used { flex: none; color: var(--accent); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.quota-used[data-unavailable] { color: var(--muted); }
 .picker-trigger { display: flex; width: 100%; align-items: center; justify-content: space-between; gap: 12px; text-align: left; border: 1px solid var(--tint-line); border-radius: 12px; background: var(--base); }
 .picker-value, .picker-label, .picker-detail { display: block; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .picker-chevron { flex: 0 0 7px; height: 7px; border-right: 1.5px solid var(--accent); border-bottom: 1.5px solid var(--accent); transform: translateY(-2px) rotate(45deg); }
@@ -123,6 +125,7 @@ dialog .actions { margin-top: 12px; }
 #usage-dialog dd { margin: 0; }
 #usage-dialog dt, .usage-note { color: var(--muted); }
 .usage-note { font-size: 12px; margin: 8px 0; }
+.usage-countdown { color: var(--muted); font-variant-numeric: tabular-nums; }
 #settings-dialog { width: min(380px, 90vw); }
 .settings-items { display: grid; gap: 8px; }
 .settings-row { display: flex; justify-content: space-between; align-items: center; gap: 12px; min-height: 46px; padding: 7px 10px; border: 1px solid var(--line); border-radius: 10px; }

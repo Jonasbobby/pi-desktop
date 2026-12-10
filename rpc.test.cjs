@@ -9,12 +9,25 @@ const { contextFiles, readContext, saveContext, projectContextDraft, createProje
 const { promptImages } = require('./images.cjs');
 const { AuthFlow } = require('./provider-auth.cjs');
 const { usageHeaders } = require('./usage-headers.cjs');
+const { quotaDeadline, counterDeadline, countdown, stale } = require('./usage-time.js');
+
+test('calculates quota deadlines from the actual response time and never assumes a refill', () => {
+  const observed = 1700000000000;
+  assert.equal(quotaDeadline({ resetsAt: 1700000010, resetAfter: 30 }, observed), observed + 10000);
+  assert.equal(quotaDeadline({ resetAfter: 5 }, observed), observed + 5000);
+  assert.equal(quotaDeadline({}, observed), undefined);
+  assert.equal(counterDeadline('1m500ms', observed), observed + 60500);
+  assert.equal(counterDeadline('10', observed), observed + 10000);
+  assert.equal(counterDeadline('invalid', observed), undefined);
+  assert.equal(countdown(observed + 5000, observed + 4000), 'Reset in 1 Sek.');
+  assert.equal(countdown(observed + 5000, observed + 5000), stale);
+});
 
 test('reports only published usage limits and keeps unknown quotas unknown', () => {
   assert.equal(usageHeaders({ authorization: 'private', 'x-unknown-quota': '99' }, 200), null);
   const report = usageHeaders({
     'x-ratelimit-limit-requests': '100', 'x-ratelimit-remaining-requests': '42', 'x-ratelimit-reset-requests': '5m10s',
-    'x-codex-primary-used-percent': '15.5', 'x-codex-primary-window-minutes': '300',
+    'x-codex-primary-used-percent': '15.5', 'x-codex-primary-window-minutes': '300', 'x-codex-primary-reset-after-seconds': '25',
     'anthropic-ratelimit-input-tokens-remaining': '0', 'anthropic-ratelimit-input-tokens-reset': 'broken value',
     'retry-after': '12', authorization: 'private',
   }, 429);
@@ -23,6 +36,7 @@ test('reports only published usage limits and keeps unknown quotas unknown', () 
   assert.equal(report.counters[1].reset, undefined);
   assert.equal(report.windows[0].used, 15.5);
   assert.equal(report.windows[0].minutes, 300);
+  assert.equal(report.windows[0].resetAfter, 25);
   assert.equal(report.retryAfter, 12);
   assert.doesNotMatch(JSON.stringify(report), /authorization|private|broken/);
 });
