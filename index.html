@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'; object-src 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'; object-src 'none'">
   <title>Pi Desktop</title>
   <link rel="stylesheet" href="node_modules/@fontsource-variable/manrope/index.css">
   <link rel="stylesheet" href="style.css">
@@ -17,6 +17,8 @@
     <button id="open" class="project-open" type="button">＋ Projekt öffnen</button>
     <h2 class="eyebrow">ZULETZT GEÖFFNET</h2>
     <nav id="projects" aria-label="Zuletzt geöffnete Projekte"></nav>
+    <button id="provider-open" class="secondary" type="button" aria-haspopup="dialog">Modellanbieter</button>
+    <label class="appearance">Akzentfarbe <select id="theme" aria-label="Akzentfarbe"><option value="purple">Lila</option><option value="green">Grün</option><option value="blue">Blau</option><option value="white">Weiß</option></select></label>
   </aside>
   <main>
     <header class="top">
@@ -53,7 +55,9 @@
           <button id="queue-next" type="button" class="secondary">Als Nächstes bearbeiten</button>
           <button id="queue-cancel" type="button">Abbrechen</button>
         </div>
-        <div class="compose-bottom"><button id="stop" type="button" class="secondary" hidden>Stoppen</button><button id="send" class="primary" disabled>Senden <span aria-hidden="true">↑</span></button></div>
+        <div id="attachments" class="attachments" aria-label="Anhänge" hidden></div>
+        <input id="image-files" type="file" accept="image/png,image/jpeg,image/webp" multiple hidden>
+        <div class="compose-bottom"><button id="attach" type="button" class="secondary" title="Screenshot anhängen (auch mit Strg+V)">＋ Screenshot</button><button id="stop" type="button" class="secondary" hidden>Stoppen</button><button id="send" class="primary" disabled>Senden <span aria-hidden="true">↑</span></button></div>
       </form>
       <div class="footer-row"><span id="status" role="status">Projekt auswählen</span><select id="model" aria-label="KI-Modell" disabled><option>Kein Modell verfügbar</option></select></div>
     </footer>
@@ -63,6 +67,19 @@
       <h2 id="ask-title"></h2><p id="ask-message"></p><div id="ask-body"></div>
       <div class="actions" id="ask-actions"></div>
     </form>
+  </dialog>
+  <dialog id="provider-dialog" aria-labelledby="provider-title">
+    <h2 id="provider-title">Modellanbieter</h2>
+    <label for="provider-search">Anbieter suchen</label>
+    <input id="provider-search" type="search" placeholder="Name oder Anbieter-ID" autocomplete="off">
+    <label for="provider-select">Anbieter</label>
+    <select id="provider-select"></select>
+    <div id="provider-methods" class="provider-actions"></div>
+    <p id="provider-status" role="status"></p>
+    <p id="provider-code" class="device-code" hidden></p>
+    <div id="provider-links" class="provider-actions"></div>
+    <div id="provider-prompt"></div>
+    <div class="actions"><button id="provider-close" class="secondary" type="button">Schließen</button></div>
   </dialog>
   <dialog id="context" aria-labelledby="context-title">
     <h2 id="context-title">Projektanweisungen</h2>

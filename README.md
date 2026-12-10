@@ -18,13 +18,19 @@ Wenn Pi eine Auswahl braucht, kann es per Werkzeug eine klickbare Frage mit Einf
 
 Über **Anweisungen** neben dem Projektnamen öffnest du die von Pi bereits geladenen `AGENTS.md`- und `AGENTS.override.md`-Dateien, auch aus übergeordneten Ordnern und der globalen Konfiguration. Noch nicht geladene Dateien aus Unterordnern werden nicht als aktive Dateien aufgelistet. Fehlt im Projektordner eine eigene `AGENTS.md` oder `AGENTS.override.md`, öffnet **AGENTS.md anlegen** eine Markdown-Vorlage. Erst **Datei anlegen** schreibt die Datei. **Speichern** aktualisiert eine bestehende Datei und schützt vor versehentlichem Überschreiben externer Änderungen. Beide Aktionen laden die Pi-Ressourcen für den aktuellen Chat neu.
 
-## Modelle und Pi-Befehle
+## Modelle, Screenshots und Darstellung
 
-Das Dropdown unter dem Chat zeigt das aktive Modell und die von Pi gemeldeten verfügbaren Modelle. `/model` öffnet die Auswahl, `/model anbieter/modell` wechselt direkt.
+Unter **Modellanbieter** oder mit `/login [anbieter]` verwaltest du Anmeldungen im Pi-Anbieterkatalog. Je nach Anbieter öffnest du die Anmeldung im Browser oder gibst einen API-Schlüssel in ein separates, maskiertes Feld ein. Die App verwendet Pis lokale Anmeldedaten; Schlüssel und Browser-Codes erscheinen nicht im Chat. `/logout` entfernt eine lokal gespeicherte Anmeldung, nicht die Berechtigung beim Anbieter oder Variablen in Windows. Anbieter ohne interaktive Anmeldung und zusätzliche Endpunkte werden weiter über Pis Konfiguration eingerichtet. Anbieter, die erst durch Projekt-Erweiterungen registriert werden, sind von diesem Anmeldefenster nicht abgedeckt.
+
+Das Dropdown unter dem Chat zeigt das aktive Modell und die von Pi gemeldeten verfügbaren Modelle. `/model` öffnet die Auswahl, `/model anbieter/modell` wechselt direkt. Mit **Screenshot** oder **Strg+V** kannst du bis zu vier Bilder (PNG, JPEG oder WebP mit je höchstens 5 MB) anhängen. Die Vorschau zeigt, was beim Senden an ein bildfähiges Modell übertragen und im Chat gespeichert wird.
+
+Die **Akzentfarbe** links lässt sich auf Lila, Grün, Blau oder Weiß einstellen. Der dunkle Hintergrund bleibt unverändert. Die Auswahl bleibt beim Neustart erhalten.
+
+## Pi-Befehle
 
 Tippe `/` am Anfang der Nachricht, um Befehle zu finden. **↑/↓** markiert einen Vorschlag, **Tab** oder ein Klick übernimmt ihn, **Enter** führt den eingegebenen Befehl aus, **Esc** schließt die Liste. Die App fragt Erweiterungsbefehle, Prompt-Vorlagen und Skills für das aktuelle Projekt bei Pi ab. Die Vervollständigung gilt für Befehlsnamen, nicht für ihre Argumente.
 
-Desktop-Aktionen sind `/model`, `/thinking`, `/new`, `/resume`, `/name`, `/session`, `/fork`, `/clone`, `/compact`, `/copy`, `/export` (HTML), `/hotkeys`, `/changelog`, `/reload` und `/quit`. Die übrigen eingebauten Pi-Befehle (z. B. `/login`, `/settings` und `/mcp`) sind in der Liste als noch nicht verfügbar markiert. Erweiterungsfunktionen, die eine echte Terminal-UI voraussetzen, laufen nicht im RPC-Modus. Es gibt keine eigene Shell-Eingabe.
+Desktop-Aktionen sind `/model`, `/login`, `/logout`, `/thinking`, `/new`, `/resume`, `/name`, `/session`, `/fork`, `/clone`, `/compact`, `/copy`, `/export` (HTML), `/hotkeys`, `/changelog`, `/reload` und `/quit`. Die übrigen eingebauten Pi-Befehle (z. B. `/settings` und `/mcp`) sind in der Liste als noch nicht verfügbar markiert. Erweiterungsfunktionen, die eine echte Terminal-UI voraussetzen, laufen nicht im RPC-Modus. Es gibt keine eigene Shell-Eingabe.
 
 ## Erneut installieren / testen
 

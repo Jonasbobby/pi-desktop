@@ -7,6 +7,8 @@ const { pathToFileURL } = require('node:url');
 const { Rpc, managedPi } = require('./rpc.cjs');
 const { builtins, commandList, parseCommand, modelInfo, findModel } = require('./commands.cjs');
 const { contextFiles, readContext, saveContext, projectContextDraft, createProjectContext } = require('./context-files.cjs');
+const { promptImages } = require('./images.cjs');
+const { providerRuntime, providerList, AuthFlow } = require('./provider-auth.cjs');
 const bridge = path.join(__dirname, 'desktop-bridge.ts');
 const internal = name => name?.startsWith('desktop-internal-');
 
@@ -19,6 +21,7 @@ app.setAppUserModelId(appId);
 let window, backend, cwd, busy = false, changing = false, quitting = false, readyToQuit = false;
 let projects = [], startup = projectArg(process.argv), promptPending = false, stopping = false;
 const questions = new Map();
+let authFlow, providerWork;
 const isSetup = process.argv.includes('--create-shortcuts');
 const json = (file, fallback) => {
   try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return fallback; }
@@ -180,6 +183,8 @@ async function runBuiltin(client, name, args) {
   const request = (type, properties) => client.request(type, properties, 900000);
   try {
     switch (name) {
+      case 'login': return { authDialog: { provider: args, view: 'login' } };
+      case 'logout': return { authDialog: { provider: args, view: 'logout' } };
       case 'model': {
         if (!args) return { text: 'Wähle ein Modell im Dropdown unter dem Chat.' };
         const models = await availableModels(client);
@@ -289,7 +294,60 @@ async function reloadEditedContext(client) {
     return { warning: `Datei gespeichert, aber Pi konnte die Änderungen nicht neu laden. Verwende /reload. (${error.message})` };
   } finally { client.internalReload = undefined; changing = false; }
 }
+async function doProviderAction(mode, providerId, method) {
+  if (changing || busy || promptPending || stopping || questions.size || quitting) throw new Error('Warte, bis Pi fertig ist.');
+  if (typeof providerId !== 'string' || !providerId || providerId.length > 200) throw new Error('Ungültiger Anbieter.');
+  changing = true;
+  const flow = mode === 'login' ? (authFlow = new AuthFlow(send)) : undefined;
+  let completed = false, previous;
+  try {
+    previous = backend ? await backend.request('get_state') : null;
+    const { runtime, SettingsManager, getAgentDir } = await providerRuntime(managedPi(agentDir).packageDir);
+    if (mode === 'login') {
+      const provider = runtime.getProvider(providerId);
+      if (!(method === 'oauth' ? provider?.auth.oauth : method === 'api_key' && provider?.auth.apiKey?.login)) {
+        return { error: 'Diese Anmeldemethode ist für den Anbieter nicht verfügbar.' };
+      }
+      if (flow.controller.signal.aborted) return { cancelled: true };
+      const settings = SettingsManager.create(cwd || getAgentDir(), getAgentDir());
+      try { await runtime.login(providerId, method, flow.interaction, { getDeviceId: () => settings.getOrCreateDeviceId() }); }
+      finally { await settings.flush(); }
+    } else await runtime.logout(providerId);
+    await runtime.settleCredentialWrites();
+    completed = true;
+  } catch (error) {
+    if (flow?.controller.signal.aborted) return { cancelled: true };
+    if (error?.name !== 'CredentialSynchronizationError' && error?.constructor?.name !== 'CredentialSynchronizationError') {
+      // Do not forward provider errors: they can include token URLs or credentials.
+      return { error: mode === 'login' ? 'Anmeldung fehlgeschlagen. Prüfe deine Eingaben und versuche es erneut.' : 'Abmelden fehlgeschlagen.' };
+    }
+    completed = true;
+  } finally {
+    authFlow = undefined;
+    flow?.close();
+    changing = false;
+  }
+  if (!completed || !previous || quitting) return {};
+  try { return { state: await openProject(cwd, { reload: true, sessionFile: previous.sessionFile }) }; }
+  catch { return { warning: 'Anmeldung aktualisiert, aber der Chat konnte nicht neu geladen werden. Öffne das Projekt erneut.' }; }
+}
+function startProviderAction(...args) {
+  if (providerWork) throw new Error('Eine Anmeldung ist bereits aktiv.');
+  providerWork = doProviderAction(...args).finally(() => { providerWork = undefined; });
+  return providerWork;
+}
 function handlers() {
+  handle('providers', async () => {
+    try {
+      const { runtime } = await providerRuntime(managedPi(agentDir).packageDir);
+      return await providerList(runtime);
+    } catch { throw new Error('Pi konnte den Anbieterkatalog nicht laden.'); }
+  });
+  handle('auth-start', (provider, method) => startProviderAction('login', provider, method));
+  handle('auth-logout', provider => startProviderAction('logout', provider));
+  handle('auth-reply', (id, value) => authFlow?.reply(id, value));
+  handle('auth-cancel', () => authFlow?.cancel());
+  handle('auth-link', async id => { const url = authFlow?.links.get(id); if (url) await shell.openExternal(url); });
   handle('init', async () => {
     const project = startup || projects.find(item => fs.existsSync(item));
     startup = undefined;
@@ -306,7 +364,7 @@ function handlers() {
     if (!projects.includes(directory) && directory !== cwd) throw new Error('Unbekanntes Projekt.');
     return openProject(directory);
   });
-  handle('prompt', async (message, queueMode) => {
+  handle('prompt', async (message, queueMode, attachments) => {
     if (!backend || changing || promptPending || stopping || quitting || (!queueMode && (busy || questions.size))) throw new Error('Pi ist noch nicht bereit.');
     if (typeof message !== 'string' || !message.trim() || message.length > 200000) throw new Error('Ungültige oder zu lange Nachricht.');
     if (queueMode !== undefined && !['steer', 'followUp'].includes(queueMode)) throw new Error('Unbekannter Warteschlangenmodus.');
@@ -314,12 +372,14 @@ function handlers() {
     const command = parseCommand(message);
     if (internal(command?.name)) throw new Error('Dieser Befehl ist für Pi Desktop reserviert.');
     const builtin = command && Object.hasOwn(builtins, command.name);
+    const images = promptImages(attachments);
+    if (images.length && (builtin || client.extensionCommands?.has(command?.name))) throw new Error('Befehle können nicht zusammen mit Screenshots ausgeführt werden.');
     if (queueMode && (builtin || client.extensionCommands?.has(command?.name))) throw new Error('Diesen Befehl erst ausführen, wenn Pi wieder bereit ist.');
     if (builtin) return { disposition: 'handled', ...await runBuiltin(client, command.name, command.args) };
     const wasBusy = busy;
     promptPending = busy = true;
     try {
-      const result = await client.request('prompt', { message, streamingBehavior: queueMode }, 900000);
+      const result = await client.request('prompt', { message, streamingBehavior: queueMode, ...(images.length && { images }) }, 900000);
       if (result?.disposition === 'handled') {
         const state = await client.request('get_state').catch(() => null);
         if (!wasBusy) busy = Boolean(state?.isStreaming || state?.isCompacting);
@@ -462,6 +522,12 @@ if (isSetup) {
   app.on('before-quit', event => {
     if (readyToQuit) return;
     quitting = true;
+    if (providerWork) {
+      event.preventDefault();
+      authFlow?.cancel();
+      providerWork.then(() => app.quit(), () => app.quit());
+      return;
+    }
     if (!backend) return;
     event.preventDefault();
     if (backend.stopping) return;

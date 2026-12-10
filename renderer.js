@@ -3,7 +3,8 @@ const chat = $('chat'), scroll = $('scroll'), draft = $('draft'), ask = $('ask')
 const api = window.pi, modelSelect = $('model'), commandMenu = $('commands');
 let cwd, ready = false, busy = false, locked = false, projects = [], partial, frame, activeQuestion;
 let models = [], currentModel, commands = [], suggestions = [], selectedCommand = 0;
-let sending = false, stopping = false;
+let sending = false, stopping = false, attachments = [], loadingImages = false;
+const imageTypes = ['image/png', 'image/jpeg', 'image/webp'];
 const tools = new Map(), liveDetails = new Set(), choices = new Map(), questions = [], drafts = new Map();
 const queueChoice = $('queue-choice'), contextDialog = $('context'), contextSelect = $('context-file'), contextText = $('context-content');
 let contextEntries = [], contextFile, contextDraft, contextLoading = false;
@@ -57,8 +58,10 @@ function sync() {
   for (const button of $('projects').querySelectorAll('button')) button.disabled = unavailable;
   $('new').disabled = !ready || unavailable;
   $('context-open').disabled = !ready || unavailable;
+  $('provider-open').disabled = unavailable;
   modelSelect.disabled = !ready || unavailable || !models.length;
-  $('send').disabled = !ready || locked || sending || stopping || !draft.value.trim();
+  $('attach').disabled = locked || sending || loadingImages || attachments.length >= 4;
+  $('send').disabled = !ready || locked || sending || stopping || loadingImages || (!draft.value.trim() && !attachments.length);
   $('stop').hidden = !busy;
   $('stop').disabled = stopping;
   if ($('send').disabled) queueChoice.hidden = true;
@@ -240,7 +243,9 @@ function showMessage(message, live = busy) {
     for (const block of content || []) if (block.type === 'toolCall') showTool(block.id, block.name, block.arguments, live);
   } else if (role === 'user' || (role === 'custom' && message.display)) {
     const view = card('user', role === 'user' ? 'DU' : 'EXTENSION');
-    view.text.textContent = textOf(content) || '[Anhang]';
+    const images = Array.isArray(content) ? content.filter(block => block.type === 'image').map(imagePreview).filter(Boolean) : [];
+    view.text.textContent = textOf(content) || (images.length ? '' : '[Anhang]');
+    if (images.length) { const strip = mk('div', 'attachments'); strip.append(...images); view.text.append(strip); }
     add(view.article);
   } else if (role === 'toolResult') {
     toolResult(message.toolCallId, message.toolName, content, message.isError, live);
@@ -509,6 +514,133 @@ $('context-save').onclick = async () => {
   } catch (error) { editorStatus(error.message); }
   finally { contextLoading = false; syncEditor(); sync(); }
 };
+const providerDialog = $('provider-dialog'), providerSearch = $('provider-search'), providerSelect = $('provider-select');
+let providers = [], providerBusy = false, providerMode = 'login';
+function providerStatus(text) { $('provider-status').textContent = text; }
+function providerButton(label, action, cls = 'secondary') {
+  const button = mk('button', cls, label);
+  button.type = 'button';
+  button.onclick = action;
+  return button;
+}
+function showProviderMethods() {
+  const area = $('provider-methods');
+  area.replaceChildren();
+  const provider = providers.find(item => item.id === providerSelect.value);
+  if (!provider || providerBusy) return;
+  if (providerMode !== 'logout') {
+    for (const method of provider.methods) {
+      area.append(providerButton(method.id === 'api_key' ? 'API-Schlüssel' : method.label, () => providerAction('auth-start', provider, method.id), 'primary'));
+    }
+  }
+  if (provider.stored) area.append(providerButton('Lokal abmelden', () => {
+    if (window.confirm(`Gespeicherte Anmeldung für ${provider.name} entfernen?`)) providerAction('auth-logout', provider);
+  }));
+  if (!area.childElementCount) area.append(mk('p', 'path', 'Dieser Anbieter wird außerhalb der Anmeldung konfiguriert (z. B. über die Pi-Konfiguration oder Umgebungsvariablen).'));
+}
+function renderProviderList(selected) {
+  const previous = selected || providerSelect.value;
+  const query = providerSearch.value.trim().toLowerCase();
+  providerSelect.replaceChildren();
+  for (const entry of providers.filter(item => (providerMode !== 'logout' || item.stored) && `${item.name} ${item.id}`.toLowerCase().includes(query))) {
+    const option = mk('option', '', `${entry.name} · ${entry.id}${entry.stored ? ' · lokal angemeldet' : ''}`);
+    option.value = entry.id;
+    providerSelect.append(option);
+  }
+  if (Array.from(providerSelect.options).some(option => option.value === previous)) providerSelect.value = previous;
+  providerSelect.disabled = providerBusy || !providerSelect.options.length;
+  providerSearch.disabled = providerBusy;
+  showProviderMethods();
+}
+function clearAuthPanel() {
+  $('provider-prompt').replaceChildren();
+  $('provider-links').replaceChildren();
+  $('provider-code').hidden = true;
+  $('provider-code').textContent = '';
+}
+async function openProviderDialog({ provider = '', view = 'login' } = {}) {
+  if (providerDialog.open) return;
+  providerMode = view;
+  providerSearch.value = provider;
+  providers = [];
+  clearAuthPanel();
+  renderProviderList();
+  $('provider-title').textContent = view === 'logout' ? 'Modellanbieter abmelden' : 'Modellanbieter';
+  providerStatus('Anbieter werden geladen …');
+  providerDialog.showModal();
+  try {
+    providers = await api.providers();
+    renderProviderList(provider);
+    providerStatus(view === 'logout' && !providers.some(item => item.stored) ? 'Keine lokal gespeicherte Anmeldung.' : '');
+  } catch { providerStatus('Pi konnte die Anbieter nicht laden.'); }
+}
+async function providerAction(action, provider, method) {
+  if (providerBusy) return;
+  providerBusy = true;
+  $('provider-close').textContent = 'Abbrechen';
+  $('provider-close').disabled = action === 'auth-logout';
+  renderProviderList(provider.id);
+  clearAuthPanel();
+  providerStatus(action === 'auth-start' ? `Anmeldung für ${provider.name} …` : `Melde ${provider.name} ab …`);
+  try {
+    const result = await api[action](provider.id, method);
+    if (result.state) apply(result.state);
+    if (!result.error && !result.cancelled) {
+      // A settings refresh failure does not invalidate a completed sign-in.
+      try { providers = await api.providers(); } catch { /* Leave the last list in view. */ }
+    }
+    providerStatus(result.error || result.warning || (result.cancelled ? 'Anmeldung abgebrochen.' : action === 'auth-start' ? 'Anmeldung gespeichert.' : 'Lokale Anmeldung entfernt.'));
+  } catch { providerStatus('Aktion fehlgeschlagen. Prüfe, ob Pi bereit ist.'); }
+  finally {
+    clearAuthPanel();
+    providerBusy = false;
+    $('provider-close').textContent = 'Schließen';
+    $('provider-close').disabled = false;
+    renderProviderList(provider.id);
+  }
+}
+function showAuthPrompt(event) {
+  const area = $('provider-prompt');
+  const form = mk('form');
+  form.dataset.promptId = event.id;
+  const label = mk('label', '', event.message);
+  const input = mk(event.method === 'select' ? 'select' : 'input');
+  if (event.method === 'select') {
+    for (const option of event.options || []) {
+      const item = mk('option', '', option.label);
+      item.value = option.id;
+      item.title = option.description || '';
+      input.append(item);
+    }
+  } else {
+    input.type = ['secret', 'manual_code'].includes(event.method) ? 'password' : 'text';
+    input.maxLength = 20000;
+    input.autocomplete = 'off';
+    input.spellcheck = false;
+    input.placeholder = event.placeholder || '';
+  }
+  label.append(input);
+  form.append(label, mk('button', 'primary', 'Weiter'));
+  area.replaceChildren(form);
+  form.onsubmit = submit => {
+    submit.preventDefault();
+    const value = input.value;
+    input.value = '';
+    area.replaceChildren();
+    api['auth-reply'](event.id, value).catch(() => providerStatus('Antwort konnte nicht übermittelt werden.'));
+  };
+  input.focus();
+}
+function closeProviderDialog() {
+  if (providerBusy) {
+    if (!$('provider-close').disabled) api['auth-cancel']().catch(() => providerStatus('Abbruch fehlgeschlagen.'));
+  } else { clearAuthPanel(); providerDialog.close(); }
+}
+$('provider-open').onclick = () => openProviderDialog();
+providerSelect.onchange = showProviderMethods;
+providerSearch.oninput = () => renderProviderList();
+$('provider-close').onclick = closeProviderDialog;
+providerDialog.oncancel = event => { event.preventDefault(); closeProviderDialog(); };
 modelSelect.onchange = async () => {
   const model = models[Number(modelSelect.value)];
   if (!model || locked || busy || sending || stopping || !ready) return;
@@ -558,11 +690,82 @@ chat.onclick = event => {
   event.preventDefault();
   if (link.hasAttribute('href')) api.link(link.href).catch(error => notice(error.message, true));
 };
+function imagePreview(image) {
+  if (!imageTypes.includes(image.mimeType) || typeof image.data !== 'string') return null;
+  const img = mk('img');
+  img.alt = image.name || 'Screenshot';
+  img.src = `data:${image.mimeType};base64,${image.data}`;
+  return img;
+}
+function renderAttachments() {
+  const strip = $('attachments');
+  strip.replaceChildren();
+  for (const [index, attachment] of attachments.entries()) {
+    const item = mk('div', 'attachment');
+    const remove = mk('button', 'attachment-remove', '×');
+    remove.type = 'button';
+    remove.setAttribute('aria-label', `${attachment.name} entfernen`);
+    remove.onclick = () => { attachments.splice(index, 1); renderAttachments(); sync(); };
+    item.append(imagePreview(attachment), remove);
+    item.title = attachment.name;
+    strip.append(item);
+  }
+  strip.hidden = !attachments.length;
+}
+async function addScreenshots(files) {
+  if (loadingImages || sending) return;
+  const project = cwd;
+  loadingImages = true;
+  sync();
+  try {
+    for (const file of files) {
+      if (project !== cwd) break;
+      if (attachments.length >= 4) { notice('Pro Nachricht passen bis zu vier Screenshots.', true); break; }
+      if (!imageTypes.includes(file.type) || !file.size || file.size > 5 * 1024 * 1024) {
+        notice('Nur PNG, JPEG oder WebP bis 5 MB sind erlaubt.', true);
+        continue;
+      }
+      const data = await new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(reader.result.split(',')[1]);
+        reader.onerror = reject;
+        reader.readAsDataURL(file);
+      });
+      if (project === cwd) attachments.push({ name: file.name || 'Screenshot', mimeType: file.type, data });
+    }
+  } catch { notice('Der Screenshot konnte nicht gelesen werden.', true); }
+  finally { loadingImages = false; renderAttachments(); sync(); }
+}
+$('attach').onclick = () => $('image-files').click();
+$('image-files').onchange = event => {
+  const files = Array.from(event.currentTarget.files);
+  event.currentTarget.value = '';
+  void addScreenshots(files);
+};
+draft.onpaste = event => {
+  const files = [...event.clipboardData.files].filter(file => file.type.startsWith('image/'));
+  if (files.length) { event.preventDefault(); void addScreenshots(files); }
+};
+const themes = new Set(['purple', 'green', 'blue', 'white']);
+function applyTheme(value) {
+  const theme = themes.has(value) ? value : 'purple';
+  $('theme').value = theme;
+  document.documentElement.dataset.theme = theme;
+}
+try { applyTheme(localStorage.getItem('pi-desktop-theme')); } catch { applyTheme('purple'); }
+$('theme').onchange = () => {
+  const theme = $('theme').value;
+  applyTheme(theme);
+  try { localStorage.setItem('pi-desktop-theme', theme); } catch { /* Theme still applies for this window. */ }
+};
 async function sendPrompt(queueMode) {
   if ($('send').disabled) return;
-  const message = draft.value;
+  const text = draft.value, images = attachments;
+  const message = text.trim() ? text : 'Schau dir den angehängten Screenshot an.';
   const name = /^\/([\w.:-]+)(?=\s|$)/.exec(message.trim())?.[1];
   const source = commands.find(command => command.name === name)?.source;
+  if (images.length && ['desktop', 'extension'].includes(source)) return notice('Befehle können nicht zusammen mit Screenshots ausgeführt werden.', true);
+  if (images.length && currentModel?.supportsImages === false) return notice('Das aktive Modell unterstützt keine Bilder. Wähle ein bildfähiges Modell.', true);
   if ((busy || queueMode) && ['desktop', 'extension'].includes(source)) {
     queueChoice.hidden = true;
     return notice('Diesen Befehl erst ausführen, wenn Pi wieder bereit ist.');
@@ -575,6 +778,8 @@ async function sendPrompt(queueMode) {
   }
   queueChoice.hidden = true;
   draft.value = '';
+  attachments = [];
+  renderAttachments();
   if (message.trim() === '/model' && models.length) {
     sync();
     modelSelect.focus();
@@ -590,7 +795,7 @@ async function sendPrompt(queueMode) {
   }
   sync();
   try {
-    const response = await api.prompt(message, queueMode);
+    const response = await api.prompt(message, queueMode, images.map(({ mimeType, data }) => ({ mimeType, data })));
     if (response?.disposition === 'handled') {
       if (response.state) apply(response.state);
       if (!ready) return;
@@ -601,10 +806,13 @@ async function sendPrompt(queueMode) {
       busy = Boolean(response.busy ?? response.state?.busy);
       showStatus(busy ? 'Pi arbeitet …' : 'Bereit');
       if (response.text) notice(response.text);
+      if (response.authDialog) void openProviderDialog(response.authDialog);
     }
   } catch (error) {
     if (!wasBusy) { busy = false; collapseActivity(); }
-    const recovered = draft.value ? `${message}\n\n${draft.value}` : message;
+    attachments = images;
+    renderAttachments();
+    const recovered = text && draft.value ? `${text}\n\n${draft.value}` : text || draft.value;
     if (recovered.length <= draft.maxLength) draft.value = recovered;
     else notice(`Nicht gesendet: ${message}`, true);
     showStatus(busy ? 'Pi arbeitet …' : ready ? 'Bereit' : 'Verbindung getrennt');
@@ -623,8 +831,11 @@ api.onEvent(event => {
   switch (event.type) {
     case 'opening':
       if (cwd && cwd !== event.cwd) {
-        drafts.set(cwd, draft.value);
-        draft.value = drafts.get(event.cwd) || '';
+        drafts.set(cwd, { text: draft.value, attachments });
+        const saved = drafts.get(event.cwd);
+        draft.value = saved?.text || '';
+        attachments = saved?.attachments || [];
+        renderAttachments();
       }
       cwd = event.cwd;
       ready = false;
@@ -643,6 +854,21 @@ api.onEvent(event => {
       showStatus('Verbindung getrennt'); listProjects(); notice(event.reason, true);
       break;
     case 'notice': notice(event.text); break;
+    case 'auth_prompt': if (providerDialog.open) showAuthPrompt(event); break;
+    case 'auth_prompt_closed':
+      if ($('provider-prompt').firstChild?.dataset.promptId === event.id) $('provider-prompt').replaceChildren();
+      break;
+    case 'auth_notice':
+      if (!providerDialog.open) break;
+      if (event.message) providerStatus(event.message);
+      if (!event.keepLinks) {
+        $('provider-links').replaceChildren(...event.links.map(link => providerButton(link.label, () => {
+          api['auth-link'](link.id).catch(() => providerStatus('Browser konnte nicht geöffnet werden.'));
+        })));
+        $('provider-code').textContent = event.code || '';
+        $('provider-code').hidden = !event.code;
+      }
+      break;
     case 'agent_start': busy = true; showStatus('Pi arbeitet …'); sync(); break;
     case 'agent_settled': busy = false; collapseActivity(); showStatus(event.aborted ? 'Gestoppt' : 'Bereit'); sync(); break;
     case 'queue_update': renderQueue(event); break;

@@ -6,6 +6,39 @@ const path = require('node:path');
 const { Rpc, managedPi } = require('./rpc.cjs');
 const { commandList, parseCommand, findModel, modelInfo } = require('./commands.cjs');
 const { contextFiles, readContext, saveContext, projectContextDraft, createProjectContext } = require('./context-files.cjs');
+const { promptImages } = require('./images.cjs');
+const { AuthFlow } = require('./provider-auth.cjs');
+
+test('validates screenshot type, size envelope and file signature', () => {
+  const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a0uUAAAAASUVORK5CYII=';
+  const image = { mimeType: 'image/png', data: png };
+  assert.deepEqual(promptImages([image]), [{ ...image, type: 'image' }]);
+  assert.throws(() => promptImages(Array(5).fill(image)), /vier/);
+  assert.throws(() => promptImages([{ ...image, mimeType: 'image/jpeg' }]), /Ungültiger Screenshot/);
+  assert.throws(() => promptImages([{ ...image, mimeType: 'image/svg+xml' }]), /Nur PNG/);
+});
+
+test('keeps auth answers out of notifications and cancels outstanding input', async () => {
+  const events = [];
+  const flow = new AuthFlow(event => events.push(event));
+  try {
+    flow.notify({ type: 'auth_url', url: 'https://example.com/login' });
+    const link = events.at(-1).links[0];
+    flow.notify({ type: 'progress', message: 'Waiting' });
+    assert.equal(flow.links.get(link.id), 'https://example.com/login');
+    assert.equal(flow.link('file:///secret', 'invalid'), null);
+    const reply = flow.prompt({ type: 'secret', message: 'API key' });
+    const id = events.at(-1).id;
+    flow.reply('other-id', 'not accepted');
+    flow.reply(id, 'mock-secret-value');
+    assert.equal(await reply, 'mock-secret-value');
+    assert.doesNotMatch(JSON.stringify(events), /mock-secret-value/);
+    const pending = flow.prompt({ type: 'text', message: 'Next' });
+    flow.cancel();
+    await assert.rejects(pending, /abgebrochen/);
+    assert.equal(events.at(-1).type, 'auth_prompt_closed');
+  } finally { flow.close(); }
+});
 
 const contextNonce = '00000000-0000-0000-0000-000000000001';
 

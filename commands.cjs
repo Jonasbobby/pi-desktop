@@ -16,8 +16,8 @@ const builtins = Object.fromEntries([
   ['quit', 'Pi Desktop beenden'],
   ['settings', 'Pi-Einstellungen öffnen', true],
   ['scoped-models', 'Modellzyklus konfigurieren', true],
-  ['login', 'Bei einem Modellanbieter anmelden', true],
-  ['logout', 'Bei einem Modellanbieter abmelden', true],
+  ['login', 'Bei einem Modellanbieter anmelden: /login [anbieter]'],
+  ['logout', 'Bei einem Modellanbieter abmelden: /logout [anbieter]'],
   ['llama', 'llama.cpp-Modelle verwalten', true],
   ['tree', 'Im Sitzungsbaum navigieren', true],
   ['import', 'JSONL-Sitzung importieren', true],
@@ -41,7 +41,10 @@ function parseCommand(message) {
   return match && { name: match[1], args: match[2] };
 }
 
-const modelInfo = model => model && { id: model.id, provider: model.provider, name: model.name || model.id };
+const modelInfo = model => model && {
+  id: model.id, provider: model.provider, name: model.name || model.id,
+  ...(Array.isArray(model.input) && { supportsImages: model.input.includes('image') }),
+};
 function findModel(models, query) {
   const key = query.toLowerCase();
   const exact = models.filter(model => `${model.provider}/${model.id}`.toLowerCase() === key);
