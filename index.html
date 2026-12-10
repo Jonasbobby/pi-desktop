@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'; object-src 'none'">
+  <title>Pi Desktop</title>
+  <link rel="stylesheet" href="node_modules/@fontsource-variable/manrope/index.css">
+  <link rel="stylesheet" href="style.css">
+  <script defer src="node_modules/marked/lib/marked.umd.js"></script>
+  <script defer src="node_modules/dompurify/dist/purify.min.js"></script>
+  <script defer src="renderer.js"></script>
+</head>
+<body>
+  <aside class="sidebar" aria-label="Projekte">
+    <div class="brand"><div class="logo" aria-hidden="true">π</div><div>Pi Desktop <small>CODE-ASSISTENT</small></div></div>
+    <button id="open" class="project-open" type="button">＋ Projekt öffnen</button>
+    <h2 class="eyebrow">ZULETZT GEÖFFNET</h2>
+    <nav id="projects" aria-label="Zuletzt geöffnete Projekte"></nav>
+  </aside>
+  <main>
+    <header class="top">
+      <div class="project-head">
+        <div class="project-title-row">
+          <h1 id="title">Arbeitsbereich</h1>
+          <button id="context-open" class="instructions-button" type="button" aria-haspopup="dialog" title="Projektanweisungen (AGENTS.md)" disabled>
+            <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><path d="M14 3v6h6M8 13h8m-8 4h5"/></svg>
+            Anweisungen
+          </button>
+        </div>
+        <div id="path" class="path">Kein Projekt geöffnet</div>
+      </div>
+      <button id="new" type="button" class="secondary" disabled>Neuer Chat</button>
+    </header>
+    <section id="scroll" class="scroll" aria-label="Chatverlauf" tabindex="0">
+      <div id="chat" class="chat"></div>
+      <div id="empty" class="empty">
+        <div class="logo" aria-hidden="true">π</div>
+        <div class="eyebrow">DEIN ARBEITSBEREICH</div>
+        <h2 id="empty-title">Woran arbeiten wir?</h2>
+        <p id="empty-copy">Schreib schon mal deine Nachricht. Zum Senden öffne links einen Projektordner.</p>
+      </div>
+    </section>
+    <footer>
+      <section id="pending" class="pending" aria-labelledby="pending-title" hidden>
+        <h2 id="pending-title">Warteschlange</h2><ol id="pending-list"></ol>
+      </section>
+      <form id="compose" class="compose">
+        <ul id="commands" class="commands" role="listbox" aria-label="Pi-Befehle" hidden></ul>
+        <textarea id="draft" aria-label="Nachricht" aria-keyshortcuts="Enter Control+Enter" aria-autocomplete="list" aria-controls="commands" placeholder="Nachricht an Pi …" rows="2" maxlength="200000"></textarea>
+        <div id="queue-choice" class="queue-choice" role="group" aria-label="Warteschlangenmodus" hidden>
+          <button id="queue-later" type="button" class="secondary">Hinten anstellen</button>
+          <button id="queue-next" type="button" class="secondary">Als Nächstes bearbeiten</button>
+          <button id="queue-cancel" type="button">Abbrechen</button>
+        </div>
+        <div class="compose-bottom"><button id="stop" type="button" class="secondary" hidden>Stoppen</button><button id="send" class="primary" disabled>Senden <span aria-hidden="true">↑</span></button></div>
+      </form>
+      <div class="footer-row"><span id="status" role="status">Projekt auswählen</span><select id="model" aria-label="KI-Modell" disabled><option>Kein Modell verfügbar</option></select></div>
+    </footer>
+  </main>
+  <dialog id="ask" aria-labelledby="ask-title">
+    <form method="dialog">
+      <h2 id="ask-title"></h2><p id="ask-message"></p><div id="ask-body"></div>
+      <div class="actions" id="ask-actions"></div>
+    </form>
+  </dialog>
+  <dialog id="context" aria-labelledby="context-title">
+    <h2 id="context-title">Projektanweisungen</h2>
+    <div class="context-controls">
+      <div class="context-picker">
+        <label for="context-file">AGENTS.md auswählen</label>
+        <select id="context-file"></select>
+      </div>
+      <button id="context-create" type="button" class="secondary" hidden><span aria-hidden="true">＋</span> AGENTS.md anlegen</button>
+    </div>
+    <p id="context-path" class="context-path"></p>
+    <textarea id="context-content" aria-label="Inhalt der AGENTS.md" spellcheck="false" disabled></textarea>
+    <p id="context-status" role="status"></p>
+    <div class="actions">
+      <button id="context-close" type="button" class="secondary">Schließen</button>
+      <button id="context-save" type="button" class="primary" disabled>Speichern</button>
+    </div>
+  </dialog>
+</body>
+</html>

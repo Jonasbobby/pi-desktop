@@ -1,0 +1,471 @@
+const { app, BrowserWindow, clipboard, dialog, ipcMain, shell, Menu } = require('electron');
+const fs = require('node:fs');
+const path = require('node:path');
+const { homedir } = require('node:os');
+const { createHash, randomUUID } = require('node:crypto');
+const { pathToFileURL } = require('node:url');
+const { Rpc, managedPi } = require('./rpc.cjs');
+const { builtins, commandList, parseCommand, modelInfo, findModel } = require('./commands.cjs');
+const { contextFiles, readContext, saveContext, projectContextDraft, createProjectContext } = require('./context-files.cjs');
+const bridge = path.join(__dirname, 'desktop-bridge.ts');
+const internal = name => name?.startsWith('desktop-internal-');
+
+const appId = 'Pi.Desktop.Local';
+const page = path.join(__dirname, 'index.html');
+const icon = path.join(__dirname, 'pi.ico');
+const agentDir = path.resolve(__dirname, '..');
+app.setName('Pi Desktop');
+app.setAppUserModelId(appId);
+let window, backend, cwd, busy = false, changing = false, quitting = false, readyToQuit = false;
+let projects = [], startup = projectArg(process.argv), promptPending = false, stopping = false;
+const questions = new Map();
+const isSetup = process.argv.includes('--create-shortcuts');
+const json = (file, fallback) => {
+  try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return fallback; }
+};
+const projectFile = () => path.join(app.getPath('userData'), 'projects.json');
+function projectArg(args) {
+  const arg = args.find(arg => arg.startsWith('--project='));
+  return arg?.slice('--project='.length);
+}
+function send(event) {
+  if (window && !window.isDestroyed()) window.webContents.send('pi:event', event);
+}
+function argsForShortcut() {
+  return `"${__dirname}"`;
+}
+function makeShortcuts() {
+  const programs = path.join(app.getPath('appData'), 'Microsoft', 'Windows', 'Start Menu', 'Programs');
+  fs.mkdirSync(programs, { recursive: true });
+  const options = {
+    target: process.execPath, args: argsForShortcut(), cwd: __dirname,
+    description: 'Pi im eigenen Markdown-Fenster öffnen', icon, iconIndex: 0, appUserModelId: appId,
+  };
+  const start = path.join(programs, 'Pi Desktop.lnk');
+  for (const file of [start, path.join(app.getPath('desktop'), 'Pi Desktop.lnk')]) {
+    if (!shell.writeShortcutLink(file, 'create', options)) throw new Error(`Verknüpfung konnte nicht erstellt werden: ${file}`);
+  }
+  return start;
+}
+function clearQuestions(client) {
+  for (const [id, request] of questions) {
+    if (request.resolve) request.resolve(undefined);
+    else client?.write({ type: 'extension_ui_response', id, cancelled: true });
+  }
+  questions.clear();
+  send({ type: 'questions_cleared' });
+}
+function choiceEvent(event) {
+  if (event.method !== 'editor' || event.title !== 'pi-desktop:choice:v1') return event;
+  try {
+    const { question, options, multiple } = JSON.parse(event.prefill);
+    if (typeof question === 'string' && question.trim() && question.length <= 1200 &&
+        Array.isArray(options) && options.length >= 2 && options.length <= 10 &&
+        options.every(option => typeof option === 'string' && option.trim() && option.length <= 300)) {
+      return { type: event.type, method: 'choice', id: event.id, title: question, options, multiple: multiple === true, timeout: event.timeout };
+    }
+  } catch { /* Invalid payload is treated as an ordinary editor request. */ }
+  return event;
+}
+function eventFrom(client, event) {
+  if (client !== backend) return;
+  if (event.type === 'agent_start') busy = true;
+  if (event.type === 'agent_settled') busy = false;
+  if (event.type === 'extension_error' && event.extensionPath === 'command:desktop-internal-reload' && client.internalReload) {
+    client.internalReload.error = event.error;
+    return;
+  }
+  if (event.type === 'extension_ui_request' && event.method === 'notify' && event.message?.startsWith('pi-desktop:context:')) {
+    const pending = client.contextQuery;
+    if (pending && event.message.startsWith(pending.marker)) pending.data = event.message.slice(pending.marker.length);
+    return;
+  }
+  if (event.type === 'extension_ui_request') event = choiceEvent(event);
+  if (event.type === 'extension_ui_request' && ['select', 'confirm', 'input', 'editor', 'choice'].includes(event.method)) {
+    const request = { ...event, expires: event.timeout ? Date.now() + event.timeout : Infinity };
+    questions.set(event.id, request);
+    if (event.timeout) setTimeout(() => { if (questions.get(event.id) === request) questions.delete(event.id); }, event.timeout).unref();
+  }
+  send(event);
+}
+async function availableModels(client) {
+  return (await client.request('get_available_models')).models.map(modelInfo);
+}
+async function snapshot() {
+  const client = backend;
+  if (!client) throw new Error('Bitte zuerst ein Projekt öffnen.');
+  const [state, { messages }, models, { commands }] = await Promise.all([
+    client.request('get_state'), client.request('get_messages'), availableModels(client), client.request('get_commands'),
+  ]);
+  client.extensionCommands = new Set(commands.filter(command => command.source === 'extension').map(command => command.name));
+  return { cwd, messages, projects, model: modelInfo(state.model), models, commands: commandList(commands.filter(command => !internal(command.name))), busy };
+}
+function sessionDir(project) {
+  const key = createHash('sha256').update(project.toLowerCase()).digest('hex');
+  return path.join(app.getPath('userData'), 'sessions', key);
+}
+async function openProject(directory, { reload = false, sessionFile } = {}) {
+  if (changing || busy || promptPending || stopping || questions.size || quitting) throw new Error('Bitte zuerst die laufende Aktion beenden.');
+  changing = true;
+  try {
+    const project = fs.realpathSync(directory);
+    if (!fs.statSync(project).isDirectory()) throw new Error('Bitte einen Ordner auswählen.');
+    if (cwd === project && backend && !reload) return null;
+    const { cli, root } = managedPi(agentDir);
+    const { node } = json(path.join(__dirname, 'runtime.json'), {});
+    const sessions = sessionDir(project);
+    fs.mkdirSync(sessions, { recursive: true });
+    const previous = backend;
+    backend = undefined;
+    await previous?.stop();
+    if (quitting) return null;
+    cwd = project;
+    send({ type: 'opening', cwd });
+    const sessionArgs = reload ? (sessionFile && fs.existsSync(sessionFile) ? ['--session', sessionFile] : []) : ['--continue'];
+    const client = new Rpc(node || 'node.exe', [cli, '--mode', 'rpc', '--extension', bridge, '--session-dir', sessions, ...sessionArgs], {
+      cwd, env: { ...process.env, PI_MANAGED_INSTALL_ROOT: root },
+    }, event => eventFrom(client, event), reason => {
+      if (backend !== client) return;
+      backend = undefined;
+      busy = false;
+      clearQuestions();
+      send({ type: 'disconnected', reason });
+    });
+    backend = client;
+    let state;
+    try { state = await snapshot(); } catch (error) {
+      if (backend === client) {
+        backend = undefined;
+        clearQuestions(client);
+        await client.stop();
+      }
+      throw error;
+    }
+    projects = [cwd, ...projects.filter(item => item.toLowerCase() !== cwd.toLowerCase())].slice(0, 12);
+    try { fs.writeFileSync(projectFile(), JSON.stringify(projects, null, 2)); }
+    catch (error) { send({ type: 'notice', text: `Projektliste konnte nicht gespeichert werden: ${error.message}` }); }
+    return { ...state, projects };
+  } finally { changing = false; }
+}
+function handle(name, handler) {
+  ipcMain.handle(`pi:${name}`, (event, ...args) => {
+    if (event.sender !== window?.webContents || event.senderFrame?.url !== pathToFileURL(page).href) {
+      throw new Error('Unbekannter Absender.');
+    }
+    return handler(...args);
+  });
+}
+async function newChat(client) {
+  const result = await client.request('new_session', {}, 900000);
+  return result?.cancelled ? null : snapshot();
+}
+function chooseCommandOption(title, options) {
+  const id = randomUUID();
+  return new Promise(resolve => {
+    questions.set(id, { expires: Infinity, resolve, options });
+    send({ type: 'extension_ui_request', id, method: 'select', title, options });
+  });
+}
+async function runBuiltin(client, name, args) {
+  if (builtins[name].unavailable) throw new Error(`/${name} wird in Pi Desktop noch nicht unterstützt.`);
+  if (name === 'reload') {
+    // Reserve the backend while obtaining the exact session; --continue could pick a different chat.
+    changing = true;
+    let state;
+    try { state = await client.request('get_state'); }
+    finally { changing = false; }
+    return { state: await openProject(cwd, { reload: true, sessionFile: state.sessionFile }), text: 'Pi wurde neu geladen.' };
+  }
+  changing = true;
+  const request = (type, properties) => client.request(type, properties, 900000);
+  try {
+    switch (name) {
+      case 'model': {
+        if (!args) return { text: 'Wähle ein Modell im Dropdown unter dem Chat.' };
+        const models = await availableModels(client);
+        const matches = findModel(models, args);
+        if (!matches.length) throw new Error(`Modell nicht verfügbar: ${args}`);
+        if (matches.length > 1) throw new Error('Mehrere Treffer. Verwende /model anbieter/modell.');
+        const { provider, id } = matches[0];
+        return { models, model: modelInfo(await request('set_model', { provider, modelId: id })) };
+      }
+      case 'thinking': {
+        const { levels } = await request('get_available_thinking_levels');
+        if (!args) return { text: `Denkstufe: ${(await request('get_state')).thinkingLevel}. Verfügbar: ${levels.join(', ')}.` };
+        if (!levels.includes(args)) throw new Error(`Verfügbare Denkstufen: ${levels.join(', ')}`);
+        await request('set_thinking_level', { level: args });
+        return { text: `Denkstufe: ${args}` };
+      }
+      case 'new': return { state: await newChat(client) };
+      case 'resume': {
+        const dir = fs.realpathSync(sessionDir(cwd));
+        const pick = await dialog.showOpenDialog(window, {
+          title: 'Desktop-Chat öffnen', defaultPath: dir, properties: ['openFile'], filters: [{ name: 'Pi-Sitzungen', extensions: ['jsonl'] }],
+        });
+        if (pick.canceled) return {};
+        const sessionPath = fs.realpathSync(pick.filePaths[0]);
+        if (path.relative(dir, path.dirname(sessionPath)) || path.extname(sessionPath).toLowerCase() !== '.jsonl') {
+          throw new Error('Bitte eine Desktop-Sitzung aus dem Sitzungsordner dieses Projekts auswählen.');
+        }
+        const result = await request('switch_session', { sessionPath });
+        return result.cancelled ? {} : { state: await snapshot() };
+      }
+      case 'name':
+        if (args) await request('set_session_name', { name: args });
+        return { text: `Chatname: ${(await request('get_state')).sessionName || 'Nicht benannt'}` };
+      case 'session': {
+        const [stats, state] = await Promise.all([request('get_session_stats'), request('get_state')]);
+        return { text: `${state.sessionName || 'Unbenannter Chat'} · ${stats.userMessages} Nutzernachrichten · ${stats.assistantMessages} Pi-Nachrichten · ${stats.tokens.total} Tokens` };
+      }
+      case 'fork': {
+        const { messages } = await request('get_fork_messages');
+        if (!messages.length) return { text: 'Es gibt noch keine Nachricht zum Abzweigen.' };
+        const options = messages.map(({ text }, i) => `${i + 1}. ${text.replace(/\s+/g, ' ').trim().slice(0, 100)}`);
+        const selected = await chooseCommandOption('Vor welcher Nachricht soll der Chat abzweigen?', options);
+        if (!selected || backend !== client || quitting) return {};
+        const result = await request('fork', { entryId: messages[options.indexOf(selected)].entryId });
+        return result.cancelled ? {} : { state: await snapshot(), draft: result.text };
+      }
+      case 'clone': {
+        const result = await request('clone');
+        return result.cancelled ? {} : { state: await snapshot(), text: 'Chat wurde dupliziert.' };
+      }
+      case 'compact': {
+        const result = await request('compact', args ? { customInstructions: args } : {});
+        return { state: await snapshot(), text: `Chatkontext zusammengefasst (${result.tokensBefore} Tokens vorher).` };
+      }
+      case 'copy': {
+        const { text } = await request('get_last_assistant_text');
+        if (text) clipboard.writeText(text);
+        return { text: text ? 'Letzte Pi-Antwort kopiert.' : 'Noch keine Pi-Antwort zum Kopieren.' };
+      }
+      case 'export': {
+        const pick = await dialog.showSaveDialog(window, {
+          title: 'Chat als HTML exportieren', defaultPath: path.join(cwd, 'pi-chat.html'), filters: [{ name: 'HTML', extensions: ['html'] }],
+        });
+        if (pick.canceled) return {};
+        const { path: output } = await request('export_html', { outputPath: pick.filePath });
+        return { text: `Chat exportiert: ${output}` };
+      }
+      case 'hotkeys': return { text: 'Enter: senden · Strg+Enter: Zeilenumbruch · /: Befehlsliste · ↑/↓: auswählen · Tab: übernehmen · Esc: Liste schließen' };
+      case 'changelog': {
+        const { packageDir } = managedPi(agentDir);
+        const text = fs.readFileSync(path.join(packageDir, 'CHANGELOG.md'), 'utf8');
+        return { text: (text.split(/^## /m).find((section, index) => index > 0 && !/^\[?unreleased/i.test(section)) || text).trim().slice(0, 8000) };
+      }
+      case 'quit': app.quit(); return {};
+      default: throw new Error('Unbekannter Desktop-Befehl.');
+    }
+  } finally { changing = false; }
+}
+function contextClient() {
+  if (!backend || busy || changing || promptPending || stopping || questions.size || quitting) throw new Error('Bitte zuerst die laufende Aktion beenden.');
+  return backend;
+}
+async function loadedContext(client) {
+  if (!client.extensionCommands?.has('desktop-internal-context')) throw new Error('Die Desktop-Erweiterung ist nicht geladen.');
+  const nonce = randomUUID();
+  const pending = { marker: `pi-desktop:context:${nonce}:` };
+  client.contextQuery = pending;
+  try {
+    await client.request('prompt', { message: `/desktop-internal-context ${nonce}` });
+    const paths = JSON.parse(pending.data ?? 'null');
+    if (!Array.isArray(paths)) throw new Error('Pi hat keine Kontextdateien gemeldet.');
+    return contextFiles(paths);
+  } finally { client.contextQuery = undefined; }
+}
+function requireContextReload(client) {
+  if (!client.extensionCommands?.has('desktop-internal-reload')) throw new Error('Die Desktop-Erweiterung ist nicht geladen.');
+}
+async function reloadEditedContext(client) {
+  changing = true;
+  const reload = client.internalReload = {};
+  try {
+    const result = await client.request('prompt', { message: '/desktop-internal-reload' }, 900000);
+    if (result?.disposition !== 'handled' || reload.error) throw new Error(reload.error || 'Pi hat das Neuladen nicht bestätigt.');
+    const { models, commands, model } = await snapshot();
+    return { state: { models, commands, model } };
+  } catch (error) {
+    return { warning: `Datei gespeichert, aber Pi konnte die Änderungen nicht neu laden. Verwende /reload. (${error.message})` };
+  } finally { client.internalReload = undefined; changing = false; }
+}
+function handlers() {
+  handle('init', async () => {
+    const project = startup || projects.find(item => fs.existsSync(item));
+    startup = undefined;
+    try { return project ? await openProject(project) : { projects }; }
+    catch (error) { return { projects, startupError: error.message }; }
+  });
+  handle('choose', async () => {
+    if (changing || busy || questions.size) return null;
+    const result = await dialog.showOpenDialog(window, { title: 'Projektordner öffnen', properties: ['openDirectory'], defaultPath: cwd || path.join(homedir(), 'Documents', 'Coding') });
+    if (!result.canceled) return openProject(result.filePaths[0]);
+    return null;
+  });
+  handle('recent', directory => {
+    if (!projects.includes(directory) && directory !== cwd) throw new Error('Unbekanntes Projekt.');
+    return openProject(directory);
+  });
+  handle('prompt', async (message, queueMode) => {
+    if (!backend || changing || promptPending || stopping || quitting || (!queueMode && (busy || questions.size))) throw new Error('Pi ist noch nicht bereit.');
+    if (typeof message !== 'string' || !message.trim() || message.length > 200000) throw new Error('Ungültige oder zu lange Nachricht.');
+    if (queueMode !== undefined && !['steer', 'followUp'].includes(queueMode)) throw new Error('Unbekannter Warteschlangenmodus.');
+    const client = backend;
+    const command = parseCommand(message);
+    if (internal(command?.name)) throw new Error('Dieser Befehl ist für Pi Desktop reserviert.');
+    const builtin = command && Object.hasOwn(builtins, command.name);
+    if (queueMode && (builtin || client.extensionCommands?.has(command?.name))) throw new Error('Diesen Befehl erst ausführen, wenn Pi wieder bereit ist.');
+    if (builtin) return { disposition: 'handled', ...await runBuiltin(client, command.name, command.args) };
+    const wasBusy = busy;
+    promptPending = busy = true;
+    try {
+      const result = await client.request('prompt', { message, streamingBehavior: queueMode }, 900000);
+      if (result?.disposition === 'handled') {
+        const state = await client.request('get_state').catch(() => null);
+        if (!wasBusy) busy = Boolean(state?.isStreaming || state?.isCompacting);
+        return { ...result, busy, ...(state && { model: modelInfo(state.model) ?? null }) };
+      }
+      return result;
+    } catch (error) { if (!wasBusy) busy = false; throw error; }
+    finally { promptPending = false; }
+  });
+  handle('set-model', async (provider, id) => {
+    if (!backend || busy || changing || questions.size) throw new Error('Pi ist noch nicht bereit.');
+    if (![provider, id].every(value => typeof value === 'string' && value.length > 0 && value.length <= 2048)) throw new Error('Ungültiges Modell.');
+    changing = true;
+    try { return modelInfo(await backend.request('set_model', { provider, modelId: id }, 900000)); }
+    finally { changing = false; }
+  });
+  handle('abort', async () => {
+    const client = backend;
+    if (!client || stopping) return;
+    stopping = true;
+    try {
+      await client.request('clear_queue');
+      const abort = client.request('abort');
+      clearQuestions(client);
+      await abort;
+    } finally { stopping = false; }
+  });
+  handle('new', async () => {
+    if (!backend || changing || busy || questions.size) return null;
+    changing = true;
+    try { return await newChat(backend); }
+    finally { changing = false; }
+  });
+  handle('reply', (id, value) => {
+    const request = questions.get(id);
+    if (!backend || !request) return;
+    questions.delete(id);
+    if (Date.now() >= request.expires) return;
+    if (request.resolve) {
+      request.resolve(request.options.includes(value) ? value : undefined);
+      return;
+    }
+    let data = { cancelled: true };
+    if (request.method === 'confirm' && typeof value === 'boolean') data = { confirmed: value };
+    else if (request.method === 'choice') {
+      const indexes = value?.indexes;
+      const custom = typeof value?.custom === 'string' && value.custom.length <= 4000 ? value.custom.trim() : null;
+      if (custom !== null && Array.isArray(indexes) && indexes.length <= request.options.length &&
+          new Set(indexes).size === indexes.length && indexes.every(index => Number.isInteger(index) && index >= 0 && index < request.options.length)) {
+        const count = indexes.length + Number(Boolean(custom));
+        if (count > 0 && (request.multiple || count === 1)) data = { value: JSON.stringify({ indexes, custom }) };
+      }
+    } else if (typeof value === 'string' && value.length <= 200000 && (request.method !== 'select' || request.options.includes(value))) data = { value };
+    backend.write({ type: 'extension_ui_response', id, ...data });
+  });
+  handle('context-list', async () => {
+    const client = contextClient();
+    changing = true;
+    try {
+      client.editableContext = await loadedContext(client);
+      const availableDraft = projectContextDraft(cwd);
+      const draft = client.contextDraft = availableDraft && { ...availableDraft, id: randomUUID() };
+      return { draft, files: [...client.editableContext].map(([id, { name, target }]) => ({ id, name, target })) };
+    } finally { changing = false; }
+  });
+  handle('context-read', id => {
+    const file = contextClient().editableContext?.get(id);
+    const { content, revision } = readContext(file);
+    return { content, revision };
+  });
+  handle('context-save', async (id, revision, content) => {
+    const client = contextClient();
+    requireContextReload(client);
+    const saved = saveContext(client.editableContext?.get(id), revision, content);
+    return { revision: saved.revision, ...(saved.changed && await reloadEditedContext(client)) };
+  });
+  handle('context-create', async (id, content) => {
+    const client = contextClient();
+    requireContextReload(client);
+    if (!client.contextDraft || client.contextDraft.id !== id) throw new Error('Öffne die Anweisungen für das aktuelle Projekt erneut.');
+    const { name, target, revision } = createProjectContext(cwd, content);
+    client.contextDraft = null;
+    client.editableContext.set(id, { name, target });
+    return { file: { id, name, target }, revision, ...await reloadEditedContext(client) };
+  });
+  handle('link', async href => {
+    if (typeof href !== 'string' || href.length > 4096) return;
+    let url;
+    try { url = new URL(href); } catch { return; }
+    if (!['https:', 'http:'].includes(url.protocol)) return;
+    const result = await dialog.showMessageBox(window, {
+      type: 'question', message: 'Link im Browser öffnen?', detail: url.href,
+      buttons: ['Abbrechen', 'Öffnen'], defaultId: 0, cancelId: 0,
+    });
+    if (result.response === 1) await shell.openExternal(url.href);
+  });
+}
+function createWindow() {
+  Menu.setApplicationMenu(null);
+  window = new BrowserWindow({
+    width: 1180, height: 840, minWidth: 650, minHeight: 500, backgroundColor: '#11131a',
+    title: 'Pi Desktop', icon, show: false, autoHideMenuBar: true,
+    webPreferences: { preload: path.join(__dirname, 'preload.cjs'), sandbox: true, contextIsolation: true, nodeIntegration: false, spellcheck: false, devTools: false },
+  });
+  window.setAppDetails({ appId, appIconPath: icon, relaunchCommand: `"${process.execPath}" ${argsForShortcut()}`, relaunchDisplayName: 'Pi Desktop' });
+  const contents = window.webContents;
+  contents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  contents.on('will-navigate', event => event.preventDefault());
+  contents.on('will-redirect', event => event.preventDefault());
+  contents.session.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
+  contents.session.setPermissionCheckHandler(() => false);
+  contents.session.on('will-download', event => event.preventDefault());
+  window.once('ready-to-show', () => window.show());
+  window.loadFile(page);
+}
+
+if (isSetup) {
+  app.whenReady().then(() => { makeShortcuts(); app.exit(0); }).catch(error => { console.error(error); app.exit(1); });
+} else if (!app.requestSingleInstanceLock()) {
+  app.quit();
+} else {
+  app.on('second-instance', async (_event, args) => {
+    if (!window || window.isDestroyed()) return;
+    if (window.isMinimized()) window.restore();
+    window.focus();
+    const project = projectArg(args);
+    if (!project || project === cwd) return;
+    try {
+      const state = await openProject(project);
+      if (state) send({ type: 'snapshot', state });
+    } catch (error) { send({ type: 'notice', text: error.message }); }
+  });
+  app.whenReady().then(() => {
+    const saved = json(projectFile(), []);
+    projects = Array.isArray(saved) ? saved.filter(item => typeof item === 'string').slice(0, 12) : [];
+    handlers();
+    createWindow();
+  });
+  app.on('window-all-closed', () => app.quit());
+  app.on('before-quit', event => {
+    if (readyToQuit) return;
+    quitting = true;
+    if (!backend) return;
+    event.preventDefault();
+    if (backend.stopping) return;
+    clearQuestions(backend);
+    backend.stop().finally(() => { readyToQuit = true; app.quit(); });
+  });
+}

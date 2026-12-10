@@ -1,0 +1,9 @@
+const { contextBridge, ipcRenderer } = require('electron');
+const api = {};
+for (const name of ['init', 'choose', 'recent', 'new', 'prompt', 'set-model', 'abort', 'context-list', 'context-read', 'context-save', 'context-create', 'reply', 'link']) {
+  api[name] = (...args) => ipcRenderer.invoke(`pi:${name}`, ...args);
+}
+api.onEvent = listener => {
+  ipcRenderer.on('pi:event', (_event, data) => listener(data));
+};
+contextBridge.exposeInMainWorld('pi', api);

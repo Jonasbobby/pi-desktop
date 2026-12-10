@@ -1,0 +1,174 @@
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { Rpc, managedPi } = require('./rpc.cjs');
+const { commandList, parseCommand, findModel, modelInfo } = require('./commands.cjs');
+const { contextFiles, readContext, saveContext, projectContextDraft, createProjectContext } = require('./context-files.cjs');
+
+const contextNonce = '00000000-0000-0000-0000-000000000001';
+
+test('loads Pi’s effective AGENTS files and reloads them without a model request', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pi-desktop-context-'));
+  const agentDir = path.join(dir, 'config');
+  const parent = path.join(dir, 'parent');
+  const project = path.join(parent, 'project');
+  const child = path.join(project, 'child');
+  fs.mkdirSync(child, { recursive: true });
+  fs.mkdirSync(agentDir);
+  const files = [path.join(agentDir, 'AGENTS.md'), path.join(parent, 'AGENTS.md'), path.join(project, 'AGENTS.override.md')];
+  for (const file of [...files, path.join(project, 'AGENTS.md'), path.join(child, 'AGENTS.md')]) fs.writeFileSync(file, 'Context\n');
+  const { cli, root } = managedPi(path.resolve(__dirname, '..'));
+  const events = [];
+  const client = new Rpc(process.execPath, [cli, '--mode', 'rpc', '--no-approve', '--no-session', '--extension', path.join(__dirname, 'desktop-bridge.ts')], {
+    cwd: project, env: { ...process.env, PI_MANAGED_INSTALL_ROOT: root, PI_CODING_AGENT_DIR: agentDir },
+  }, event => events.push(event));
+  try {
+    const commands = (await client.request('get_commands')).commands.map(command => command.name);
+    assert.ok(commands.includes('desktop-internal-context'), `Bridge did not load: ${client.stderr}`);
+    async function readLoadedFiles() {
+      events.length = 0;
+      const marker = `pi-desktop:context:${contextNonce}:`;
+      const result = await client.request('prompt', { message: `/desktop-internal-context ${contextNonce}` });
+      assert.equal(result.disposition, 'handled');
+      const report = events.find(event => event.method === 'notify' && event.message.startsWith(marker));
+      assert.ok(report, 'Expected a context files report');
+      return JSON.parse(report.message.slice(marker.length));
+    }
+    assert.deepEqual((await readLoadedFiles()).map(file => fs.realpathSync(file)), files.map(file => fs.realpathSync(file)));
+    fs.rmSync(files[2]);
+    assert.equal((await client.request('prompt', { message: '/desktop-internal-reload' })).disposition, 'handled');
+    assert.ok(!events.some(event => event.type === 'extension_error'));
+    assert.deepEqual((await readLoadedFiles()).map(file => fs.realpathSync(file)), [...files.slice(0, 2), path.join(project, 'AGENTS.md')].map(file => fs.realpathSync(file)));
+    assert.deepEqual((await client.request('get_messages')).messages, []);
+  } finally {
+    await client.stop();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('creates AGENTS.md only in the project root and never replaces an existing variant', () => {
+  const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'pi-desktop-create-')));
+  try {
+    const child = path.join(dir, 'child');
+    const filename = path.join(dir, 'AGENTS.md');
+    fs.mkdirSync(child);
+    fs.writeFileSync(path.join(child, 'AGENTS.md'), 'Child rules');
+    fs.writeFileSync(path.join(dir, 'CLAUDE.md'), 'Fallback');
+    assert.deepEqual(projectContextDraft(dir), { name: filename, fallback: 'CLAUDE.md' });
+    assert.equal(fs.existsSync(filename), false);
+    fs.writeFileSync(path.join(dir, 'AGENTS.override.md'), 'Override rules');
+    assert.equal(projectContextDraft(dir), null);
+    assert.throws(() => createProjectContext(dir, 'New rules'), /bereits/);
+    fs.rmSync(path.join(dir, 'AGENTS.override.md'));
+    const created = createProjectContext(dir, '# New rules\r\n');
+    assert.equal(created.name, filename);
+    assert.equal(readContext(created).revision, created.revision);
+    assert.equal(fs.readFileSync(filename, 'utf8'), '# New rules\n');
+    assert.equal(fs.readFileSync(path.join(dir, 'CLAUDE.md'), 'utf8'), 'Fallback');
+    assert.throws(() => createProjectContext(dir, 'Replacement'), /bereits/);
+    assert.equal(fs.readFileSync(filename, 'utf8'), '# New rules\n');
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('context edits preserve BOM/CRLF and reject external modifications', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pi-desktop-edit-'));
+  try {
+    const filename = path.join(dir, 'AGENTS.md');
+    fs.writeFileSync(filename, '\uFEFFOne\r\nTwo\r\n');
+    const entries = contextFiles([filename, filename, path.join(dir, 'README.md')]);
+    assert.equal(entries.size, 1);
+    const [file] = entries.values();
+    const { content, revision } = readContext(file);
+    assert.equal(content, 'One\r\nTwo\r\n');
+    const saved = saveContext(file, revision, 'Three\nFour\n');
+    assert.equal(saved.changed, true);
+    assert.equal(saved.revision, readContext(file).revision);
+    assert.equal(fs.readFileSync(filename, 'utf8'), '\uFEFFThree\r\nFour\r\n');
+    assert.throws(() => saveContext(file, revision, 'Outdated edit'), /außerhalb/);
+    assert.throws(() => readContext(undefined), /Datei hat sich geändert/);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('merges Pi resources with desktop commands and recognizes slash input', () => {
+  const commands = commandList([
+    { name: 'model', source: 'extension' },
+    { name: 'desktop', source: 'extension', sourceInfo: { path: 'not sent' } },
+    { name: 'review', source: 'prompt', description: 'Review changes' },
+    { name: 'skill:example', source: 'skill' },
+  ]);
+  assert.equal(commands.filter(command => command.name === 'model').length, 1);
+  assert.equal(commands.find(command => command.name === 'model').source, 'desktop');
+  assert.equal(commands.find(command => command.name === 'settings').unavailable, true);
+  assert.equal(commands.find(command => command.name === 'review').description, 'Review changes');
+  assert.equal(commands.find(command => command.name === 'desktop').sourceInfo, undefined);
+  assert.ok(commands.some(command => command.name === 'skill:example'));
+  assert.deepEqual(parseCommand(' /compact  first\nsecond '), { name: 'compact', args: 'first\nsecond' });
+  assert.deepEqual(parseCommand('/skill:example'), { name: 'skill:example', args: '' });
+  assert.equal(parseCommand('/src/app.js'), null);
+});
+
+test('model lookup prefers a qualified id and leaves ambiguous ids unresolved', () => {
+  const first = modelInfo({ id: 'my/model', provider: 'one', baseUrl: 'not sent' });
+  const second = modelInfo({ id: 'my/model', provider: 'two', name: 'Other' });
+  assert.deepEqual(first, { id: 'my/model', provider: 'one', name: 'my/model' });
+  assert.deepEqual(findModel([first, second], 'ONE/my/model'), [first]);
+  assert.deepEqual(findModel([first, second], 'my/model'), [first, second]);
+  assert.deepEqual(findModel([first, second], 'unknown'), []);
+});
+
+test('correlates concurrent requests, retains Unicode separators and streams events', async t => {
+  const script = `
+    let buffer = '';
+    process.stdin.setEncoding('utf8').on('data', chunk => {
+      const lines = (buffer + chunk).split('\\n');
+      buffer = lines.pop();
+      for (const line of lines) {
+        const { id, type, value } = JSON.parse(line);
+        if (type === 'abort') continue;
+        setTimeout(() => {
+          process.stdout.write(JSON.stringify({ type: 'notice', value }) + '\\n');
+          process.stdout.write(JSON.stringify({ type: 'response', id, success: type !== 'fail', error: 'expected error', data: value }) + '\\r\\n');
+        }, type === 'slow' ? 45 : 0);
+      }
+    });`;
+  const events = [];
+  const client = new Rpc(process.execPath, ['-e', script], {}, event => events.push(event));
+  t.after(() => client.stop());
+  const text = 'Grüße\u2028Pi\u2029✓';
+  const slow = client.request('slow', { value: text });
+  assert.equal(await client.request('fast', { value: 'fast' }), 'fast');
+  assert.equal(await slow, text);
+  assert.deepEqual(events.map(event => event.value), ['fast', text]);
+  await assert.rejects(client.request('fail'), /expected error/);
+});
+
+test('rejects outstanding requests on Pi exit', async t => {
+  const client = new Rpc(process.execPath, ['-e', 'process.exit(3)'], {}, () => {}, () => {});
+  t.after(() => client.stop());
+  await assert.rejects(client.request('get_state'), /\(3\)/);
+});
+
+test('installed Pi starts in the selected directory with a fresh desktop session', async () => {
+  const project = fs.mkdtempSync(path.join(os.tmpdir(), 'pi-desktop-test-'));
+  const sessions = path.join(project, 'sessions');
+  const { cli, root } = managedPi(path.resolve(__dirname, '..'));
+  const client = new Rpc(process.execPath, [cli, '--mode', 'rpc', '--no-approve', '--session-dir', sessions, '--continue'], {
+    cwd: project, env: { ...process.env, PI_MANAGED_INSTALL_ROOT: root },
+  }, () => {}, () => {});
+  try {
+    const state = await client.request('get_state');
+    assert.equal(state.isStreaming, false);
+    assert.deepEqual((await client.request('get_messages')).messages, []);
+    assert.ok((await client.request('get_commands')).commands.some(command => command.name === 'desktop'));
+    assert.ok(Array.isArray((await client.request('get_available_models')).models));
+    assert.equal((await client.request('prompt', { message: '/desktop' })).disposition, 'handled');
+    assert.deepEqual((await client.request('get_messages')).messages, []);
+    await client.request('new_session');
+    assert.notEqual((await client.request('get_state')).sessionId, state.sessionId);
+  } finally {
+    await client.stop();
+    fs.rmSync(project, { recursive: true, force: true });
+  }
+});
