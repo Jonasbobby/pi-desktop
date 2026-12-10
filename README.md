@@ -20,11 +20,15 @@ Wenn Pi eine Auswahl braucht, kann es per Werkzeug eine klickbare Frage mit Einf
 
 ## Modelle, Screenshots und Darstellung
 
-Unter **Modellanbieter** oder mit `/login [anbieter]` verwaltest du Anmeldungen im Pi-Anbieterkatalog. Je nach Anbieter öffnest du die Anmeldung im Browser oder gibst einen API-Schlüssel in ein separates, maskiertes Feld ein. Die App verwendet Pis lokale Anmeldedaten; Schlüssel und Browser-Codes erscheinen nicht im Chat. `/logout` entfernt eine lokal gespeicherte Anmeldung, nicht die Berechtigung beim Anbieter oder Variablen in Windows. Anbieter ohne interaktive Anmeldung und zusätzliche Endpunkte werden weiter über Pis Konfiguration eingerichtet. Anbieter, die erst durch Projekt-Erweiterungen registriert werden, sind von diesem Anmeldefenster nicht abgedeckt.
+Unter **⚙ Einstellungen → Modellanbieter** oder mit `/login [anbieter]` verwaltest du Anmeldungen im Pi-Anbieterkatalog. In der Anbieterliste kannst du nach Namen oder ID suchen. Je nach Anbieter öffnest du die Anmeldung im Browser oder gibst einen API-Schlüssel in ein separates, maskiertes Feld ein. Die App verwendet Pis lokale Anmeldedaten; Schlüssel und Browser-Codes erscheinen nicht im Chat. `/logout` entfernt eine lokal gespeicherte Anmeldung, nicht die Berechtigung beim Anbieter oder Variablen in Windows. Anbieter ohne interaktive Anmeldung und zusätzliche Endpunkte werden weiter über Pis Konfiguration eingerichtet. Anbieter, die erst durch Projekt-Erweiterungen registriert werden, sind von diesem Anmeldefenster nicht abgedeckt.
 
-Das Dropdown unter dem Chat zeigt das aktive Modell und die von Pi gemeldeten verfügbaren Modelle. `/model` öffnet die Auswahl, `/model anbieter/modell` wechselt direkt. Mit **Screenshot** oder **Strg+V** kannst du bis zu vier Bilder (PNG, JPEG oder WebP mit je höchstens 5 MB) anhängen. Die Vorschau zeigt, was beim Senden an ein bildfähiges Modell übertragen und im Chat gespeichert wird.
+Die durchsuchbare Auswahl unter dem Chat zeigt das aktive Modell und die von Pi gemeldeten verfügbaren Modelle. In der Modell- und Anbieterliste blätterst du mit **↑/↓**, wählst mit **Enter** und schließt die Liste mit **Esc**. `/model` öffnet die Auswahl, `/model anbieter/modell` wechselt direkt.
 
-Die **Akzentfarbe** links lässt sich auf Lila, Grün, Blau oder Weiß einstellen. Der dunkle Hintergrund bleibt unverändert. Die Auswahl bleibt beim Neustart erhalten.
+Mit **+**, **Strg+V** oder per **Drag-and-drop in den Chat** kannst du bis zu vier Bilder (PNG, JPEG oder WebP mit je höchstens 5 MB) anhängen. Die Vorschau zeigt, was beim Senden an ein bildfähiges Modell übertragen und im Chat gespeichert wird.
+
+Unter **⚙ Einstellungen → Akzentfarbe** kannst du Lila, Grün, Blau oder Weiß wählen. Der dunkle Hintergrund bleibt unverändert. Die Auswahl bleibt beim Neustart erhalten.
+
+**Nutzung** neben der Modellauswahl zeigt die Tokens, den geschätzten Kontextverbrauch, das Modelllimit pro Antwort und die geschätzten API-Kosten dieses Chats. Wenn Pi beim Arbeiten Limit-Angaben vom Anbieter erhält, zeigt die App auch diese mit Zeitstempel an. Nicht gemeldete Abo-Kontingente werden nicht geschätzt; manche Anbieter und Verbindungsarten liefern keine Angaben.
 
 ## Pi-Befehle
 

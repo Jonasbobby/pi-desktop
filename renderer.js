@@ -1,6 +1,6 @@
 const $ = id => document.getElementById(id);
 const chat = $('chat'), scroll = $('scroll'), draft = $('draft'), ask = $('ask');
-const api = window.pi, modelSelect = $('model'), commandMenu = $('commands');
+const api = window.pi, commandMenu = $('commands');
 let cwd, ready = false, busy = false, locked = false, projects = [], partial, frame, activeQuestion;
 let models = [], currentModel, commands = [], suggestions = [], selectedCommand = 0;
 let sending = false, stopping = false, attachments = [], loadingImages = false;
@@ -17,6 +17,7 @@ const mk = (tag, cls, text) => {
   if (text !== undefined) node.textContent = text;
   return node;
 };
+const modelPicker = createPicker($('model'), { label: 'KI-Modell', placeholder: 'Modell suchen …', onSelect: switchModel });
 const md = new marked.Marked({ gfm: true });
 md.use({ renderer: { html: () => '', image: ({ text }) => `[Bild: ${String(text).replace(/[&<>"']/g, '')}]` } });
 function markdown(node, text) {
@@ -59,7 +60,8 @@ function sync() {
   $('new').disabled = !ready || unavailable;
   $('context-open').disabled = !ready || unavailable;
   $('provider-open').disabled = unavailable;
-  modelSelect.disabled = !ready || unavailable || !models.length;
+  $('usage-open').disabled = !ready || locked;
+  modelPicker.disable(!ready || unavailable || !models.length);
   $('attach').disabled = locked || sending || loadingImages || attachments.length >= 4;
   $('send').disabled = !ready || locked || sending || stopping || loadingImages || (!draft.value.trim() && !attachments.length);
   $('stop').hidden = !busy;
@@ -67,23 +69,10 @@ function sync() {
   if ($('send').disabled) queueChoice.hidden = true;
 }
 function renderModels() {
-  const options = [...models];
-  const index = options.findIndex(item => item.provider === currentModel?.provider && item.id === currentModel?.id);
-  modelSelect.replaceChildren();
-  const label = model => `${model.name} · ${model.provider}`;
-  if (index < 0) {
-    const placeholder = mk('option', '', currentModel ? label(currentModel) : models.length ? 'Modell auswählen' : 'Kein Modell verfügbar');
-    placeholder.disabled = true;
-    placeholder.value = '';
-    modelSelect.append(placeholder);
-  }
-  for (const [i, model] of options.entries()) {
-    const option = mk('option', '', label(model));
-    option.value = String(i);
-    option.title = `${model.provider}/${model.id}`;
-    modelSelect.append(option);
-  }
-  modelSelect.value = index < 0 ? '' : String(index);
+  const index = models.findIndex(item => item.provider === currentModel?.provider && item.id === currentModel?.id);
+  const row = model => ({ label: model.name, detail: `${model.provider}/${model.id}` });
+  const fallback = currentModel ? row(currentModel) : { label: models.length ? 'Modell auswählen' : 'Kein Modell verfügbar' };
+  modelPicker.set(models.map((model, i) => ({ id: i, ...row(model) })), index, fallback);
 }
 function hideCommands() {
   commandMenu.hidden = true;
@@ -514,8 +503,75 @@ $('context-save').onclick = async () => {
   } catch (error) { editorStatus(error.message); }
   finally { contextLoading = false; syncEditor(); sync(); }
 };
-const providerDialog = $('provider-dialog'), providerSearch = $('provider-search'), providerSelect = $('provider-select');
-let providers = [], providerBusy = false, providerMode = 'login';
+const usageDialog = $('usage-dialog');
+const usageNumber = new Intl.NumberFormat('de-DE', { maximumFractionDigits: 2 });
+const usageCost = new Intl.NumberFormat('de-DE', { style: 'currency', currency: 'USD', maximumFractionDigits: 6 });
+const formatCount = value => Number.isFinite(value) ? usageNumber.format(value) : '–';
+let usageRead = 0;
+function usageRow(list, label, value) { list.append(mk('dt', '', label), mk('dd', '', value)); }
+function resetHint(reset) {
+  if (!reset) return '';
+  if (/^\d+$/.test(reset)) return ` · Reset nach ${reset} s`;
+  if (/^\d{4}-/.test(reset)) return ` · Reset ${new Date(reset).toLocaleString('de-DE')}`;
+  return ` · Reset nach ${reset}`;
+}
+function showUsage(info) {
+  const chatStats = $('usage-chat'), limitStats = $('usage-limits');
+  chatStats.replaceChildren();
+  limitStats.replaceChildren();
+  if (!info) { $('usage-status').textContent = 'Noch keine Nutzungsdaten verfügbar.'; return; }
+  $('usage-status').textContent = [info.model, info.provider].filter(Boolean).join(' · ');
+  if (info.context) {
+    const { tokens, contextWindow, percent } = info.context;
+    usageRow(chatStats, 'Kontext (geschätzt)', Number.isFinite(tokens)
+      ? `${formatCount(tokens)} / ${formatCount(contextWindow)} Tokens (${formatCount(percent)} %)`
+      : `Noch kein Wert / ${formatCount(contextWindow)} Tokens`);
+  }
+  usageRow(chatStats, 'Tokens insgesamt', formatCount(info.tokens?.total));
+  usageRow(chatStats, 'Modelllimit pro Antwort', Number.isFinite(info.maxOutput) ? `${formatCount(info.maxOutput)} Tokens` : '–');
+  if (Number.isFinite(info.cost)) usageRow(chatStats, 'Geschätzte API-Kosten', usageCost.format(info.cost));
+  const report = info.limits;
+  if (report) {
+    limitStats.append(mk('p', 'usage-note', `Zuletzt vom Anbieter gemeldet: ${new Date(report.timestamp).toLocaleTimeString('de-DE')}.`));
+    const summary = mk('dl');
+    for (const window of report.windows || []) {
+      const period = Number.isFinite(window.minutes) && window.minutes > 0 ? ` (${formatCount(window.minutes)} Min.)` : '';
+      const reset = Number.isFinite(window.resetsAt) && window.resetsAt > 0 ? ` · Reset ${new Date(window.resetsAt * 1000).toLocaleString('de-DE')}` : '';
+      usageRow(summary, window.label + period, `${formatCount(100 - window.used)} % übrig${reset}`);
+    }
+    for (const item of report.counters || []) {
+      const value = Number.isFinite(item.remaining) ? `${formatCount(item.remaining)}${Number.isFinite(item.limit) ? ` / ${formatCount(item.limit)}` : ''} übrig` : `Limit: ${formatCount(item.limit)}`;
+      usageRow(summary, item.label, value + resetHint(item.reset));
+    }
+    if (summary.childElementCount) limitStats.append(summary);
+    if (report.limited) limitStats.append(mk('p', 'usage-note', `Der Anbieter meldete HTTP 429.${Number.isFinite(report.retryAfter) ? ` Wartezeit: ${formatCount(report.retryAfter)} s.` : ''}`));
+  }
+  if (!report?.windows?.length) limitStats.append(mk('p', 'usage-note', 'Kein verbleibendes Abo-Kontingent gemeldet. Die Chat-Tokens sind kein Maß dafür.'));
+}
+async function refreshUsage() {
+  if (!usageDialog.open) return;
+  const read = ++usageRead;
+  try {
+    const info = await api.usage();
+    if (usageDialog.open && read === usageRead) showUsage(info);
+  } catch {
+    if (usageDialog.open && read === usageRead) $('usage-status').textContent = 'Die Nutzungsdaten konnten nicht geladen werden.';
+  }
+}
+$('usage-open').onclick = () => {
+  $('usage-chat').replaceChildren();
+  $('usage-limits').replaceChildren();
+  $('usage-status').textContent = 'Nutzung wird geladen …';
+  usageDialog.showModal();
+  void refreshUsage();
+};
+$('usage-close').onclick = () => usageDialog.close();
+const settingsDialog = $('settings-dialog'), providerDialog = $('provider-dialog');
+let providers = [], selectedProvider, providerBusy = false, providerMode = 'login', providerLoad = 0;
+const providerPicker = createPicker($('provider-select'), {
+  label: 'Anbieter', placeholder: 'Anbieternamen oder ID suchen …',
+  onSelect: id => renderProviderList(id),
+});
 function providerStatus(text) { $('provider-status').textContent = text; }
 function providerButton(label, action, cls = 'secondary') {
   const button = mk('button', cls, label);
@@ -526,7 +582,7 @@ function providerButton(label, action, cls = 'secondary') {
 function showProviderMethods() {
   const area = $('provider-methods');
   area.replaceChildren();
-  const provider = providers.find(item => item.id === providerSelect.value);
+  const provider = providers.find(item => item.id === selectedProvider);
   if (!provider || providerBusy) return;
   if (providerMode !== 'logout') {
     for (const method of provider.methods) {
@@ -538,18 +594,13 @@ function showProviderMethods() {
   }));
   if (!area.childElementCount) area.append(mk('p', 'path', 'Dieser Anbieter wird außerhalb der Anmeldung konfiguriert (z. B. über die Pi-Konfiguration oder Umgebungsvariablen).'));
 }
-function renderProviderList(selected) {
-  const previous = selected || providerSelect.value;
-  const query = providerSearch.value.trim().toLowerCase();
-  providerSelect.replaceChildren();
-  for (const entry of providers.filter(item => (providerMode !== 'logout' || item.stored) && `${item.name} ${item.id}`.toLowerCase().includes(query))) {
-    const option = mk('option', '', `${entry.name} · ${entry.id}${entry.stored ? ' · lokal angemeldet' : ''}`);
-    option.value = entry.id;
-    providerSelect.append(option);
-  }
-  if (Array.from(providerSelect.options).some(option => option.value === previous)) providerSelect.value = previous;
-  providerSelect.disabled = providerBusy || !providerSelect.options.length;
-  providerSearch.disabled = providerBusy;
+function renderProviderList(selected = selectedProvider) {
+  const options = providers.filter(item => providerMode !== 'logout' || item.stored);
+  selectedProvider = options.some(item => item.id === selected) ? selected : options[0]?.id;
+  providerPicker.set(options.map(item => ({
+    id: item.id, label: item.name, detail: item.id, badge: item.stored ? 'Angemeldet' : '',
+  })), selectedProvider, { label: 'Kein Anbieter verfügbar' });
+  providerPicker.disable(providerBusy || !options.length);
   showProviderMethods();
 }
 function clearAuthPanel() {
@@ -560,19 +611,25 @@ function clearAuthPanel() {
 }
 async function openProviderDialog({ provider = '', view = 'login' } = {}) {
   if (providerDialog.open) return;
+  if (settingsDialog.open) settingsDialog.close();
+  const load = ++providerLoad;
   providerMode = view;
-  providerSearch.value = provider;
   providers = [];
+  selectedProvider = undefined;
   clearAuthPanel();
   renderProviderList();
   $('provider-title').textContent = view === 'logout' ? 'Modellanbieter abmelden' : 'Modellanbieter';
   providerStatus('Anbieter werden geladen …');
   providerDialog.showModal();
   try {
-    providers = await api.providers();
-    renderProviderList(provider);
+    const available = await api.providers();
+    if (!providerDialog.open || load !== providerLoad) return;
+    providers = available;
+    const exact = available.find(item => (view !== 'logout' || item.stored) && [item.id, item.name].some(value => value.toLowerCase() === provider.toLowerCase()));
+    renderProviderList(exact?.id);
     providerStatus(view === 'logout' && !providers.some(item => item.stored) ? 'Keine lokal gespeicherte Anmeldung.' : '');
-  } catch { providerStatus('Pi konnte die Anbieter nicht laden.'); }
+    if (provider && !exact) providerPicker.open(provider);
+  } catch { if (providerDialog.open && load === providerLoad) providerStatus('Pi konnte die Anbieter nicht laden.'); }
 }
 async function providerAction(action, provider, method) {
   if (providerBusy) return;
@@ -634,22 +691,22 @@ function showAuthPrompt(event) {
 function closeProviderDialog() {
   if (providerBusy) {
     if (!$('provider-close').disabled) api['auth-cancel']().catch(() => providerStatus('Abbruch fehlgeschlagen.'));
-  } else { clearAuthPanel(); providerDialog.close(); }
+  } else { providerPicker.close(); clearAuthPanel(); providerDialog.close(); }
 }
+$('settings-open').onclick = () => settingsDialog.showModal();
+$('settings-close').onclick = () => settingsDialog.close();
 $('provider-open').onclick = () => openProviderDialog();
-providerSelect.onchange = showProviderMethods;
-providerSearch.oninput = () => renderProviderList();
 $('provider-close').onclick = closeProviderDialog;
 providerDialog.oncancel = event => { event.preventDefault(); closeProviderDialog(); };
-modelSelect.onchange = async () => {
-  const model = models[Number(modelSelect.value)];
+async function switchModel(index) {
+  const model = models[index];
   if (!model || locked || busy || sending || stopping || !ready) return;
   locked = true;
   sync();
   try { currentModel = await api['set-model'](model.provider, model.id); }
   catch (error) { notice(error.message, true); }
   finally { locked = false; renderModels(); sync(); }
-};
+}
 draft.oninput = () => { updateCommands(); sync(); };
 draft.onfocus = () => { updateCommands(); sync(); };
 draft.onblur = () => { hideCommands(); sync(); };
@@ -713,7 +770,7 @@ function renderAttachments() {
   strip.hidden = !attachments.length;
 }
 async function addScreenshots(files) {
-  if (loadingImages || sending) return;
+  if (loadingImages || sending || locked) return;
   const project = cwd;
   loadingImages = true;
   sync();
@@ -746,6 +803,36 @@ draft.onpaste = event => {
   const files = [...event.clipboardData.files].filter(file => file.type.startsWith('image/'));
   if (files.length) { event.preventDefault(); void addScreenshots(files); }
 };
+const dropArea = document.querySelector('main'), dropHint = $('drop-hint');
+let dragDepth = 0;
+const fileDrag = event => event.dataTransfer?.types.includes('Files');
+function endImageDrag() { dragDepth = 0; dropHint.hidden = true; }
+dropArea.addEventListener('dragenter', event => {
+  if (!fileDrag(event)) return;
+  event.preventDefault();
+  dragDepth++;
+  dropHint.hidden = $('attach').disabled;
+});
+dropArea.addEventListener('dragover', event => {
+  if (!fileDrag(event)) return;
+  event.preventDefault();
+  event.dataTransfer.dropEffect = $('attach').disabled ? 'none' : 'copy';
+  dropHint.hidden = $('attach').disabled;
+});
+dropArea.addEventListener('dragleave', () => {
+  if (dragDepth > 0) dragDepth--;
+  if (!dragDepth) endImageDrag();
+});
+dropArea.addEventListener('drop', event => {
+  if (!fileDrag(event)) return;
+  event.preventDefault();
+  endImageDrag();
+  if (!$('attach').disabled) { void addScreenshots([...event.dataTransfer.files]); draft.focus(); }
+});
+// File drops elsewhere in the window must not navigate away from the app.
+window.addEventListener('dragover', event => { if (fileDrag(event)) event.preventDefault(); });
+window.addEventListener('drop', event => { if (fileDrag(event)) { event.preventDefault(); endImageDrag(); } });
+window.addEventListener('dragend', endImageDrag);
 const themes = new Set(['purple', 'green', 'blue', 'white']);
 function applyTheme(value) {
   const theme = themes.has(value) ? value : 'purple';
@@ -782,8 +869,7 @@ async function sendPrompt(queueMode) {
   renderAttachments();
   if (message.trim() === '/model' && models.length) {
     sync();
-    modelSelect.focus();
-    try { modelSelect.showPicker(); } catch { /* Focus still allows keyboard selection. */ }
+    modelPicker.open();
     return;
   }
   const desktop = source === 'desktop', wasBusy = busy;
@@ -870,7 +956,8 @@ api.onEvent(event => {
       }
       break;
     case 'agent_start': busy = true; showStatus('Pi arbeitet …'); sync(); break;
-    case 'agent_settled': busy = false; collapseActivity(); showStatus(event.aborted ? 'Gestoppt' : 'Bereit'); sync(); break;
+    case 'agent_settled': busy = false; collapseActivity(); showStatus(event.aborted ? 'Gestoppt' : 'Bereit'); sync(); void refreshUsage(); break;
+    case 'limits_updated': void refreshUsage(); break;
     case 'queue_update': renderQueue(event); break;
     case 'questions_cleared': clearQuestionCards(); break;
     case 'compaction_start': showStatus('Pi fasst den Kontext zusammen …'); break;
@@ -894,5 +981,6 @@ api.onEvent(event => {
   }
   stick();
 });
+renderModels();
 sync();
 runChange(() => api.init());

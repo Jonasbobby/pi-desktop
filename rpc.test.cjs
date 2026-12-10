@@ -8,6 +8,24 @@ const { commandList, parseCommand, findModel, modelInfo } = require('./commands.
 const { contextFiles, readContext, saveContext, projectContextDraft, createProjectContext } = require('./context-files.cjs');
 const { promptImages } = require('./images.cjs');
 const { AuthFlow } = require('./provider-auth.cjs');
+const { usageHeaders } = require('./usage-headers.cjs');
+
+test('reports only published usage limits and keeps unknown quotas unknown', () => {
+  assert.equal(usageHeaders({ authorization: 'private', 'x-unknown-quota': '99' }, 200), null);
+  const report = usageHeaders({
+    'x-ratelimit-limit-requests': '100', 'x-ratelimit-remaining-requests': '42', 'x-ratelimit-reset-requests': '5m10s',
+    'x-codex-primary-used-percent': '15.5', 'x-codex-primary-window-minutes': '300',
+    'anthropic-ratelimit-input-tokens-remaining': '0', 'anthropic-ratelimit-input-tokens-reset': 'broken value',
+    'retry-after': '12', authorization: 'private',
+  }, 429);
+  assert.deepEqual(report.counters[0], { label: 'Anfragen', limit: 100, remaining: 42, reset: '5m10s' });
+  assert.equal(report.counters[1].remaining, 0);
+  assert.equal(report.counters[1].reset, undefined);
+  assert.equal(report.windows[0].used, 15.5);
+  assert.equal(report.windows[0].minutes, 300);
+  assert.equal(report.retryAfter, 12);
+  assert.doesNotMatch(JSON.stringify(report), /authorization|private|broken/);
+});
 
 test('validates screenshot type, size envelope and file signature', () => {
   const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a0uUAAAAASUVORK5CYII=';

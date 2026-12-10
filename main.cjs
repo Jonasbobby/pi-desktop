@@ -83,6 +83,17 @@ function eventFrom(client, event) {
     if (pending && event.message.startsWith(pending.marker)) pending.data = event.message.slice(pending.marker.length);
     return;
   }
+  if (event.type === 'extension_ui_request' && event.method === 'notify' && event.message?.startsWith('pi-desktop:usage:')) {
+    try {
+      const { provider, limits } = JSON.parse(event.message.slice('pi-desktop:usage:'.length));
+      if (typeof provider === 'string' && limits) {
+        client.reportedLimits ??= new Map();
+        client.reportedLimits.set(provider, { ...limits, timestamp: Date.now() });
+        send({ type: 'limits_updated' });
+      }
+    } catch { /* An incomplete provider report should not affect the chat. */ }
+    return;
+  }
   if (event.type === 'extension_ui_request') event = choiceEvent(event);
   if (event.type === 'extension_ui_request' && ['select', 'confirm', 'input', 'editor', 'choice'].includes(event.method)) {
     const request = { ...event, expires: event.timeout ? Date.now() + event.timeout : Infinity };
@@ -337,6 +348,17 @@ function startProviderAction(...args) {
   return providerWork;
 }
 function handlers() {
+  handle('usage', async () => {
+    const client = backend;
+    if (!client) return null;
+    const [stats, state] = await Promise.all([client.request('get_session_stats'), client.request('get_state')]);
+    if (client !== backend) return null;
+    return {
+      context: stats.contextUsage, tokens: stats.tokens, cost: stats.cost?.total,
+      model: state.model?.name || state.model?.id, maxOutput: state.model?.maxTokens,
+      provider: state.model?.provider, limits: client.reportedLimits?.get(state.model?.provider),
+    };
+  });
   handle('providers', async () => {
     try {
       const { runtime } = await providerRuntime(managedPi(agentDir).packageDir);
