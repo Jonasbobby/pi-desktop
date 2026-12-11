@@ -1141,14 +1141,14 @@ function updateWindowIcon() {
   if (!iconContext || iconFrame !== undefined) return;
   iconFrame = requestAnimationFrame(() => {
     iconFrame = undefined;
-    const palette = getComputedStyle(document.documentElement);
-    const rgb = name => {
+    const palette = getComputedStyle($('icon-palette'));
+    const rgb = color => {
       iconContext.clearRect(0, 0, 1, 1);
-      iconContext.fillStyle = palette.getPropertyValue(name).trim();
+      iconContext.fillStyle = color;
       iconContext.fillRect(0, 0, 1, 1);
       return Array.from(iconContext.getImageData(0, 0, 1, 1).data.slice(0, 3));
     };
-    api['window-icon'](rgb('--accent'), rgb('--on-accent')).catch(() => { /* The static app icon is still available. */ });
+    api['window-icon'](rgb(palette.backgroundColor), rgb(palette.color)).catch(() => { /* The static app icon is still available. */ });
   });
 }
 const appearanceOptions = $('appearance-options');
@@ -1166,7 +1166,11 @@ appearanceOptions.onchange = event => {
   applyAppearance(event.target.value);
   try { localStorage.setItem('pi-desktop-appearance', appearance); } catch { /* Appearance still applies in this window. */ }
 };
+const presetThemes = new Map([
+  ['nordlicht', 'Nordlicht'], ['espresso', 'Espresso'], ['paper', 'Papier & Tinte'], ['arcade', 'Arcade'], ['graphite', 'Graphit'],
+]);
 const themes = new Map([
+  ...presetThemes,
   ['purple', 'Lila'], ['blue', 'Blau'], ['teal', 'Türkis'], ['green', 'Grün'], ['gold', 'Gold'],
   ['orange', 'Orange'], ['red', 'Rot'], ['pink', 'Rosa'], ['white', 'Weiß'],
 ]);
@@ -1191,9 +1195,11 @@ for (const [theme, name] of themes) {
   };
   const preview = mk('span', 'theme-preview');
   preview.setAttribute('aria-hidden', 'true');
-  preview.append(mk('span', 'theme-preview-sidebar'), mk('span', 'theme-preview-chat'));
+  const previewChat = mk('span', 'theme-preview-chat');
+  previewChat.append(mk('span', 'theme-preview-code'));
+  preview.append(mk('span', 'theme-preview-sidebar'), previewChat);
   label.append(radio, preview, mk('span', 'theme-name', name));
-  $('theme-options').append(label);
+  $(presetThemes.has(theme) ? 'theme-presets' : 'theme-options').append(label);
   themeInputs.set(theme, radio);
 }
 try { applyTheme(localStorage.getItem('pi-desktop-theme')); } catch { applyTheme('purple'); }

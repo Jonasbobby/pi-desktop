@@ -14,6 +14,7 @@
   <script defer src="renderer.js"></script>
 </head>
 <body>
+  <span id="icon-palette" hidden></span>
   <aside class="sidebar" aria-label="Projekte">
     <div class="brand"><div class="logo" aria-hidden="true">π</div><div>Pi Desktop <small>CODE-ASSISTENT</small></div></div>
     <button id="open" class="project-open" type="button">＋ Projekt öffnen</button>
@@ -114,8 +115,12 @@
         <label><input type="radio" name="appearance" value="system"> Systemstandard</label>
       </div>
     </fieldset>
-    <h3 id="accent-title" class="theme-section-title">Akzentfarbe</h3>
-    <div id="theme-options" class="theme-grid" role="radiogroup" aria-labelledby="accent-title"></div>
+    <div role="radiogroup" aria-label="Theme">
+      <h3 class="theme-section-title">Design-Themes</h3>
+      <div id="theme-presets" class="theme-grid"></div>
+      <h3 class="theme-section-title theme-accents-title">Akzentfarben</h3>
+      <div id="theme-options" class="theme-grid"></div>
+    </div>
     <div class="actions"><button id="theme-back" class="secondary" type="button">Zurück</button></div>
   </dialog>
   <dialog id="models-dialog" class="settings-subpage" aria-labelledby="models-title">
