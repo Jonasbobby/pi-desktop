@@ -257,6 +257,8 @@ test('installed Pi starts in the selected directory with a fresh desktop session
     assert.deepEqual((await client.request('get_messages')).messages, []);
     assert.ok((await client.request('get_commands')).commands.some(command => command.name === 'desktop'));
     assert.ok(Array.isArray((await client.request('get_available_models')).models));
+    const { levels } = await client.request('get_available_thinking_levels');
+    assert.ok(levels.includes(state.thinkingLevel), 'Pi should report its active level as available');
     assert.equal((await client.request('prompt', { message: '/desktop' })).disposition, 'handled');
     assert.deepEqual((await client.request('get_messages')).messages, []);
     await client.request('new_session');

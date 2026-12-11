@@ -2,7 +2,8 @@ const $ = id => document.getElementById(id);
 const chat = $('chat'), scroll = $('scroll'), draft = $('draft'), ask = $('ask');
 const api = window.pi, commandMenu = $('commands');
 let cwd, ready = false, busy = false, locked = false, projects = [], partial, frame, activeQuestion;
-let models = [], currentModel, commands = [], suggestions = [], selectedCommand = 0;
+let models = [], currentModel, activeThinking, commands = [], suggestions = [], selectedCommand = 0;
+const thinkingLabels = { off: 'Aus', minimal: 'Minimal', low: 'Niedrig', medium: 'Mittel', high: 'Hoch', xhigh: 'Sehr hoch', max: 'Maximum' };
 let sending = false, stopping = false, attachments = [], loadingImages = false;
 const imageTypes = ['image/png', 'image/jpeg', 'image/webp'];
 const chatSearch = $('chat-search'), renameDialog = $('chat-rename');
@@ -20,6 +21,7 @@ const mk = (tag, cls, text) => {
   return node;
 };
 const modelPicker = createPicker($('model'), { label: 'KI-Modell', placeholder: 'Modell suchen …', onSelect: switchModel });
+const thinkingPicker = createPicker($('thinking'), { label: 'Denkaufwand', placeholder: 'Denkstufe suchen …', onSelect: switchThinking });
 const md = new marked.Marked({ gfm: true });
 md.use({ renderer: { html: () => '', image: ({ text }) => `[Bild: ${String(text).replace(/[&<>"']/g, '')}]` } });
 function markdown(node, text) {
@@ -66,6 +68,7 @@ function sync() {
   $('provider-open').disabled = unavailable;
   $('usage-open').disabled = !ready || locked;
   modelPicker.disable(!ready || unavailable || !models.length);
+  thinkingPicker.disable(!ready || unavailable || !currentModel || (activeThinking?.levels.length ?? 0) <= 1);
   $('attach').disabled = locked || sending || loadingImages || attachments.length >= 4;
   $('send').disabled = !ready || locked || sending || stopping || loadingImages || (!draft.value.trim() && !attachments.length);
   $('stop').hidden = !busy;
@@ -77,7 +80,16 @@ function renderModels() {
   const row = model => ({ label: model.name, detail: `${model.provider}/${model.id}` });
   const fallback = currentModel ? row(currentModel) : { label: models.length ? 'Modell auswählen' : 'Kein Modell verfügbar' };
   modelPicker.set(models.map((model, i) => ({ id: i, ...row(model) })), index, fallback);
+  renderThinking();
   renderQuota();
+}
+function renderThinking() {
+  const row = level => {
+    const label = thinkingLabels[level] || level;
+    return { id: level, label, detail: level, selectedLabel: `Denken: ${label}` };
+  };
+  const levels = activeThinking?.levels || [], current = activeThinking?.level;
+  thinkingPicker.set(levels.map(row), current, currentModel && current ? row(current) : { label: 'Denkaufwand' });
 }
 function hideCommands() {
   commandMenu.hidden = true;
@@ -269,6 +281,7 @@ function apply(state) {
     ready = true;
     busy = state.busy;
     currentModel = state.model;
+    activeThinking = state.thinking;
     models = state.models;
     commands = state.commands;
     renderModels();
@@ -594,7 +607,7 @@ $('context-save').onclick = async () => {
       renderContextSelect(result.file.id);
     }
     if (result.state) {
-      ({ models, commands, model: currentModel } = result.state);
+      ({ models, commands, model: currentModel, thinking: activeThinking } = result.state);
       renderModels();
     }
     contextFile.original = contextText.value;
@@ -852,9 +865,17 @@ async function switchModel(index) {
   if (!model || locked || busy || sending || stopping || !ready) return;
   locked = true;
   sync();
-  try { currentModel = await api['set-model'](model.provider, model.id); }
+  try { ({ model: currentModel, thinking: activeThinking } = await api['set-model'](model.provider, model.id)); }
   catch (error) { notice(error.message, true); }
   finally { locked = false; renderModels(); sync(); }
+}
+async function switchThinking(level) {
+  if (!ready || locked || busy || sending || stopping || !activeThinking?.levels.includes(level) || activeThinking.level === level) return;
+  locked = true;
+  sync();
+  try { activeThinking = await api['set-thinking'](level); }
+  catch (error) { notice(error.message, true); }
+  finally { locked = false; renderThinking(); sync(); }
 }
 draft.oninput = () => { updateCommands(); sync(); };
 draft.onfocus = () => { updateCommands(); sync(); };
@@ -1038,6 +1059,7 @@ async function sendPrompt(queueMode) {
       if (typeof response.draft === 'string' && !draft.value) draft.value = response.draft;
       if (response.models) models = response.models;
       if (Object.hasOwn(response, 'model')) currentModel = response.model;
+      if (response.thinking) activeThinking = response.thinking;
       renderModels();
       busy = Boolean(response.busy ?? response.state?.busy);
       showStatus(busy ? 'Pi arbeitet …' : 'Bereit');
@@ -1077,7 +1099,7 @@ api.onEvent(event => {
       chatLoaded = false;
       if (renameDialog.open) renameDialog.close();
       renderChats();
-      models = []; currentModel = undefined; commands = [];
+      models = []; currentModel = activeThinking = undefined; commands = [];
       quotaReports.clear();
       renderModels(); hideCommands();
       resetChat(); displayPath(); listProjects(); showStatus('Projekt wird geladen …');
@@ -1085,7 +1107,7 @@ api.onEvent(event => {
     case 'snapshot': apply(event.state); break;
     case 'disconnected':
       ready = busy = false;
-      models = []; currentModel = undefined; commands = [];
+      models = []; currentModel = activeThinking = undefined; commands = [];
       quotaReports.clear();
       renderModels(); hideCommands();
       clearQuestionCards();
@@ -1117,6 +1139,12 @@ api.onEvent(event => {
     case 'agent_settled': busy = false; collapseActivity(); showStatus(event.aborted ? 'Gestoppt' : 'Bereit'); sync(); void refreshUsage(); void refreshChats(); break;
     case 'limits_updated': recordQuota(event.provider, event.report); void refreshUsage(); break;
     case 'session_info_changed': void refreshChats(); break;
+    case 'thinking_level_changed':
+      if (activeThinking && typeof event.level === 'string') {
+        activeThinking = { ...activeThinking, level: event.level };
+        renderThinking();
+      }
+      break;
     case 'queue_update': renderQueue(event); break;
     case 'questions_cleared': clearQuestionCards(); break;
     case 'compaction_start': showStatus('Pi fasst den Kontext zusammen …'); break;

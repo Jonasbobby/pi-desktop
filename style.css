@@ -95,10 +95,11 @@ textarea, input, select { font: inherit; color: inherit; border: 1px solid var(-
 .pending ol { max-height: 16vh; overflow-y: auto; margin: 4px 0 0; padding-left: 22px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .footer-row { color: var(--muted); font-size: 11px; }
 .footer-row { justify-content: space-between; margin: 6px 3px 0; }
-#status { white-space: nowrap; }
+#status { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .picker { position: relative; min-width: 0; font-size: 14px; }
 .footer-tools { display: flex; align-items: center; gap: 7px; min-width: 0; max-width: 74%; }
-#model { width: max-content; font-size: 12px; color: var(--text); }
+#model, #thinking { width: max-content; font-size: 12px; color: var(--text); }
+#thinking { flex: none; }
 #usage-open { flex: none; padding: 5px 8px; }
 .quota-used { flex: none; color: var(--accent); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .quota-used[data-unavailable] { color: var(--muted); }
@@ -108,6 +109,7 @@ textarea, input, select { font: inherit; color: inherit; border: 1px solid var(-
 .picker-trigger[aria-expanded="true"] .picker-chevron { transform: translateY(2px) rotate(225deg); }
 .picker-panel { margin-top: 6px; padding: 7px; border: 1px solid var(--tint-line); border-radius: 15px; background: var(--panel); box-shadow: 0 12px 30px #090a1290; }
 .picker-up .picker-panel { position: absolute; z-index: 3; right: 0; bottom: calc(100% + 6px); width: min(390px, 68vw); }
+#thinking .picker-panel { width: min(230px, 55vw); }
 .picker-search { border-radius: 9px; }
 .picker-options { position: relative; max-height: min(35vh, 240px); overflow-y: auto; scrollbar-color: #434a61 var(--base); list-style: none; padding: 0; margin: 6px 0 0; }
 .picker-option { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 6px 9px; border-radius: 8px; cursor: pointer; }

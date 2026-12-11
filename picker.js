@@ -119,7 +119,7 @@ function createPicker(root, { label, placeholder, onSelect }) {
       items = entries;
       selected = id;
       const item = items.find(row => row.id === id) || fallback;
-      value.textContent = item?.label ?? label;
+      value.textContent = item?.selectedLabel ?? item?.label ?? label;
       trigger.title = item?.detail || '';
       trigger.setAttribute('aria-label', item?.label ? `${label}: ${item.label}` : label);
       if (!panel.hidden) renderOptions(true);

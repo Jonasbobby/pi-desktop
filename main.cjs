@@ -116,14 +116,29 @@ function eventFrom(client, event) {
 async function availableModels(client) {
   return (await client.request('get_available_models')).models.map(modelInfo);
 }
+async function thinkingProfile(client, state) {
+  const [current, { levels }] = await Promise.all([state ?? client.request('get_state'), client.request('get_available_thinking_levels')]);
+  return { level: current.thinkingLevel, levels };
+}
+async function changeThinking(client, level) {
+  const { levels } = await client.request('get_available_thinking_levels');
+  if (!levels.includes(level)) throw new Error(`Verfügbare Denkstufen: ${levels.join(', ')}.`);
+  await client.request('set_thinking_level', { level });
+  return { level: (await client.request('get_state')).thinkingLevel, levels };
+}
+async function switchModelAndReadThinking(client, provider, id) {
+  const model = modelInfo(await client.request('set_model', { provider, modelId: id }, 900000));
+  return { model, thinking: await thinkingProfile(client) };
+}
 async function snapshot() {
   const client = backend;
   if (!client) throw new Error('Bitte zuerst ein Projekt öffnen.');
-  const [state, { messages }, models, { commands }] = await Promise.all([
-    client.request('get_state'), client.request('get_messages'), availableModels(client), client.request('get_commands'),
+  const stateRequest = client.request('get_state');
+  const [state, { messages }, models, { commands }, thinking] = await Promise.all([
+    stateRequest, client.request('get_messages'), availableModels(client), client.request('get_commands'), thinkingProfile(client, stateRequest),
   ]);
   client.extensionCommands = new Set(commands.filter(command => command.source === 'extension').map(command => command.name));
-  return { cwd, messages, projects, sessionId: state.sessionId, sessionName: state.sessionName, model: modelInfo(state.model), models, commands: commandList(commands.filter(command => !internal(command.name))), busy };
+  return { cwd, messages, projects, sessionId: state.sessionId, sessionName: state.sessionName, model: modelInfo(state.model), thinking, models, commands: commandList(commands.filter(command => !internal(command.name))), busy };
 }
 function sessionDir(project) {
   const key = createHash('sha256').update(project.toLowerCase()).digest('hex');
@@ -213,14 +228,11 @@ async function runBuiltin(client, name, args) {
         if (!matches.length) throw new Error(`Modell nicht verfügbar: ${args}`);
         if (matches.length > 1) throw new Error('Mehrere Treffer. Verwende /model anbieter/modell.');
         const { provider, id } = matches[0];
-        return { models, model: modelInfo(await request('set_model', { provider, modelId: id })) };
+        return { models, ...await switchModelAndReadThinking(client, provider, id) };
       }
       case 'thinking': {
-        const { levels } = await request('get_available_thinking_levels');
-        if (!args) return { text: `Denkstufe: ${(await request('get_state')).thinkingLevel}. Verfügbar: ${levels.join(', ')}.` };
-        if (!levels.includes(args)) throw new Error(`Verfügbare Denkstufen: ${levels.join(', ')}`);
-        await request('set_thinking_level', { level: args });
-        return { text: `Denkstufe: ${args}` };
+        const thinking = args ? await changeThinking(client, args) : await thinkingProfile(client);
+        return { thinking, text: `Denkstufe: ${thinking.level}. Verfügbar: ${thinking.levels.join(', ')}.` };
       }
       case 'new': return { state: await newChat(client) };
       case 'resume': return { chatList: true };
@@ -297,8 +309,8 @@ async function reloadEditedContext(client) {
   try {
     const result = await client.request('prompt', { message: '/desktop-internal-reload' }, 900000);
     if (result?.disposition !== 'handled' || reload.error) throw new Error(reload.error || 'Pi hat das Neuladen nicht bestätigt.');
-    const { models, commands, model } = await snapshot();
-    return { state: { models, commands, model } };
+    const { models, commands, model, thinking } = await snapshot();
+    return { state: { models, commands, model, thinking } };
   } catch (error) {
     return { warning: `Datei gespeichert, aber Pi konnte die Änderungen nicht neu laden. Verwende /reload. (${error.message})` };
   } finally { client.internalReload = undefined; changing = false; }
@@ -403,17 +415,24 @@ function handlers() {
       if (result?.disposition === 'handled') {
         const state = await client.request('get_state').catch(() => null);
         if (!wasBusy) busy = Boolean(state?.isStreaming || state?.isCompacting);
-        return { ...result, busy, ...(state && { model: modelInfo(state.model) ?? null }) };
+        const thinking = state && await thinkingProfile(client, state).catch(() => undefined);
+        return { ...result, busy, ...(state && { model: modelInfo(state.model) ?? null, thinking }) };
       }
       return result;
     } catch (error) { if (!wasBusy) busy = false; throw error; }
     finally { promptPending = false; }
   });
   handle('set-model', async (provider, id) => {
-    if (!backend || busy || changing || questions.size) throw new Error('Pi ist noch nicht bereit.');
+    const client = contextClient();
     if (![provider, id].every(value => typeof value === 'string' && value.length > 0 && value.length <= 2048)) throw new Error('Ungültiges Modell.');
     changing = true;
-    try { return modelInfo(await backend.request('set_model', { provider, modelId: id }, 900000)); }
+    try { return await switchModelAndReadThinking(client, provider, id); }
+    finally { changing = false; }
+  });
+  handle('set-thinking', async level => {
+    const client = contextClient();
+    changing = true;
+    try { return await changeThinking(client, level); }
     finally { changing = false; }
   });
   handle('abort', async () => {

@@ -30,7 +30,7 @@ Wenn Pi eine Auswahl braucht, kann es per Werkzeug eine klickbare Frage mit Einf
 
 Unter **⚙ Einstellungen → Modellanbieter** oder mit `/login [anbieter]` verwaltest du Anmeldungen im Pi-Anbieterkatalog. In der Anbieterliste kannst du nach Namen oder ID suchen. Je nach Anbieter öffnest du die Anmeldung im Browser oder gibst einen API-Schlüssel in ein separates, maskiertes Feld ein. Die App verwendet Pis lokale Anmeldedaten; Schlüssel und Browser-Codes erscheinen nicht im Chat. `/logout` entfernt eine lokal gespeicherte Anmeldung, nicht die Berechtigung beim Anbieter oder Variablen in Windows. Anbieter ohne interaktive Anmeldung und zusätzliche Endpunkte werden weiter über Pis Konfiguration eingerichtet. Anbieter, die erst durch Projekt-Erweiterungen registriert werden, sind von diesem Anmeldefenster nicht abgedeckt.
 
-Die durchsuchbare Auswahl unter dem Chat zeigt das aktive Modell und die von Pi gemeldeten verfügbaren Modelle. In der Modell- und Anbieterliste blätterst du mit **↑/↓**, wählst mit **Enter** und schließt die Liste mit **Esc**. `/model` öffnet die Auswahl, `/model anbieter/modell` wechselt direkt.
+Die durchsuchbare Auswahl unter dem Chat zeigt das aktive Modell und die von Pi gemeldeten verfügbaren Modelle. In der Modell- und Anbieterliste blätterst du mit **↑/↓**, wählst mit **Enter** und schließt die Liste mit **Esc**. `/model` öffnet die Auswahl, `/model anbieter/modell` wechselt direkt. Direkt links daneben zeigt **Denken** die aktive Denkstufe. Es sind nur die Stufen auswählbar, die das aktuelle Modell unterstützt. `/thinking [stufe]` bleibt ebenfalls verfügbar.
 
 Mit **+**, **Strg+V** oder per **Drag-and-drop in den Chat** kannst du bis zu vier Bilder (PNG, JPEG oder WebP mit je höchstens 5 MB) anhängen. Die Vorschau zeigt, was beim Senden an ein bildfähiges Modell übertragen und im Chat gespeichert wird.
 
@@ -54,7 +54,7 @@ npm run setup
 npm test
 ```
 
-Das Setup erstellt die beiden Windows-Verknüpfungen und kopiert den Launcher nach `~/.pi/agent/extensions/pi-desktop.ts`. `npm test` prüft das RPC-Protokoll sowie den Start mit der installierten Pi-Version ohne Modellanfrage. `npm start` öffnet das Fenster direkt. `npm run dist:win` erzeugt den Windows-x64-Installer in `dist/`. GitHub Actions baut und veröffentlicht ihn bei neuen Versionstags.
+Das Setup erstellt die beiden Windows-Verknüpfungen und kopiert den Launcher nach `~/.pi/agent/extensions/pi-desktop.ts`. `npm test` prüft das RPC-Protokoll sowie den Start mit der installierten Pi-Version ohne Modellanfrage. `npm start` öffnet das Fenster direkt. `npm run dist:win` erzeugt den Windows-x64-Installer in `dist/`. Der GitHub-Actions-Workflow für den Installer wird bei Bedarf manuell für einen vorhandenen Versionstag gestartet. Ein Git-Tag allein löst keinen Build aus.
 
 ## Lizenz
 
