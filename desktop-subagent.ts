@@ -45,8 +45,10 @@ export function registerDesktopSubagent(pi: ExtensionAPI) {
       complexity: StringEnum(['simple', 'complex'] as const),
     }),
     async execute(_id, args, signal, onUpdate, ctx) {
-      const answer = (text: string, failed = false, details: Record<string, string> = {}) => ({
-        content: [{ type: 'text' as const, text }], details: { ...details, failed },
+      let selectedModel: { provider: string; id: string } | undefined;
+      const answer = (text: string, failed = false, phase = signal?.aborted ? 'aborted' : failed ? 'failed' : 'done', tool?: string) => ({
+        content: [{ type: 'text' as const, text }],
+        details: { role: args.role, provider: selectedModel?.provider, model: selectedModel?.id, phase, tool, failed },
       });
       if (ctx.mode !== 'rpc') return answer('Subagent-Routing ist nur in Pi Desktop verfügbar.', true);
       if (signal?.aborted) return answer('Subagent abgebrochen.', true);
@@ -64,6 +66,7 @@ export function registerDesktopSubagent(pi: ExtensionAPI) {
       if (!model) return answer('Kein erlaubtes Subagent-Modell verfügbar. Prüfe Einstellungen → Subagenten. Es wurde keine Anfrage gestartet.', true);
       const cli = process.argv[1];
       if (!cli) return answer('Pi konnte den Subagent-Prozess nicht starten.', true);
+      selectedModel = model;
       const chosen = `${model.provider}/${model.id}`;
       const taskTitle = `${args.role} → ${chosen}`;
       const usageMessages: AssistantMessage[] = [];
@@ -73,7 +76,7 @@ export function registerDesktopSubagent(pi: ExtensionAPI) {
         cwd: ctx.cwd, env: { ...process.env, PI_DESKTOP_SUBAGENT_POLICY_FILE: '' },
       }, event => {
         if (event.type === 'message_end' && event.message?.role === 'assistant') usageMessages.push(event.message);
-        if (event.type === 'tool_execution_start') onUpdate?.(answer(`${taskTitle}\nTool: ${event.toolName}`));
+        if (event.type === 'tool_execution_start') onUpdate?.(answer(`${taskTitle}\nTool: ${event.toolName}`, false, 'running', event.toolName));
         if (event.type === 'agent_settled') complete();
       }, () => complete('Subagent-Prozess wurde beendet.'));
       running++;
@@ -82,13 +85,14 @@ export function registerDesktopSubagent(pi: ExtensionAPI) {
       signal?.addEventListener('abort', abort, { once: true });
       try {
         if (signal?.aborted) { abort(); return answer('Subagent abgebrochen.', true); }
-        onUpdate?.(answer(`${taskTitle}\nStartet …`));
+        onUpdate?.(answer(`${taskTitle}\nStartet …`, false, 'starting'));
         // Use the exact provider + id and fail rather than let the child pick a fallback.
         const selected = await child.request('set_model', { provider: model.provider, modelId: model.id });
         if (selected?.api === 'pi-virtual') return answer(`${taskTitle}\nVirtuelle Modelle werden für Subagenten nicht automatisch gestartet.`, true);
         const { levels } = await child.request('get_available_thinking_levels');
         const level = args.complexity === 'simple' ? levels[0] : ctx.thinkingLevel;
         await child.request('set_thinking_level', { level });
+        onUpdate?.(answer(`${taskTitle}\nLäuft …`, false, 'running'));
         const response = await child.request('prompt', { message: `${roles[args.role]}\nKeep the result concise. Do not start further subagents.\n\nTask: ${args.task}` });
         if (response?.disposition === 'handled') return answer(`${taskTitle}\nDie Eingabe wurde vom Subagenten nicht ausgeführt.`, true);
         const failure = await settled;
@@ -97,7 +101,7 @@ export function registerDesktopSubagent(pi: ExtensionAPI) {
         if (last?.stopReason === 'error' || last?.stopReason === 'aborted') return answer(`${taskTitle}\nDie Modellanfrage ist fehlgeschlagen oder wurde abgebrochen.`, true);
         const { text } = await child.request('get_last_assistant_text');
         const summary = typeof text === 'string' ? text.trim().slice(0, maxAnswer) : '';
-        return answer(`${taskTitle}\n\n${summary || 'Keine Textantwort erhalten.'}`, !summary, { provider: model.provider, model: model.id, role: args.role });
+        return answer(`${taskTitle}\n\n${summary || 'Keine Textantwort erhalten.'}`, !summary);
       } catch {
         return answer(`${taskTitle}\nSubagent konnte nicht ausgeführt werden. Es wurde kein Ersatzmodell verwendet.`, true);
       } finally {

@@ -227,6 +227,18 @@ textarea, input, select { font: inherit; color: inherit; border: 1px solid var(-
 .compose textarea { display: block; field-sizing: content; min-height: 42px; max-height: 33vh; resize: none; overflow-y: auto; outline: none; padding: 4px; border: 0; background: transparent; }
 .compose-bottom, .footer-row, .actions, .queue-choice { display: flex; gap: 8px; align-items: center; justify-content: flex-end; }
 .queue-choice { flex-wrap: wrap; padding: 5px 0 9px; }
+.subagent-card { border-inline-start: 3px solid var(--tint-line); }
+.subagent-title { margin: 0 0 3px; font-size: 14px; color: var(--tint-text); }
+.subagent-meta { display: block; color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
+.subagent-card[data-phase="failed"] .subagent-meta { color: var(--danger-text); }
+.subagent-task { display: block; margin: 6px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.subagent-card details { margin: 8px 0 0; }
+.active-subagents { margin-bottom: 6px; border: 1px solid var(--tint-line); border-radius: var(--panel-radius); background: var(--panel); padding: 6px 10px; }
+.active-subagents h2 { margin: 0; font-size: 13px; color: var(--accent); }
+.active-subagents ul { list-style: none; max-height: 18vh; overflow-y: auto; margin: 4px 0 0; padding: 0; }
+.active-subagents button { width: 100%; padding: 4px 6px; text-align: start; font-size: 12px; }
+.active-subagents strong { color: var(--tint-text); }
+.active-subagents .subagent-task { display: block; margin: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .pending { margin-bottom: 6px; border: 1px solid var(--line); background: var(--panel); border-radius: 10px; padding: 7px 12px; font-size: 12px; }
 .pending h2 { font-size: 13px; margin: 0; color: var(--accent); }
 .pending ol { max-height: 16vh; overflow-y: auto; margin: 4px 0 0; padding-left: 22px; white-space: pre-wrap; overflow-wrap: anywhere; }

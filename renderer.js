@@ -312,6 +312,9 @@ function resetChat() {
   chat.replaceChildren();
   $('empty').hidden = false;
   tools.clear();
+  activeSubagents.clear();
+  subagentList.replaceChildren();
+  syncSubagentList();
   liveDetails.clear();
   renderQueue();
   partial = undefined;
@@ -351,8 +354,84 @@ async function runChange(action) {
   catch (error) { notice(error.message, true); }
   finally { locked = false; if (!ready) showStatus('Projekt auswählen'); sync(); }
 }
+const subagentList = $('active-subagent-list');
+const activeSubagents = new Set();
+const subagentPhase = new Map([
+  ['waiting', 'Wählt Modell …'], ['starting', 'Startet …'], ['running', 'Läuft'], ['done', 'Fertig'],
+  ['failed', 'Fehler'], ['aborted', 'Abgebrochen'], ['interrupted', 'Ohne Ergebnis'], ['recorded', 'Auftrag'],
+]);
+function syncSubagentList() { $('active-subagents').hidden = !activeSubagents.size; }
+function renderSubagentCard(agent) {
+  const active = activeSubagents.has(agent);
+  const model = agent.model || (active ? 'Modell noch offen' : 'Kein Modell ausgewählt');
+  const state = subagentPhase.get(agent.phase);
+  const meta = `${model} · ${state}${agent.currentTool ? ` · ${agent.currentTool}` : ''}`;
+  agent.card.dataset.phase = agent.phase;
+  agent.heading.textContent = `Subagent · ${agent.role}`;
+  agent.meta.textContent = meta;
+  agent.task.textContent = agent.assignment;
+  if (agent.listItem && active) {
+    agent.listRole.textContent = agent.role;
+    agent.listMeta.textContent = meta;
+    agent.listTask.textContent = agent.assignment;
+  }
+}
+function startSubagentCard(args, live) {
+  const card = mk('article', 'subagent-card');
+  card.tabIndex = -1;
+  const heading = mk('h3', 'subagent-title'), meta = mk('span', 'subagent-meta'), task = mk('p', 'subagent-task');
+  const result = mk('details'), output = mk('pre');
+  result.append(mk('summary', '', 'Ergebnis'), output);
+  result.hidden = true;
+  card.append(heading, meta, task, result);
+  const agent = { subagent: true, card, heading, meta, task, result, output, role: args?.role || 'Unbekannt',
+    assignment: typeof args?.task === 'string' ? args.task : 'Kein Auftragstext verfügbar.', phase: live ? 'waiting' : 'recorded' };
+  if (live) {
+    const listItem = mk('li'), button = mk('button', 'secondary');
+    button.type = 'button';
+    const listRole = mk('strong'), listMeta = mk('span', 'subagent-meta'), listTask = mk('span', 'subagent-task');
+    button.append(listRole, listMeta, listTask);
+    button.onclick = () => { card.scrollIntoView({ block: 'center' }); card.focus({ preventScroll: true }); };
+    listItem.append(button);
+    subagentList.append(listItem);
+    Object.assign(agent, { listItem, listRole, listMeta, listTask });
+    activeSubagents.add(agent);
+    syncSubagentList();
+  }
+  renderSubagentCard(agent);
+  add(card);
+  return agent;
+}
+function updateSubagentCard(agent, details, content, phase) {
+  if (typeof details?.role === 'string') agent.role = details.role;
+  if (typeof details?.provider === 'string' && typeof details?.model === 'string') agent.model = `${details.provider}/${details.model}`;
+  // Earlier Desktop versions recorded the chosen model in the tool's first output line.
+  if (!agent.model) {
+    const legacy = /^(scout|planner|reviewer|worker) → ([^\s/]+\/\S+)(?:\r?\n|$)/.exec(textOf(content));
+    if (legacy) { agent.role = legacy[1]; agent.model = legacy[2]; }
+  }
+  if (subagentPhase.has(phase)) agent.phase = phase;
+  agent.currentTool = activeSubagents.has(agent) && typeof details?.tool === 'string' ? details.tool : '';
+  renderSubagentCard(agent);
+}
+function finishSubagentCard(agent, phase) {
+  activeSubagents.delete(agent);
+  agent.listItem?.remove();
+  agent.phase = phase;
+  agent.currentTool = '';
+  renderSubagentCard(agent);
+  syncSubagentList();
+}
+function finishActiveSubagents(phase) {
+  for (const agent of activeSubagents) finishSubagentCard(agent, phase);
+}
 function showTool(id, name, args, live = busy) {
   if (tools.has(id)) return tools.get(id);
+  if (name === 'desktop_subagent') {
+    const agent = startSubagentCard(args, live);
+    tools.set(id, agent);
+    return agent;
+  }
   const item = mk('details');
   const heading = mk('summary', '', `Tool · ${name || 'Pi'}`);
   item.append(heading);
@@ -374,8 +453,15 @@ function showToolOutput(tool, content) {
   tool.output.textContent = textOf(content);
   tool.output.hidden = !tool.output.textContent;
 }
-function toolResult(id, name, content, failed, live = busy) {
+function toolResult(id, name, content, failed, live = busy, details) {
   const tool = showTool(id, name, undefined, live);
+  if (tool.subagent) {
+    updateSubagentCard(tool, details, content);
+    finishSubagentCard(tool, details?.phase === 'aborted' ? 'aborted' : failed || details?.failed ? 'failed' : 'done');
+    showToolOutput(tool, content);
+    tool.result.hidden = tool.output.hidden;
+    return;
+  }
   tool.heading.textContent = `Tool · ${tool.name || name}${failed ? ' · Fehler' : ' · fertig'}`;
   showToolOutput(tool, content);
 }
@@ -396,7 +482,7 @@ function showMessage(message, live = busy) {
     if (images.length) { const strip = mk('div', 'attachments'); strip.append(...images); view.text.append(strip); }
     add(view.article);
   } else if (role === 'toolResult') {
-    toolResult(message.toolCallId, message.toolName, content, message.isError, live);
+    toolResult(message.toolCallId, message.toolName, content, message.isError, live, message.details);
   }
 }
 function takePartial() {
@@ -1445,6 +1531,7 @@ api.onEvent(event => {
       activeChat = activeChatName = undefined;
       renderChats();
       collapseActivity();
+      finishActiveSubagents('interrupted');
       renderQueue();
       showStatus('Verbindung getrennt'); listProjects(); notice(event.reason, true);
       break;
@@ -1465,7 +1552,12 @@ api.onEvent(event => {
       }
       break;
     case 'agent_start': busy = true; showStatus('Pi arbeitet …'); sync(); break;
-    case 'agent_settled': busy = false; collapseActivity(); showStatus(event.aborted ? 'Gestoppt' : 'Bereit'); sync(); void refreshUsage(); void refreshChats(); break;
+    case 'agent_settled':
+      busy = false;
+      collapseActivity();
+      finishActiveSubagents(event.aborted ? 'aborted' : 'interrupted');
+      showStatus(event.aborted ? 'Gestoppt' : 'Bereit'); sync(); void refreshUsage(); void refreshChats();
+      break;
     case 'limits_updated': recordQuota(event.provider, event.report); void refreshUsage(); break;
     case 'session_info_changed': void refreshChats(); break;
     case 'thinking_level_changed':
@@ -1482,9 +1574,19 @@ api.onEvent(event => {
     case 'auto_retry_end': if (busy) showStatus('Pi arbeitet …'); break;
     case 'message_update': stream(event.assistantMessageEvent); break;
     case 'message_end': showMessage(event.message); break;
-    case 'tool_execution_start': showTool(event.toolCallId, event.toolName, event.args).heading.textContent = `Tool · ${event.toolName} · läuft`; break;
-    case 'tool_execution_update': showToolOutput(showTool(event.toolCallId, event.toolName, event.args), event.partialResult?.content); break;
-    case 'tool_execution_end': toolResult(event.toolCallId, event.toolName, event.result?.content, event.isError); break;
+    case 'tool_execution_start': {
+      const tool = showTool(event.toolCallId, event.toolName, event.args);
+      if (!tool.subagent) tool.heading.textContent = `Tool · ${event.toolName} · läuft`;
+      break;
+    }
+    case 'tool_execution_update': {
+      const tool = showTool(event.toolCallId, event.toolName, event.args);
+      const { content, details } = event.partialResult || {};
+      if (tool.subagent) updateSubagentCard(tool, details, content, details?.phase || 'running');
+      else showToolOutput(tool, content);
+      break;
+    }
+    case 'tool_execution_end': toolResult(event.toolCallId, event.toolName, event.result?.content, event.isError, busy, event.result?.details); break;
     case 'extension_error': notice(event.error, true); break;
     case 'extension_ui_request':
       if (event.method === 'choice') showChoice(event);
