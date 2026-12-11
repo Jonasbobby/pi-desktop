@@ -36,6 +36,7 @@ files:
   - provider-auth.cjs
   - chat-sessions.cjs
   - subagent-routing.cjs
+  - '!node_modules/@highlightjs/cdn-assets/{es,languages,styles}/**'
 win:
   icon: pi.ico
   target:

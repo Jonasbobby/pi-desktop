@@ -41,11 +41,12 @@ const askPicker = createPicker(askPickerRoot, {
 });
 const md = new marked.Marked({ gfm: true });
 md.use({ renderer: { html: () => '', image: ({ text }) => `[Bild: ${String(text).replace(/[&<>"']/g, '')}]` } });
-function markdown(node, text) {
+function markdown(node, text, { codeBlocks = false, streaming = false } = {}) {
   const fragment = DOMPurify.sanitize(md.parse(text), {
     RETURN_DOM_FRAGMENT: true,
     ALLOWED_TAGS: ['p', 'br', 'em', 'strong', 'del', 'ul', 'ol', 'li', 'a', 'blockquote', 'pre', 'code', 'hr', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'table', 'thead', 'tbody', 'tr', 'th', 'td'],
     ALLOWED_ATTR: ['href', 'title', 'start'], ALLOW_DATA_ATTR: false, ALLOW_ARIA_ATTR: false,
+    ADD_ATTR: (attr, tag) => codeBlocks && tag === 'code' && attr === 'class',
   });
   for (const link of fragment.querySelectorAll('a')) {
     try {
@@ -54,7 +55,51 @@ function markdown(node, text) {
       link.href = url.href;
     } catch { link.removeAttribute('href'); }
   }
+  if (codeBlocks) decorateCodeBlocks(fragment, streaming);
   node.replaceChildren(fragment);
+}
+function decorateCodeBlocks(fragment, streaming) {
+  for (const code of fragment.querySelectorAll('pre > code')) {
+    const pre = code.parentElement;
+    const hint = (code.getAttribute('class') || '').match(/^language-(\S+)$/)?.[1];
+    const language = hint?.toLowerCase();
+    const plain = !language || ['text', 'plaintext', 'txt'].includes(language);
+    const grammar = !plain && globalThis.hljs?.getLanguage(language);
+    // Marked appends a presentation newline to the code token.
+    const source = code.textContent.replace(/\n$/, '');
+    code.removeAttribute('class');
+    code.textContent = source;
+    if (!streaming && grammar && source.length <= 50_000) {
+      try {
+        const highlighted = hljs.highlight(source, { language, ignoreIllegals: true }).value;
+        code.replaceChildren(DOMPurify.sanitize(highlighted, {
+          RETURN_DOM_FRAGMENT: true, ALLOWED_TAGS: ['span'], ALLOWED_ATTR: ['class'], ALLOW_DATA_ATTR: false, ALLOW_ARIA_ATTR: false,
+        }));
+      } catch { /* Leave the plain source intact if the grammar fails. */ }
+    }
+    const block = mk('div', 'code-block'), header = mk('div', 'code-block-header');
+    const label = mk('span', 'code-block-language', plain ? 'Klartext' : grammar?.name || hint);
+    const feedback = mk('span', 'code-copy-feedback');
+    feedback.setAttribute('role', 'status');
+    const button = mk('button', 'code-copy-button secondary');
+    button.type = 'button';
+    button.title = 'Code kopieren';
+    button.setAttribute('aria-label', 'Code kopieren');
+    const icon = mk('span', 'code-copy-icon');
+    icon.setAttribute('aria-hidden', 'true');
+    button.append(icon);
+    let feedbackTimer;
+    button.onclick = async () => {
+      try { await api['copy-code'](source); feedback.textContent = 'Kopiert'; }
+      catch { feedback.textContent = 'Kopieren fehlgeschlagen'; }
+      if (!button.isConnected) return;
+      clearTimeout(feedbackTimer);
+      feedbackTimer = setTimeout(() => { feedback.textContent = ''; }, 1800);
+    };
+    header.append(label, feedback, button);
+    pre.replaceWith(block);
+    block.append(header, pre);
+  }
 }
 function openMarkdownLink(event, onError) {
   const link = event.target.closest('a');
@@ -471,7 +516,7 @@ function showMessage(message, live = busy) {
   if (role === 'assistant') {
     const view = takePartial();
     const text = textOf(content);
-    if (text) { markdown(view.text, text); if (!view.article.isConnected) add(view.article); }
+    if (text) { markdown(view.text, text, { codeBlocks: true }); if (!view.article.isConnected) add(view.article); }
     else view.article.remove();
     if (message.errorMessage && message.stopReason !== 'aborted') notice(message.errorMessage, true);
     for (const block of content || []) if (block.type === 'toolCall') showTool(block.id, block.name, block.arguments, live);
@@ -500,7 +545,7 @@ function stream(update) {
     frame = undefined;
     if (!partial) return;
     const stick = bottom();
-    markdown(partial.text, partial.blocks.filter(Boolean).join('\n\n'));
+    markdown(partial.text, partial.blocks.filter(Boolean).join('\n\n'), { codeBlocks: true, streaming: true });
     if (!partial.article.isConnected) add(partial.article);
     stick();
   });

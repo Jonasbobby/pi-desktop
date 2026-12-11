@@ -198,6 +198,22 @@ code { border-radius: 4px; padding: 2px 5px; }
 pre { overflow: auto; padding: 10px 12px; border-radius: var(--input-radius); border: 1px solid var(--line); white-space: pre; }
 details pre { white-space: pre-wrap; overflow-wrap: anywhere; }
 pre code { padding: 0; font-size: inherit; }
+.code-block { margin: 12px 0; min-width: 0; border: 1px solid var(--line); border-radius: var(--input-radius); background: var(--code); }
+.code-block-header { display: flex; align-items: center; gap: 8px; padding: 4px 8px 4px 12px; border-bottom: 1px solid var(--line); color: var(--muted); font-size: 12px; }
+.code-block-language { margin-inline-end: auto; overflow-wrap: anywhere; font-weight: 650; }
+.code-copy-feedback { color: var(--tint-text); }
+.code-copy-button { flex: none; display: grid; place-items: center; width: 28px; height: 28px; padding: 0; }
+.code-copy-icon { position: relative; width: 14px; height: 15px; }
+.code-copy-icon::before, .code-copy-icon::after { content: ''; position: absolute; width: 8px; height: 10px; border: 1px solid currentColor; border-radius: 2px; }
+.code-copy-icon::before { top: 0; left: 0; }
+.code-copy-icon::after { bottom: 0; right: 0; background: var(--button); }
+.code-block pre { margin: 0; border: 0; background: transparent; }
+.code-block :is(.hljs-comment, .hljs-quote) { color: light-dark(#506675, #9baebb); }
+.code-block :is(.hljs-keyword, .hljs-selector-tag, .hljs-meta) { color: light-dark(#7434a3, #d6a5ff); }
+.code-block :is(.hljs-string, .hljs-regexp, .hljs-addition) { color: light-dark(#186039, #a4da93); }
+.code-block :is(.hljs-number, .hljs-literal, .hljs-constant) { color: light-dark(#95501c, #ffc083); }
+.code-block :is(.hljs-title, .hljs-built_in, .hljs-type, .hljs-name) { color: light-dark(#145984, #92ccff); }
+.code-block :is(.hljs-attr, .hljs-attribute, .hljs-variable, .hljs-deletion) { color: light-dark(#8f3854, #ffacc5); }
 .text table { border-collapse: collapse; display: block; overflow: auto; }
 .text th, .text td { border: 1px solid var(--line); padding: 5px 9px; }
 .text th { background: var(--table-head); }

@@ -370,6 +370,10 @@ function startProviderAction(...args) {
   return providerWork;
 }
 function handlers() {
+  handle('copy-code', text => {
+    if (typeof text !== 'string' || text.length > 2_000_000) throw new Error('Der Codeblock ist zu groß oder ungültig.');
+    clipboard.writeText(text);
+  });
   handle('subagent-policy', () => normalizePolicy(json(subagentPolicyFile(), null)));
   handle('subagent-policy-save', value => {
     if (busy || changing || promptPending || stopping || quitting) throw new Error('Warte, bis Pi fertig ist, bevor du die Modellauswahl änderst.');
