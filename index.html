@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'; object-src 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data:; frame-src about:; base-uri 'none'; form-action 'none'; object-src 'none'">
   <title>Pi Desktop</title>
   <link rel="stylesheet" href="node_modules/@fontsource-variable/manrope/index.css">
   <link rel="stylesheet" href="style.css">
@@ -13,6 +13,8 @@
   <script defer src="picker.js"></script>
   <script defer src="usage-time.js"></script>
   <script defer src="markdown-editor.js"></script>
+  <script defer src="artifact-chart.js"></script>
+  <script defer src="artifact-preview.js"></script>
   <script defer src="renderer.js"></script>
 </head>
 <body>

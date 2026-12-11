@@ -208,6 +208,19 @@ pre code { padding: 0; font-size: inherit; }
 .code-copy-icon::before { top: 0; left: 0; }
 .code-copy-icon::after { bottom: 0; right: 0; background: var(--button); }
 .code-block pre { margin: 0; border: 0; background: transparent; }
+.artifact-preview-toggle { font-size: 12px; padding: 4px 8px; }
+.artifact-preview, .artifact-chart { margin: 12px 0; border: 1px solid var(--tint-line); border-radius: var(--input-radius); padding: 10px 12px; background: var(--base); }
+.artifact-preview iframe { display: block; width: 100%; height: min(390px, 55vh); min-height: 180px; border: 1px solid var(--line); background: white; }
+.artifact-chart__title { margin-top: 0; }
+.artifact-chart__instructions, .artifact-chart__details { color: var(--muted); font-size: 13px; }
+.artifact-chart__svg { display: block; width: 100%; height: auto; max-height: 320px; }
+.artifact-chart__axis { stroke: var(--muted); stroke-width: 1; }
+.artifact-chart__label { fill: var(--text); font-size: 13px; }
+.artifact-chart__line { stroke: var(--accent); stroke-width: 3; }
+.artifact-chart__point { fill: var(--accent); cursor: pointer; }
+.artifact-chart__point:is(:hover, :focus-visible, [aria-pressed='true']) { stroke: var(--text); stroke-width: 2; }
+.artifact-chart details, .artifact-source { margin-bottom: 0; }
+.artifact-chart__data { max-height: 160px; overflow: auto; }
 .code-block :is(.hljs-comment, .hljs-quote) { color: light-dark(#506675, #9baebb); }
 .code-block :is(.hljs-keyword, .hljs-selector-tag, .hljs-meta) { color: light-dark(#7434a3, #d6a5ff); }
 .code-block :is(.hljs-string, .hljs-regexp, .hljs-addition) { color: light-dark(#186039, #a4da93); }

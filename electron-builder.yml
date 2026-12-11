@@ -28,6 +28,8 @@ files:
   - app-icon.cjs
   - picker.js
   - markdown-editor.js
+  - artifact-chart.js
+  - artifact-preview.js
   - usage-time.js
   - rpc.cjs
   - commands.cjs

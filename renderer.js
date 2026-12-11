@@ -1,7 +1,7 @@
 const $ = id => document.getElementById(id);
 const chat = $('chat'), scroll = $('scroll'), draft = $('draft'), ask = $('ask');
 const api = window.pi, commandMenu = $('commands');
-let cwd, ready = false, busy = false, locked = false, projects = [], partial, frame, activeQuestion;
+let cwd, general = false, ready = false, busy = false, locked = false, projects = [], partial, frame, activeQuestion;
 let models = [], currentModel, activeThinking, commands = [], suggestions = [], selectedCommand = 0;
 const hiddenModelsKey = 'pi-desktop-hidden-models';
 const modelKey = model => JSON.stringify([model.provider, model.id]);
@@ -63,22 +63,25 @@ function decorateCodeBlocks(fragment, streaming) {
     const pre = code.parentElement;
     const hint = (code.getAttribute('class') || '').match(/^language-(\S+)$/)?.[1];
     const language = hint?.toLowerCase();
-    const plain = !language || ['text', 'plaintext', 'txt'].includes(language);
-    const grammar = !plain && globalThis.hljs?.getLanguage(language);
+    const chart = language === 'pi-chart';
+    const prototype = language === 'pi-preview';
+    const syntax = chart ? 'json' : prototype ? 'html' : language;
+    const plain = !syntax || ['text', 'plaintext', 'txt'].includes(syntax);
+    const grammar = !plain && globalThis.hljs?.getLanguage(syntax);
     // Marked appends a presentation newline to the code token.
     const source = code.textContent.replace(/\n$/, '');
     code.removeAttribute('class');
     code.textContent = source;
     if (!streaming && grammar && source.length <= 50_000) {
       try {
-        const highlighted = hljs.highlight(source, { language, ignoreIllegals: true }).value;
+        const highlighted = hljs.highlight(source, { language: syntax, ignoreIllegals: true }).value;
         code.replaceChildren(DOMPurify.sanitize(highlighted, {
           RETURN_DOM_FRAGMENT: true, ALLOWED_TAGS: ['span'], ALLOWED_ATTR: ['class'], ALLOW_DATA_ATTR: false, ALLOW_ARIA_ATTR: false,
         }));
       } catch { /* Leave the plain source intact if the grammar fails. */ }
     }
     const block = mk('div', 'code-block'), header = mk('div', 'code-block-header');
-    const label = mk('span', 'code-block-language', plain ? 'Klartext' : grammar?.name || hint);
+    const label = mk('span', 'code-block-language', chart ? 'Diagrammdaten' : prototype ? 'HTML-Prototyp' : plain ? 'Klartext' : grammar?.name || hint);
     const feedback = mk('span', 'code-copy-feedback');
     feedback.setAttribute('role', 'status');
     const button = mk('button', 'code-copy-button secondary');
@@ -99,7 +102,45 @@ function decorateCodeBlocks(fragment, streaming) {
     header.append(label, feedback, button);
     pre.replaceWith(block);
     block.append(header, pre);
+    if (!streaming && chart) {
+      try {
+        const rendered = createArtifactChart(source), data = mk('details', 'artifact-source');
+        data.append(mk('summary', '', 'JSON-Quelle'));
+        block.replaceWith(rendered, data);
+        data.append(block);
+      } catch {
+        block.before(mk('p', 'usage-note', 'Dieses Diagramm konnte nicht angezeigt werden. Die Quelldaten stehen unten.'));
+      }
+    }
+    if (!streaming && (prototype || ['html', 'htm'].includes(language))) addPrototypeButton(block, header, button, source);
   }
+}
+function addPrototypeButton(block, header, copy, source) {
+  const toggle = mk('button', 'secondary artifact-preview-toggle', 'Vorschau öffnen');
+  toggle.type = 'button';
+  toggle.setAttribute('aria-expanded', 'false');
+  header.insertBefore(toggle, copy);
+  let preview;
+  toggle.onclick = () => {
+    if (preview) {
+      preview.remove();
+      preview = undefined;
+      toggle.textContent = 'Vorschau öffnen';
+      toggle.setAttribute('aria-expanded', 'false');
+      return;
+    }
+    try {
+      const frame = createArtifactPreview(source);
+      preview = mk('section', 'artifact-preview');
+      preview.append(mk('p', 'usage-note', 'Offline-Prototyp. Skripte, Stile und externe Ressourcen sind deaktiviert.'), frame);
+      block.after(preview);
+      toggle.textContent = 'Vorschau schließen';
+      toggle.setAttribute('aria-expanded', 'true');
+    } catch {
+      toggle.textContent = 'Vorschau nicht verfügbar';
+      toggle.disabled = true;
+    }
+  };
 }
 function openMarkdownLink(event, onError) {
   const link = event.target.closest('a');
@@ -132,7 +173,8 @@ function sync() {
   for (const button of $('chat-list').querySelectorAll('button')) button.disabled = unavailable || !ready;
   chatSearch.disabled = !ready;
   $('new').disabled = !ready || unavailable;
-  $('context-open').disabled = !ready || !activeChat || unavailable;
+  $('context-open').hidden = general;
+  $('context-open').disabled = general || !ready || !activeChat || unavailable;
   $('provider-open').disabled = unavailable;
   $('usage-open').disabled = !ready || !activeChat || locked;
   modelPicker.disable(!ready || unavailable || !models.length);
@@ -208,12 +250,17 @@ function updateCommands() {
   markCommand();
 }
 function listProjects() {
-  $('projects').replaceChildren();
+  const generalButton = mk('button', 'project');
+  generalButton.type = 'button';
+  generalButton.append(mk('span', '', 'Allgemein'), mk('span', '', 'Chats ohne Projektordner'));
+  if (general && ready) generalButton.setAttribute('aria-current', 'true');
+  generalButton.onclick = () => runChange(() => api.general());
+  $('projects').replaceChildren(generalButton);
   for (const project of projects) {
     const button = mk('button', 'project');
     button.type = 'button';
     button.title = project;
-    if (project === cwd && ready) button.setAttribute('aria-current', 'true');
+    if (!general && project === cwd && ready) button.setAttribute('aria-current', 'true');
     button.append(mk('span', '', nameOf(project)), mk('span', '', project));
     button.onclick = () => runChange(() => api.recent(project));
     $('projects').append(button);
@@ -329,13 +376,14 @@ function selectChatDraft(project, sessionId) {
   draftKey = next;
 }
 function displayPath() {
-  $('title').textContent = cwd ? nameOf(cwd) : 'Arbeitsbereich';
+  $('title').textContent = general ? 'Allgemein' : cwd ? nameOf(cwd) : 'Arbeitsbereich';
   $('title').title = $('title').textContent;
-  $('path').textContent = cwd || 'Kein Projekt geöffnet';
-  $('path').title = cwd || '';
+  $('path').textContent = general ? 'Ohne Projektordner · keine Datei- oder Shell-Werkzeuge' : cwd || 'Kein Projekt geöffnet';
+  $('path').title = general ? '' : cwd || '';
   $('empty-title').textContent = ready && !activeChat ? 'Kein Chat geöffnet' : 'Woran arbeiten wir?';
   $('empty-copy').textContent = ready && !activeChat ? 'Öffne links einen vorhandenen Chat oder starte einen neuen mit +.'
-    : cwd ? 'Beschreibe deine Aufgabe oder stelle eine Frage zum Projekt.' : 'Schreib schon mal deine Nachricht. Zum Senden öffne links einen Projektordner.';
+    : general ? 'Stelle eine Frage oder lass dir etwas erklären – ohne Projektordner.'
+    : cwd ? 'Beschreibe deine Aufgabe oder stelle eine Frage zum Projekt.' : 'Schreib schon mal deine Nachricht. Zum Senden wähle links Allgemein oder einen Projektordner.';
 }
 function renderQueue({ steering = [], followUp = [] } = {}) {
   const list = $('pending-list');
@@ -369,6 +417,7 @@ function apply(state) {
   projects = state.projects || projects;
   if (state.cwd) {
     cwd = state.cwd;
+    general = state.general === true;
     selectChatDraft(state.cwd, state.sessionId);
     activeChat = state.sessionId;
     activeChatName = state.sessionName;
@@ -1552,6 +1601,7 @@ api.onEvent(event => {
     case 'opening':
       if (cwd !== event.cwd) chatSearch.value = '';
       cwd = event.cwd;
+      general = event.general === true;
       ready = false;
       chatRead++;
       chatEntries = [];

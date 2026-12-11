@@ -6,9 +6,19 @@ import { registerDesktopSubagent } from './desktop-subagent.ts';
 // RPC only supports the standard extension dialogs. Encode the structured question
 // in an editor request; Pi Desktop renders it as a choice card instead of an editor.
 const questionTitle = 'pi-desktop:choice:v1';
+const artifactInstructions = [
+  'Pi Desktop can render interactive artifacts when useful or requested.',
+  'For a chart, write a fenced pi-chart block containing only JSON, e.g. {"type":"bar","title":"Example","data":[{"label":"Label","value":42}]}. Use type "bar" or "line" and real supplied values, or clearly label example data.',
+  'For a clickable HTML prototype, write a fenced pi-preview block containing plain HTML. Use native details/summary, inputs and selects, or button popovertarget="id" with a section id="id" popover for interaction. No scripts, CSS, forms, links, or external resources are active. Explain that this is a prototype, not a running app.',
+].join('\n');
 
 export default function (pi: ExtensionAPI) {
   registerDesktopSubagent(pi);
+  pi.on('before_agent_start', (event, ctx) => {
+    if (ctx.mode !== 'rpc') return;
+    event.systemPromptOptions.sections.desktop_artifacts = artifactInstructions;
+    if (process.env.PI_DESKTOP_GENERAL_WORKSPACE === '1') event.systemPromptOptions.cwd = '(no project folder)';
+  });
   pi.on('after_provider_response', (event, ctx) => {
     if (ctx.mode !== 'rpc' || !ctx.model) return;
     const limits = usageHeaders(event.headers, event.status);

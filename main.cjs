@@ -21,7 +21,9 @@ const icon = path.join(__dirname, 'pi.ico');
 const agentDir = app.isPackaged ? path.join(app.getPath('home'), '.pi', 'agent') : path.resolve(__dirname, '..');
 app.setName('Pi Desktop');
 app.setAppUserModelId(appId);
-let window, backend, cwd, busy = false, changing = false, quitting = false, readyToQuit = false;
+let window, backend, cwd, general = false, busy = false, changing = false, quitting = false, readyToQuit = false;
+const generalProject = 'pi-desktop:general';
+const currentProject = () => general ? generalProject : cwd;
 let projects = [], startup = projectArg(process.argv), promptPending = false, stopping = false;
 const questions = new Map();
 let authFlow, providerWork;
@@ -143,31 +145,39 @@ async function snapshot() {
     stateRequest, client.request('get_messages'), availableModels(client), client.request('get_commands'), thinkingProfile(client, stateRequest),
   ]);
   client.extensionCommands = new Set(commands.filter(command => command.source === 'extension').map(command => command.name));
-  return { cwd, messages, projects, sessionId: state.sessionId, sessionName: state.sessionName, model: modelInfo(state.model), thinking, models, commands: commandList(commands.filter(command => !internal(command.name))), busy };
+  return { cwd, general, messages, projects: projects.filter(project => project !== generalProject), sessionId: state.sessionId, sessionName: state.sessionName, model: modelInfo(state.model), thinking, models, commands: commandList(commands.filter(command => !internal(command.name))), busy };
 }
-function sessionDir(project) {
-  const key = createHash('sha256').update(project.toLowerCase()).digest('hex');
+function sessionDir(project, isGeneral = general) {
+  const key = createHash('sha256').update((isGeneral ? generalProject : project).toLowerCase()).digest('hex');
   return path.join(app.getPath('userData'), 'sessions', key);
 }
 async function openProject(directory, { reload = false, sessionFile } = {}) {
   if (changing || busy || promptPending || stopping || questions.size || quitting) throw new Error('Bitte zuerst die laufende Aktion beenden.');
   changing = true;
   try {
-    const project = fs.realpathSync(directory);
+    const isGeneral = directory === generalProject;
+    const location = isGeneral ? path.join(app.getPath('userData'), 'general-workspace') : directory;
+    if (isGeneral) fs.mkdirSync(location, { recursive: true });
+    const project = fs.realpathSync(location);
     if (!fs.statSync(project).isDirectory()) throw new Error('Bitte einen Ordner auswählen.');
-    if (cwd === project && backend && !reload) return null;
+    if (cwd === project && general === isGeneral && backend && !reload) return null;
     const { cli, root } = managedPi(agentDir);
-    const sessions = sessionDir(project);
+    const sessions = sessionDir(project, isGeneral);
     fs.mkdirSync(sessions, { recursive: true });
     const previous = backend;
     backend = undefined;
     await previous?.stop();
     if (quitting) return null;
     cwd = project;
-    send({ type: 'opening', cwd });
+    general = isGeneral;
+    send({ type: 'opening', cwd, general });
     const sessionArgs = reload ? (sessionFile && fs.existsSync(sessionFile) ? ['--session', sessionFile] : []) : ['--continue'];
-    const client = new Rpc(nodeExecutable(), [cli, '--mode', 'rpc', '--extension', bridge, '--session-dir', sessions, ...sessionArgs], {
-      cwd, env: { ...process.env, PI_MANAGED_INSTALL_ROOT: root, PI_DESKTOP_SUBAGENT_POLICY_FILE: subagentPolicyFile() },
+    const generalArgs = general ? [
+      '--no-tools', '--no-extensions', '--no-mcp', '--no-skills', '--no-prompt-templates', '--no-context-files',
+      '--system-prompt', 'You are a helpful general-purpose assistant in Pi Desktop. This workspace has no project files or system tools.',
+    ] : [];
+    const client = new Rpc(nodeExecutable(), [cli, '--mode', 'rpc', ...generalArgs, '--extension', bridge, '--session-dir', sessions, ...sessionArgs], {
+      cwd, env: { ...process.env, PI_MANAGED_INSTALL_ROOT: root, PI_DESKTOP_GENERAL_WORKSPACE: general ? '1' : '', PI_DESKTOP_SUBAGENT_POLICY_FILE: general ? '' : subagentPolicyFile() },
     }, event => eventFrom(client, event), reason => {
       if (backend !== client) return;
       backend = undefined;
@@ -185,10 +195,11 @@ async function openProject(directory, { reload = false, sessionFile } = {}) {
       }
       throw error;
     }
-    projects = [cwd, ...projects.filter(item => item.toLowerCase() !== cwd.toLowerCase())].slice(0, 12);
+    const selected = currentProject();
+    projects = [selected, ...projects.filter(item => item.toLowerCase() !== selected.toLowerCase())].slice(0, 12);
     try { fs.writeFileSync(projectFile(), JSON.stringify(projects, null, 2)); }
     catch (error) { send({ type: 'notice', text: `Projektliste konnte nicht gespeichert werden: ${error.message}` }); }
-    return { ...state, projects };
+    return { ...state, projects: projects.filter(item => item !== generalProject) };
   } finally { changing = false; }
 }
 function handle(name, handler) {
@@ -218,7 +229,7 @@ async function runBuiltin(client, name, args) {
     let state;
     try { state = await client.request('get_state'); }
     finally { changing = false; }
-    return { state: await openProject(cwd, { reload: true, sessionFile: state.sessionFile }), text: 'Pi wurde neu geladen.' };
+    return { state: await openProject(currentProject(), { reload: true, sessionFile: state.sessionFile }), text: 'Pi wurde neu geladen.' };
   }
   changing = true;
   const request = (type, properties) => client.request(type, properties, 900000);
@@ -273,7 +284,7 @@ async function runBuiltin(client, name, args) {
       }
       case 'export': {
         const pick = await dialog.showSaveDialog(window, {
-          title: 'Chat als HTML exportieren', defaultPath: path.join(cwd, 'pi-chat.html'), filters: [{ name: 'HTML', extensions: ['html'] }],
+          title: 'Chat als HTML exportieren', defaultPath: path.join(general ? app.getPath('documents') : cwd, 'pi-chat.html'), filters: [{ name: 'HTML', extensions: ['html'] }],
         });
         if (pick.canceled) return {};
         const { path: output } = await request('export_html', { outputPath: pick.filePath });
@@ -295,10 +306,14 @@ function idleProjectClient() {
   if (busy || changing || promptPending || stopping || questions.size || quitting) throw new Error('Bitte zuerst die laufende Aktion beenden.');
   return backend;
 }
-function contextClient() {
+function idleChatClient() {
   const client = idleProjectClient();
   if (!client) throw new Error('Bitte zuerst einen Chat öffnen.');
   return client;
+}
+function contextClient() {
+  if (general) throw new Error('„Allgemein“ hat keine Projektdateien.');
+  return idleChatClient();
 }
 async function loadedContext(client) {
   if (!client.extensionCommands?.has('desktop-internal-context')) throw new Error('Die Desktop-Erweiterung ist nicht geladen.');
@@ -361,7 +376,7 @@ async function doProviderAction(mode, providerId, method) {
     changing = false;
   }
   if (!completed || !previous || quitting) return {};
-  try { return { state: await openProject(cwd, { reload: true, sessionFile: previous.sessionFile }) }; }
+  try { return { state: await openProject(currentProject(), { reload: true, sessionFile: previous.sessionFile }) }; }
   catch { return { warning: 'Anmeldung aktualisiert, aber der Chat konnte nicht neu geladen werden. Öffne das Projekt erneut.' }; }
 }
 function startProviderAction(...args) {
@@ -410,14 +425,15 @@ function handlers() {
   handle('auth-cancel', () => authFlow?.cancel());
   handle('auth-link', async id => { const url = authFlow?.links.get(id); if (url) await shell.openExternal(url); });
   handle('init', async () => {
-    const project = startup || projects.find(item => fs.existsSync(item));
+    const project = startup || projects.find(item => item === generalProject || fs.existsSync(item)) || generalProject;
     startup = undefined;
-    try { return project ? await openProject(project) : { projects }; }
-    catch (error) { return { projects, startupError: error.message }; }
+    try { return await openProject(project); }
+    catch (error) { return { projects: projects.filter(item => item !== generalProject), startupError: error.message }; }
   });
+  handle('general', () => openProject(generalProject));
   handle('choose', async () => {
     if (changing || busy || questions.size) return null;
-    const result = await dialog.showOpenDialog(window, { title: 'Projektordner öffnen', properties: ['openDirectory'], defaultPath: cwd || path.join(homedir(), 'Documents', 'Coding') });
+    const result = await dialog.showOpenDialog(window, { title: 'Projektordner öffnen', properties: ['openDirectory'], defaultPath: (!general && cwd) || path.join(homedir(), 'Documents', 'Coding') });
     if (!result.canceled) return openProject(result.filePaths[0]);
     return null;
   });
@@ -452,14 +468,14 @@ function handlers() {
     finally { promptPending = false; }
   });
   handle('set-model', async (provider, id) => {
-    const client = contextClient();
+    const client = idleChatClient();
     if (![provider, id].every(value => typeof value === 'string' && value.length > 0 && value.length <= 2048)) throw new Error('Ungültiges Modell.');
     changing = true;
     try { return await switchModelAndReadThinking(client, provider, id); }
     finally { changing = false; }
   });
   handle('set-thinking', async level => {
-    const client = contextClient();
+    const client = idleChatClient();
     changing = true;
     try { return await changeThinking(client, level); }
     finally { changing = false; }
@@ -477,7 +493,7 @@ function handlers() {
   });
   handle('new', async () => {
     const client = idleProjectClient();
-    if (!client) return openProject(cwd, { reload: true });
+    if (!client) return openProject(currentProject(), { reload: true });
     changing = true;
     try { return await newChat(client); }
     finally { changing = false; }
@@ -504,7 +520,7 @@ function handlers() {
         return result.cancelled ? null : await snapshot();
       }
     } finally { changing = false; }
-    return openProject(cwd, { reload: true, sessionFile: sessionPath });
+    return openProject(currentProject(), { reload: true, sessionFile: sessionPath });
   });
   handle('chat-rename', async (id, text) => {
     const client = idleProjectClient(), name = normalizedChatName(text);
@@ -541,7 +557,7 @@ function handlers() {
         // Stop Pi before trashing its current file so shutdown hooks cannot recreate it.
         backend = undefined;
         await client.stop();
-        state = { cwd, projects, messages: [], models: [], commands: [], busy: false };
+        state = { cwd, general, projects: projects.filter(item => item !== generalProject), messages: [], models: [], commands: [], busy: false };
       }
       try {
         if (saved) await shell.trashItem(resolveDesktopChat(manager, cwd, dir, id));
@@ -625,6 +641,9 @@ function createWindow() {
   const contents = window.webContents;
   contents.setWindowOpenHandler(() => ({ action: 'deny' }));
   contents.on('will-navigate', event => event.preventDefault());
+  contents.on('will-frame-navigate', event => {
+    if (!event.isMainFrame && event.url !== 'about:srcdoc') event.preventDefault();
+  });
   contents.on('will-redirect', event => event.preventDefault());
   contents.session.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
   contents.session.setPermissionCheckHandler(() => false);
