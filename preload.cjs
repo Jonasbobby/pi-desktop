@@ -1,6 +1,6 @@
 const { contextBridge, ipcRenderer } = require('electron');
 const api = {};
-for (const name of ['init', 'choose', 'recent', 'new', 'prompt', 'set-model', 'set-thinking', 'abort', 'context-list', 'context-read', 'context-save', 'context-create', 'reply', 'link', 'providers', 'auth-start', 'auth-logout', 'auth-reply', 'auth-link', 'auth-cancel', 'usage', 'chats', 'chat-open', 'chat-rename', 'chat-delete', 'window-icon']) {
+for (const name of ['init', 'choose', 'recent', 'new', 'prompt', 'set-model', 'set-thinking', 'abort', 'context-list', 'context-read', 'context-save', 'context-create', 'reply', 'link', 'providers', 'auth-start', 'auth-logout', 'auth-reply', 'auth-link', 'auth-cancel', 'usage', 'chats', 'chat-open', 'chat-rename', 'chat-delete', 'window-icon', 'subagent-policy', 'subagent-policy-save']) {
   api[name] = (...args) => ipcRenderer.invoke(`pi:${name}`, ...args);
 }
 api.onEvent = listener => {

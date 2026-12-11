@@ -11,6 +11,7 @@ const { promptImages } = require('./images.cjs');
 const { providerRuntime, providerList, AuthFlow } = require('./provider-auth.cjs');
 const { chatManager, listDesktopChats, resolveDesktopChat, normalizedChatName } = require('./chat-sessions.cjs');
 const { windowIconPixels } = require('./app-icon.cjs');
+const { normalizePolicy } = require('./subagent-routing.cjs');
 const bridge = path.join(app.isPackaged ? path.join(process.resourcesPath, 'pi-extension') : __dirname, 'desktop-bridge.ts');
 const internal = name => name?.startsWith('desktop-internal-');
 
@@ -29,6 +30,7 @@ const json = (file, fallback) => {
   try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return fallback; }
 };
 const projectFile = () => path.join(app.getPath('userData'), 'projects.json');
+const subagentPolicyFile = () => path.join(app.getPath('userData'), 'subagent-models.json');
 function projectArg(args) {
   const arg = args.find(arg => arg.startsWith('--project='));
   return arg?.slice('--project='.length);
@@ -165,7 +167,7 @@ async function openProject(directory, { reload = false, sessionFile } = {}) {
     send({ type: 'opening', cwd });
     const sessionArgs = reload ? (sessionFile && fs.existsSync(sessionFile) ? ['--session', sessionFile] : []) : ['--continue'];
     const client = new Rpc(nodeExecutable(), [cli, '--mode', 'rpc', '--extension', bridge, '--session-dir', sessions, ...sessionArgs], {
-      cwd, env: { ...process.env, PI_MANAGED_INSTALL_ROOT: root },
+      cwd, env: { ...process.env, PI_MANAGED_INSTALL_ROOT: root, PI_DESKTOP_SUBAGENT_POLICY_FILE: subagentPolicyFile() },
     }, event => eventFrom(client, event), reason => {
       if (backend !== client) return;
       backend = undefined;
@@ -368,6 +370,14 @@ function startProviderAction(...args) {
   return providerWork;
 }
 function handlers() {
+  handle('subagent-policy', () => normalizePolicy(json(subagentPolicyFile(), null)));
+  handle('subagent-policy-save', value => {
+    if (busy || changing || promptPending || stopping || quitting) throw new Error('Warte, bis Pi fertig ist, bevor du die Modellauswahl änderst.');
+    const policy = normalizePolicy(value);
+    if (value?.mode !== policy.mode || (policy.mode === 'selected' && !policy.allowed.length)) throw new Error('Wähle mindestens ein Modell aus.');
+    fs.writeFileSync(subagentPolicyFile(), JSON.stringify(policy, null, 2));
+    return policy;
+  });
   handle('window-icon', (background, foreground) => {
     if (process.platform !== 'win32') return;
     const size = 64, pixels = windowIconPixels(background, foreground, size);

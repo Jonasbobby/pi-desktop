@@ -99,6 +99,7 @@ function renderModels() {
   const fallback = currentModel ? row(currentModel) : { label: models.length ? 'Modell auswählen' : 'Kein Modell verfügbar' };
   modelPicker.set(models.map((model, id) => ({ id, ...row(model) })), index, fallback);
   if ($('models-dialog').open) renderModelVisibility();
+  if ($('subagents-dialog').open && subagentDraft) renderSubagentPolicy();
   renderThinking();
   renderQuota();
 }
@@ -855,6 +856,83 @@ $('models-save').onclick = () => {
   visibilityDialog.close();
   renderModels();
   sync();
+};
+const subagentsDialog = $('subagents-dialog'), subagentSearch = $('subagent-search');
+let subagentDraft, subagentRead = 0, subagentSaving = false;
+const subagentModels = () => models.filter(model => !model.virtual);
+function syncSubagentPolicy() {
+  const selected = subagentDraft.mode === 'selected';
+  const candidates = subagentModels();
+  const count = candidates.filter(model => subagentDraft.allowed.has(modelKey(model))).length;
+  $('subagent-choice').hidden = !selected;
+  $('subagents-save').disabled = subagentSaving || (selected && !count);
+  $('subagent-status').textContent = selected ? (!candidates.length ? 'Öffne zuerst ein Projekt, um seine verfügbaren Modelle zu sehen.'
+    : count ? `${count} verfügbare Modelle ausgewählt.` : 'Wähle mindestens ein Modell aus.') : '';
+}
+function renderSubagentPolicy() {
+  if (!subagentDraft) return;
+  const list = $('subagent-models');
+  list.replaceChildren();
+  $('subagent-policy').querySelector(`[value="${subagentDraft.mode}"]`).checked = true;
+  const query = subagentSearch.value.trim().toLowerCase();
+  for (const model of subagentModels()) {
+    if (!`${model.name} ${model.provider} ${model.id}`.toLowerCase().includes(query)) continue;
+    const key = modelKey(model), check = mk('input'), label = mk('label', 'model-filter-item');
+    check.type = 'checkbox';
+    check.checked = subagentDraft.allowed.has(key);
+    check.onchange = () => {
+      if (check.checked) subagentDraft.allowed.add(key);
+      else subagentDraft.allowed.delete(key);
+      syncSubagentPolicy();
+    };
+    label.append(check, mk('span', '', model.name), mk('small', '', model.provider));
+    list.append(label);
+  }
+  if (query && !list.childElementCount) list.append(mk('p', 'usage-note', 'Keine Treffer.'));
+  syncSubagentPolicy();
+}
+$('subagents-open').onclick = async () => {
+  const read = ++subagentRead;
+  subagentDraft = undefined;
+  $('subagent-policy').disabled = true;
+  $('subagent-choice').hidden = true;
+  $('subagents-save').disabled = true;
+  $('subagent-status').textContent = 'Einstellung wird geladen …';
+  subagentSearch.value = '';
+  subagentsDialog.showModal();
+  try {
+    const policy = await api['subagent-policy']();
+    if (read !== subagentRead || !subagentsDialog.open) return;
+    subagentDraft = { mode: policy.mode, allowed: new Set(policy.allowed) };
+    $('subagent-policy').disabled = false;
+    renderSubagentPolicy();
+  } catch (error) {
+    if (read === subagentRead) $('subagent-status').textContent = error.message;
+  }
+};
+$('subagent-policy').onchange = event => {
+  if (!subagentDraft) return;
+  subagentDraft.mode = event.target.value;
+  syncSubagentPolicy();
+};
+subagentSearch.oninput = renderSubagentPolicy;
+$('subagents-back').onclick = () => subagentsDialog.close();
+subagentsDialog.oncancel = event => { if (subagentSaving) event.preventDefault(); };
+$('subagents-save').onclick = async () => {
+  if (!subagentDraft || subagentSaving || $('subagents-save').disabled) return;
+  subagentSaving = true;
+  $('subagent-choice').inert = true;
+  $('subagent-policy').disabled = $('subagents-back').disabled = true;
+  $('subagents-save').disabled = true;
+  try {
+    await api['subagent-policy-save']({ mode: subagentDraft.mode, allowed: [...subagentDraft.allowed] });
+    subagentsDialog.close();
+  } catch (error) { $('subagent-status').textContent = error.message; }
+  finally {
+    subagentSaving = false;
+    $('subagent-choice').inert = false;
+    $('subagent-policy').disabled = $('subagents-back').disabled = $('subagents-save').disabled = false;
+  }
 };
 let providers = [], selectedProvider, providerBusy = false, providerMode = 'login', providerLoad = 0;
 const providerPicker = createPicker($('provider-select'), {

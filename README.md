@@ -38,6 +38,12 @@ Unter **⚙ Einstellungen → Darstellung** findest du die fünf Design-Themes *
 
 **Nutzung** neben der Modellauswahl zeigt die Tokens, den geschätzten Kontextverbrauch, das Modelllimit pro Antwort und die geschätzten API-Kosten dieses Chats. Links neben **Nutzung** steht, wie viel vom zuletzt gemeldeten Abo-Kontingent genutzt ist. Meldet der Anbieter mehrere Zeitfenster, zeigt die App deren Prozentwerte getrennt. Bei Codex verarbeitet Pi Desktop Kontingentmeldungen aus HTTP-Antworten und aus dem Antwortstream. Im Nutzungsfenster stehen Prozentwerte für „genutzt“ und „übrig“ sowie der genaue gemeldete Reset-Termin mit Countdown. Die Chat-Tokens sind davon getrennt und nicht das monatliche Abo-Budget. Bis zur nächsten Meldung steht nach Ablauf `– %` statt eines geschätzten neuen Werts. Manche Anbieter und Verbindungsarten liefern keine Kontingentdaten.
 
+## Subagenten
+
+Beschreibe dein Entwicklungsziel wie gewohnt. Pi kann passende Teilaufgaben an **Scout**, **Planner**, **Reviewer** oder **Worker** delegieren und zeigt beim Tool-Aufruf an, welches Modell dafür gewählt wurde. Unabhängige Aufgaben können parallel laufen. Für kleine Aufgaben werden bekannte günstigere Modelle oder erkennbare kleinere Modellvarianten bevorzugt. Für komplexe Aufgaben wird das Hauptmodell bevorzugt, sofern es erlaubt ist. Die Auswahl ist eine Heuristik und keine Garantie für weniger Tokens oder ein anderes Abo-Kontingent.
+
+Unter **⚙ Einstellungen → Subagenten** legst du fest, welche Modelle automatisch verwendet werden dürfen: **derselbe Anbieter** (Standard), **selbst ausgewählte Modelle** oder **alle verfügbaren Modelle**. Andere Anbieter können separat abrechnen. Fehlt ein erlaubtes Modell, wird keine Anfrage gestartet. Die Auswahl für den Chat und die Auswahl für Subagenten sind getrennt. Das ursprüngliche Subagent-Tool bleibt in Pis Terminal verfügbar; Pi Desktop verwendet seinen eigenen Runner mit der Desktop-Modellauswahl.
+
 ## Pi-Befehle
 
 Tippe `/` am Anfang der Nachricht, um Befehle zu finden. **↑/↓** markiert einen Vorschlag, **Tab** oder ein Klick übernimmt ihn, **Enter** führt den eingegebenen Befehl aus, **Esc** schließt die Liste. Die App fragt Erweiterungsbefehle, Prompt-Vorlagen und Skills für das aktuelle Projekt bei Pi ab. Die Vervollständigung gilt für Befehlsnamen, nicht für ihre Argumente.

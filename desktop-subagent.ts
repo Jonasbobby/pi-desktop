@@ -1,0 +1,113 @@
+import { readFileSync } from 'node:fs';
+import type { ExtensionAPI } from '@earendil-works/pi-coding-agent';
+import type { AssistantMessage } from '@earendil-works/pi-ai';
+import { StringEnum, Type } from '@earendil-works/pi-ai';
+import { Rpc } from './rpc.cjs';
+import { normalizePolicy, routeSubagent } from './subagent-routing.cjs';
+
+const roles = {
+  scout: 'Explore the project. Return relevant paths and facts. Do not edit files.',
+  planner: 'Develop a concrete implementation plan. Do not edit files.',
+  reviewer: 'Review relevant code and report actionable findings. Do not edit files.',
+  worker: 'Implement only the delegated task. Avoid changing unrelated files and report what changed.',
+} as const;
+const maxAgents = 4;
+const readOnlyTools = 'read,grep,find,ls';
+const writeTools = `${readOnlyTools},edit,write`;
+const maxAnswer = 12000;
+
+export function registerDesktopSubagent(pi: ExtensionAPI) {
+  const policyFile = process.env.PI_DESKTOP_SUBAGENT_POLICY_FILE;
+  if (!policyFile) return;
+  let running = 0;
+  pi.on('session_start', (_event, ctx) => {
+    if (ctx.mode !== 'rpc') return;
+    // In Pi Desktop, don't leave the original tool as an unfiltered alternative to the model policy.
+    const tools = pi.getActiveTools();
+    if (tools.includes('subagent')) pi.setActiveTools(tools.filter(name => name !== 'subagent'));
+  });
+  pi.on('tool_result', event => {
+    if (event.toolName === 'desktop_subagent' && (event.details as { failed?: boolean })?.failed) return { isError: true };
+  });
+  pi.registerTool({
+    name: 'desktop_subagent',
+    label: 'Subagent',
+    description: 'Delegate one focused development task in an isolated Pi session using an automatically selected, user-approved model. Call this tool separately for independent tasks. Role controls capabilities; complexity controls whether a cheaper model or a stronger model is preferred.',
+    promptSnippet: 'Delegate focused development tasks to subagents with automatic model selection.',
+    promptGuidelines: [
+      'Use desktop_subagent only when an isolated, focused task can save context or run productively in parallel. Do small tasks yourself. Give each subagent only the context it needs, and review its result.',
+      'When a workflow asks for the subagent tool, use desktop_subagent for each step, in the requested order if tasks depend on each other.',
+      'Use desktop_subagent with simple complexity for exploration and straightforward work, and complex for architecture, risky changes, or difficult reviews. Do not delegate file edits unless the user asked to make changes.',
+    ],
+    parameters: Type.Object({
+      task: Type.String({ minLength: 1, maxLength: 20000, description: 'A focused, self-contained task' }),
+      role: StringEnum(['scout', 'planner', 'reviewer', 'worker'] as const),
+      complexity: StringEnum(['simple', 'complex'] as const),
+    }),
+    async execute(_id, args, signal, onUpdate, ctx) {
+      const answer = (text: string, failed = false, details: Record<string, string> = {}) => ({
+        content: [{ type: 'text' as const, text }], details: { ...details, failed },
+      });
+      if (ctx.mode !== 'rpc') return answer('Subagent-Routing ist nur in Pi Desktop verfügbar.', true);
+      if (signal?.aborted) return answer('Subagent abgebrochen.', true);
+      if (running >= maxAgents) return answer('Vier Subagenten laufen bereits. Führe diese Aufgabe nach den laufenden Aufträgen aus.', true);
+      let policy;
+      try {
+        const saved = JSON.parse(readFileSync(policyFile, 'utf8'));
+        policy = normalizePolicy(saved);
+        if (saved?.mode !== policy.mode || !Array.isArray(saved.allowed)) throw new Error('Invalid policy');
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') return answer('Subagent-Einstellungen konnten nicht gelesen werden. Es wurde keine Anfrage gestartet.', true);
+        policy = normalizePolicy(undefined);
+      }
+      const model = routeSubagent(ctx.modelRegistry.getAvailable().filter(candidate => candidate.api !== 'pi-virtual'), ctx.model, policy, args.complexity);
+      if (!model) return answer('Kein erlaubtes Subagent-Modell verfügbar. Prüfe Einstellungen → Subagenten. Es wurde keine Anfrage gestartet.', true);
+      const cli = process.argv[1];
+      if (!cli) return answer('Pi konnte den Subagent-Prozess nicht starten.', true);
+      const chosen = `${model.provider}/${model.id}`;
+      const taskTitle = `${args.role} → ${chosen}`;
+      const usageMessages: AssistantMessage[] = [];
+      let complete!: (error?: string) => void;
+      const settled = new Promise<string | undefined>(resolve => { complete = resolve; });
+      const child = new Rpc(process.execPath, [cli, '--mode', 'rpc', '--no-session', '--no-approve', '--no-mcp', '--tools', args.role === 'worker' ? writeTools : readOnlyTools], {
+        cwd: ctx.cwd, env: { ...process.env, PI_DESKTOP_SUBAGENT_POLICY_FILE: '' },
+      }, event => {
+        if (event.type === 'message_end' && event.message?.role === 'assistant') usageMessages.push(event.message);
+        if (event.type === 'tool_execution_start') onUpdate?.(answer(`${taskTitle}\nTool: ${event.toolName}`));
+        if (event.type === 'agent_settled') complete();
+      }, () => complete('Subagent-Prozess wurde beendet.'));
+      running++;
+      const abort = () => { complete('Subagent abgebrochen.'); void child.stop(); };
+      const timeout = setTimeout(() => { complete('Subagent hat das Zeitlimit erreicht.'); void child.stop(); }, 180000);
+      signal?.addEventListener('abort', abort, { once: true });
+      try {
+        if (signal?.aborted) { abort(); return answer('Subagent abgebrochen.', true); }
+        onUpdate?.(answer(`${taskTitle}\nStartet …`));
+        // Use the exact provider + id and fail rather than let the child pick a fallback.
+        const selected = await child.request('set_model', { provider: model.provider, modelId: model.id });
+        if (selected?.api === 'pi-virtual') return answer(`${taskTitle}\nVirtuelle Modelle werden für Subagenten nicht automatisch gestartet.`, true);
+        const { levels } = await child.request('get_available_thinking_levels');
+        const level = args.complexity === 'simple' ? levels[0] : ctx.thinkingLevel;
+        await child.request('set_thinking_level', { level });
+        const response = await child.request('prompt', { message: `${roles[args.role]}\nKeep the result concise. Do not start further subagents.\n\nTask: ${args.task}` });
+        if (response?.disposition === 'handled') return answer(`${taskTitle}\nDie Eingabe wurde vom Subagenten nicht ausgeführt.`, true);
+        const failure = await settled;
+        if (failure) return answer(`${taskTitle}\n${failure}`, true);
+        const last = usageMessages.at(-1);
+        if (last?.stopReason === 'error' || last?.stopReason === 'aborted') return answer(`${taskTitle}\nDie Modellanfrage ist fehlgeschlagen oder wurde abgebrochen.`, true);
+        const { text } = await child.request('get_last_assistant_text');
+        const summary = typeof text === 'string' ? text.trim().slice(0, maxAnswer) : '';
+        return answer(`${taskTitle}\n\n${summary || 'Keine Textantwort erhalten.'}`, !summary, { provider: model.provider, model: model.id, role: args.role });
+      } catch {
+        return answer(`${taskTitle}\nSubagent konnte nicht ausgeführt werden. Es wurde kein Ersatzmodell verwendet.`, true);
+      } finally {
+        signal?.removeEventListener('abort', abort);
+        clearTimeout(timeout);
+        try {
+          await child.stop();
+          for (const message of usageMessages) pi.appendUsage({ kind: 'subagent', provider: message.provider, model: message.model, usage: message.usage, note: args.role });
+        } finally { running--; }
+      }
+    },
+  });
+}

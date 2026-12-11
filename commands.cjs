@@ -44,6 +44,7 @@ function parseCommand(message) {
 const modelInfo = model => model && {
   id: model.id, provider: model.provider, name: model.name || model.id,
   ...(Array.isArray(model.input) && { supportsImages: model.input.includes('image') }),
+  ...(model.api === 'pi-virtual' && { virtual: true }),
 };
 function findModel(models, query) {
   const key = query.toLowerCase();

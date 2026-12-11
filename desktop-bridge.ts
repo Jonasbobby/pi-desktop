@@ -1,12 +1,14 @@
 import { Type } from '@earendil-works/pi-ai';
 import type { ExtensionAPI } from '@earendil-works/pi-coding-agent';
 import { usageHeaders, codexUsageEvent } from './usage-headers.cjs';
+import { registerDesktopSubagent } from './desktop-subagent.ts';
 
 // RPC only supports the standard extension dialogs. Encode the structured question
 // in an editor request; Pi Desktop renders it as a choice card instead of an editor.
 const questionTitle = 'pi-desktop:choice:v1';
 
 export default function (pi: ExtensionAPI) {
+  registerDesktopSubagent(pi);
   pi.on('after_provider_response', (event, ctx) => {
     if (ctx.mode !== 'rpc' || !ctx.model) return;
     const limits = usageHeaders(event.headers, event.status);

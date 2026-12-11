@@ -258,7 +258,10 @@ body:has(.settings-subpage[open]) #settings-dialog::backdrop { visibility: hidde
 #theme-current::before { content: ''; width: 8px; height: 8px; border-radius: 50%; background: var(--accent); }
 .settings-row[aria-haspopup] { width: 100%; text-align: left; }
 .settings-row[aria-haspopup] span:last-child { color: var(--accent); font-size: 20px; line-height: 1; }
-#models-dialog { width: min(560px, 92vw); max-height: 90vh; }
+#models-dialog, #subagents-dialog { width: min(560px, 92vw); max-height: 90vh; }
+.subagent-policy { border: 0; padding: 0; margin: 0 0 10px; }
+.subagent-policy legend { color: var(--muted); font-size: 13px; font-weight: 700; }
+.subagent-policy .model-filter-item:has(input:checked) { background: var(--tint); }
 .model-filter-actions { display: flex; flex-wrap: wrap; gap: 7px; padding: 8px 0; }
 .model-filter-actions button { padding: 4px 8px; font-size: 12px; }
 .model-filter-list { max-height: min(36vh, 300px); overflow: auto; display: grid; gap: 4px; padding: 4px; }

@@ -7,6 +7,12 @@ extraResources:
     to: pi-extension/desktop-bridge.ts
   - from: usage-headers.cjs
     to: pi-extension/usage-headers.cjs
+  - from: desktop-subagent.ts
+    to: pi-extension/desktop-subagent.ts
+  - from: subagent-routing.cjs
+    to: pi-extension/subagent-routing.cjs
+  - from: rpc.cjs
+    to: pi-extension/rpc.cjs
 npmRebuild: false
 directories:
   output: dist
@@ -28,6 +34,7 @@ files:
   - images.cjs
   - provider-auth.cjs
   - chat-sessions.cjs
+  - subagent-routing.cjs
 win:
   icon: pi.ico
   target:

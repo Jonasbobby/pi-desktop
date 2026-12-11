@@ -10,6 +10,23 @@ const { promptImages } = require('./images.cjs');
 const { AuthFlow } = require('./provider-auth.cjs');
 const { usageHeaders, codexUsageEvent } = require('./usage-headers.cjs');
 const { windowIconPixels } = require('./app-icon.cjs');
+const { modelKey, normalizePolicy, routeSubagent } = require('./subagent-routing.cjs');
+
+test('routes simple subagent tasks to cheaper allowed models without widening the model pool', () => {
+  const main = { provider: 'one', id: 'large', reasoning: true, cost: { input: 12, output: 48 } };
+  const mini = { provider: 'one', id: 'mini', cost: { input: 3, output: 12 } };
+  const alternate = { provider: 'two', id: 'nano', cost: { input: 1, output: 4 } };
+  const models = [main, mini, alternate];
+  const defaultPolicy = normalizePolicy(undefined);
+  assert.equal(routeSubagent(models, main, defaultPolicy, 'simple'), mini);
+  assert.equal(routeSubagent(models, main, defaultPolicy, 'complex'), main);
+  const selected = normalizePolicy({ mode: 'selected', allowed: [modelKey(alternate), modelKey(alternate), 'invalid'] });
+  assert.equal(routeSubagent(models, main, selected, 'complex'), alternate);
+  assert.equal(routeSubagent([main, mini], main, selected, 'simple'), undefined);
+  assert.equal(routeSubagent(models, main, { mode: 'all', allowed: [] }, 'simple'), alternate);
+  const unknownPrice = { provider: 'two', id: 'huge', cost: { input: 0, output: 0 } };
+  assert.equal(routeSubagent([main, unknownPrice], main, { mode: 'all', allowed: [] }, 'simple'), main);
+});
 
 test('creates transparent window logo pixels from bounded RGB colors', () => {
   const pixels = windowIconPixels([200, 80, 90], [20, 10, 30], 64);
