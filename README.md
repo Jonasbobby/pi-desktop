@@ -64,4 +64,8 @@ Das Setup erstellt die beiden Windows-Verknüpfungen und kopiert den Launcher na
 
 ## Lizenz
 
-Pi Desktop steht unter der [MIT-Lizenz](LICENSE). Pi selbst und die Drittanbieter-Abhängigkeiten haben ihre eigenen Lizenzen.
+Pi Desktop steht ab **v1.8.1** unter der [PolyForm Noncommercial License 1.0.0](LICENSE). Der Quellcode bleibt öffentlich. Nichtkommerzielle Nutzung und Änderungen sind erlaubt. Kommerzielle Nutzung ist grundsätzlich nicht erlaubt; die Ausnahmen im Lizenztext gelten.
+
+Bei der Weitergabe müssen die Lizenz (oder ihr Link) und der Urheberhinweis auf **Jonasbobby / Pi Desktop** erhalten bleiben. Eigene Änderungen kannst du als solche kennzeichnen; die ursprüngliche Autorenschaft muss erkennbar bleiben.
+
+Bereits unter MIT veröffentlichte Fassungen behalten ihre Lizenz. Pi selbst und die Drittanbieter-Abhängigkeiten haben weiterhin ihre eigenen Lizenzen.
