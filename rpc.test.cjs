@@ -8,7 +8,32 @@ const { commandList, parseCommand, findModel, modelInfo } = require('./commands.
 const { contextFiles, readContext, saveContext, projectContextDraft, createProjectContext } = require('./context-files.cjs');
 const { promptImages } = require('./images.cjs');
 const { AuthFlow } = require('./provider-auth.cjs');
-const { usageHeaders } = require('./usage-headers.cjs');
+const { usageHeaders, codexUsageEvent } = require('./usage-headers.cjs');
+const { windowIconPixels } = require('./app-icon.cjs');
+
+test('creates transparent window logo pixels from bounded RGB colors', () => {
+  const pixels = windowIconPixels([200, 80, 90], [20, 10, 30], 64);
+  assert.deepEqual([...pixels.subarray(0, 4)], [0, 0, 0, 0]);
+  const pixel = (x, y) => [...pixels.subarray((y * 64 + x) * 4, (y * 64 + x) * 4 + 4)];
+  assert.deepEqual(pixel(32, 10), [90, 80, 200, 255]);
+  assert.deepEqual(pixel(32, 22), [30, 10, 20, 255]);
+  assert.equal(windowIconPixels([256, 0, 0], [0, 0, 0], 64), null);
+});
+
+test('reads Codex account windows from stream events without forwarding unrelated data', () => {
+  const data = {
+    type: 'codex.rate_limits', metered_limit_name: 'codex',
+    rate_limits: { primary: { used_percent: 28.5, window_minutes: 300, reset_at: 1700000010 }, secondary: { used_percent: 0, reset_at: null } },
+    credits: { balance: 'not forwarded' },
+  };
+  assert.deepEqual(codexUsageEvent(data), { windows: [
+    { label: 'Kontingent 1', used: 28.5, minutes: 300, resetsAt: 1700000010 },
+    { label: 'Kontingent 2', used: 0, minutes: undefined, resetsAt: undefined },
+  ] });
+  assert.equal(codexUsageEvent({ ...data, metered_limit_name: 'codex_other' }), null);
+  assert.equal(codexUsageEvent({ ...data, type: 'response.completed' }), null);
+  assert.equal(codexUsageEvent({ ...data, rate_limits: { primary: { used_percent: '40' } } }), null);
+});
 const { quotaDeadline, counterDeadline, countdown, stale } = require('./usage-time.js');
 const { chatManager, listDesktopChats, resolveDesktopChat, normalizedChatName } = require('./chat-sessions.cjs');
 

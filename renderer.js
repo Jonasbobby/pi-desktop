@@ -3,6 +3,14 @@ const chat = $('chat'), scroll = $('scroll'), draft = $('draft'), ask = $('ask')
 const api = window.pi, commandMenu = $('commands');
 let cwd, ready = false, busy = false, locked = false, projects = [], partial, frame, activeQuestion;
 let models = [], currentModel, activeThinking, commands = [], suggestions = [], selectedCommand = 0;
+const hiddenModelsKey = 'pi-desktop-hidden-models';
+const modelKey = model => JSON.stringify([model.provider, model.id]);
+let hiddenModels = new Set();
+try {
+  const saved = JSON.parse(localStorage.getItem(hiddenModelsKey) || '[]');
+  if (Array.isArray(saved)) hiddenModels = new Set(saved.filter(key => typeof key === 'string'));
+} catch { /* A missing or invalid preference leaves all models visible. */ }
+const modelVisible = model => !hiddenModels.has(modelKey(model));
 const thinkingLabels = { off: 'Aus', minimal: 'Minimal', low: 'Niedrig', medium: 'Mittel', high: 'Hoch', xhigh: 'Sehr hoch', max: 'Maximum' };
 let sending = false, stopping = false, attachments = [], loadingImages = false;
 const imageTypes = ['image/png', 'image/jpeg', 'image/webp'];
@@ -20,8 +28,17 @@ const mk = (tag, cls, text) => {
   if (text !== undefined) node.textContent = text;
   return node;
 };
-const modelPicker = createPicker($('model'), { label: 'KI-Modell', placeholder: 'Modell suchen …', onSelect: switchModel });
+const modelPicker = createPicker($('model'), {
+  label: 'KI-Modell', placeholder: 'Alle Modelle durchsuchen …',
+  emptyBrowse: 'Keine Modelle eingeblendet. Über die Suche findest du alle verfügbaren Modelle.', onSelect: switchModel,
+});
 const thinkingPicker = createPicker($('thinking'), { label: 'Denkaufwand', placeholder: 'Denkstufe suchen …', onSelect: switchThinking });
+const askPickerRoot = mk('div', 'picker ask-picker');
+askPickerRoot.id = 'ask-picker';
+const askPicker = createPicker(askPickerRoot, {
+  label: 'Antwort', placeholder: 'Optionen durchsuchen …',
+  onSelect: id => { if (activeQuestion?.method === 'select') selectQuestionOption(activeQuestion, id); },
+});
 const md = new marked.Marked({ gfm: true });
 md.use({ renderer: { html: () => '', image: ({ text }) => `[Bild: ${String(text).replace(/[&<>"']/g, '')}]` } });
 function markdown(node, text) {
@@ -77,19 +94,20 @@ function sync() {
 }
 function renderModels() {
   const index = models.findIndex(item => item.provider === currentModel?.provider && item.id === currentModel?.id);
-  const row = model => ({ label: model.name, detail: `${model.provider}/${model.id}` });
+  const row = model => ({ label: model.name, keywords: `${model.provider}/${model.id}`, searchOnly: !modelVisible(model) });
   const fallback = currentModel ? row(currentModel) : { label: models.length ? 'Modell auswählen' : 'Kein Modell verfügbar' };
-  modelPicker.set(models.map((model, i) => ({ id: i, ...row(model) })), index, fallback);
+  modelPicker.set(models.map((model, id) => ({ id, ...row(model) })), index, fallback);
+  if ($('models-dialog').open) renderModelVisibility();
   renderThinking();
   renderQuota();
 }
 function renderThinking() {
   const row = level => {
     const label = thinkingLabels[level] || level;
-    return { id: level, label, detail: level, selectedLabel: `Denken: ${label}` };
+    return { id: level, label, selectedLabel: `Denken: ${label}` };
   };
   const levels = activeThinking?.levels || [], current = activeThinking?.level;
-  thinkingPicker.set(levels.map(row), current, currentModel && current ? row(current) : { label: 'Denkaufwand' });
+  thinkingPicker.set([...levels].reverse().map(row), current, currentModel && current ? row(current) : { label: 'Denkaufwand' });
 }
 function hideCommands() {
   commandMenu.hidden = true;
@@ -169,8 +187,8 @@ function renderChats() {
     select.append(mk('span', 'chat-preview', item.name && item.preview ? `${date} · ${item.preview}` : date));
     const rename = mk('button', 'chat-pencil', '✎');
     rename.type = 'button';
-    rename.title = 'Chat umbenennen';
-    rename.setAttribute('aria-label', `Chat umbenennen: ${title}`);
+    rename.title = 'Chat verwalten';
+    rename.setAttribute('aria-label', `Chat verwalten: ${title}`);
     rename.onclick = () => openChatRename(item);
     row.append(select, rename);
     list.append(row);
@@ -206,26 +224,44 @@ function openChatRename(item) {
 chatSearch.oninput = renderChats;
 $('chat-rename-cancel').onclick = () => renameDialog.close();
 renameDialog.addEventListener('cancel', event => { if ($('chat-rename-save').disabled) event.preventDefault(); });
-$('chat-rename-form').onsubmit = async event => {
-  event.preventDefault();
+async function withChatActions(action) {
   if (!renameTarget || locked || busy || sending || stopping || !ready) return;
+  const controls = ['chat-name', 'chat-delete', 'chat-rename-cancel', 'chat-rename-save'];
   locked = true;
-  for (const id of ['chat-name', 'chat-rename-cancel', 'chat-rename-save']) $(id).disabled = true;
+  for (const id of controls) $(id).disabled = true;
   $('chat-name-error').hidden = true;
   sync();
-  try {
-    await api['chat-rename'](renameTarget, $('chat-name').value);
-    renameDialog.close();
-    void refreshChats();
-  } catch (error) {
+  try { await action(renameTarget); }
+  catch (error) {
     $('chat-name-error').textContent = error.message;
     $('chat-name-error').hidden = false;
   } finally {
-    for (const id of ['chat-name', 'chat-rename-cancel', 'chat-rename-save']) $(id).disabled = false;
+    for (const id of controls) $(id).disabled = false;
     locked = false;
     sync();
   }
+}
+$('chat-rename-form').onsubmit = event => {
+  event.preventDefault();
+  void withChatActions(async id => {
+    await api['chat-rename'](id, $('chat-name').value);
+    renameDialog.close();
+    void refreshChats();
+  });
 };
+$('chat-delete').onclick = () => withChatActions(async id => {
+  const project = cwd;
+  const result = await api['chat-delete'](id);
+  if (!result.deleted && !result.state) {
+    if (result.warning) throw new Error(result.warning);
+    return;
+  }
+  renameDialog.close();
+  if (result.state) apply(result.state);
+  else void refreshChats();
+  if (result.deleted) drafts.delete(JSON.stringify([project, id]));
+  if (result.warning) notice(result.warning, true);
+});
 function selectChatDraft(project, sessionId) {
   const next = JSON.stringify([project, sessionId]);
   if (next === draftKey) return;
@@ -373,13 +409,26 @@ function stream(update) {
     stick();
   });
 }
+function selectQuestionOption(req, id) {
+  req.selected = id;
+  askPicker.set(req.options.map((label, index) => ({ id: index, label })), id, { label: 'Keine Optionen verfügbar' });
+  askPicker.disable(!req.options.length);
+}
+function confirmAction(title, message, confirmLabel, danger = false) {
+  return new Promise(resolve => {
+    questions.push({ method: 'confirm', title, message, confirmLabel, danger, cancelLabel: 'Abbrechen', deadline: Infinity, resolve });
+    showQuestion();
+  });
+}
 function finishQuestion(value, reply = true) {
   if (!activeQuestion) return;
   const req = activeQuestion;
   activeQuestion = undefined;
   clearTimeout(req.timer);
+  askPicker.close();
   ask.close();
-  if (reply) api.reply(req.id, value).catch(error => notice(error.message, true));
+  if (req.resolve) req.resolve(value === true);
+  else if (reply) api.reply(req.id, value).catch(error => notice(error.message, true));
   showQuestion();
 }
 function showQuestion() {
@@ -391,33 +440,38 @@ function showQuestion() {
   if (req.timeout) req.timer = setTimeout(() => finishQuestion(null, false), Math.max(0, req.deadline - Date.now()));
   $('ask-title').textContent = req.title || 'Pi fragt nach';
   $('ask-message').textContent = req.message || '';
+  $('ask-message').hidden = !req.message;
+  ask.toggleAttribute('data-danger', req.danger === true);
   const body = $('ask-body'), actions = $('ask-actions');
   body.replaceChildren(); actions.replaceChildren();
-  const button = (text, fn, primary = false) => {
-    const b = mk('button', primary ? 'primary' : 'secondary', text);
+  const button = (text, fn, style = 'secondary') => {
+    const b = mk('button', style, text);
     b.type = 'button'; b.onclick = fn; actions.append(b);
+    return b;
   };
-  button(req.method === 'confirm' ? 'Nein' : 'Abbrechen', () => finishQuestion(req.method === 'confirm' ? false : null));
+  const cancel = button(req.cancelLabel || (req.method === 'confirm' ? 'Nein' : 'Abbrechen'), () => finishQuestion(req.method === 'confirm' ? false : null));
   let input;
-  if (req.method === 'confirm') button('Ja', () => finishQuestion(true), true);
-  else {
-    input = mk({ select: 'select', input: 'input', editor: 'textarea' }[req.method]);
+  if (req.method === 'confirm') button(req.confirmLabel || 'Ja', () => finishQuestion(true), req.danger ? 'dialog-danger' : 'primary');
+  else if (req.method === 'select') {
+    req.options ??= [];
+    body.append(askPickerRoot);
+    selectQuestionOption(req, 0);
+    button(req.confirmLabel || 'Bestätigen', () => finishQuestion(req.options[req.selected]), 'primary').disabled = !req.options.length;
+  } else {
+    input = mk(req.method === 'editor' ? 'textarea' : 'input');
     input.setAttribute('aria-label', req.title || 'Antwort');
-    if (req.method === 'select') {
-      for (const option of req.options || []) { const item = mk('option', '', option); item.value = option; input.append(item); }
-    } else {
-      input.placeholder = req.placeholder || '';
-      input.value = req.prefill || '';
-      input.maxLength = 200000;
-    }
+    input.placeholder = req.placeholder || '';
+    input.value = req.prefill || '';
+    input.maxLength = 200000;
     body.append(input);
-    button('Bestätigen', () => finishQuestion(input.value), true);
+    button('Bestätigen', () => finishQuestion(input.value), 'primary');
     input.onkeydown = event => {
       if (event.key === 'Enter' && req.method !== 'editor') { event.preventDefault(); finishQuestion(input.value); }
     };
   }
   ask.showModal();
-  input?.focus();
+  if (req.method === 'select' && req.options.length) askPicker.open();
+  else (input || cancel).focus();
 }
 function showChoice(event) {
   const view = card('choice', 'AUSWAHLFRAGE');
@@ -482,6 +536,7 @@ function showChoice(event) {
 }
 function clearQuestionCards() {
   for (const dismiss of choices.values()) dismiss();
+  for (const item of questions) item.resolve?.(false);
   questions.length = 0;
   finishQuestion(null, false);
 }
@@ -558,8 +613,11 @@ $('context-open').onclick = async () => {
   } catch (error) { editorStatus(error.message); }
   finally { contextLoading = false; syncEditor(); }
 };
-$('context-create').onclick = () => {
-  if (!contextDraft || contextLoading || (contextDirty() && !window.confirm('Ungespeicherte Änderungen verwerfen?'))) return;
+function confirmDiscardContext() {
+  return !contextDirty() || confirmAction('Änderungen verwerfen?', 'Die ungespeicherten Änderungen an AGENTS.md gehen verloren.', 'Verwerfen', true);
+}
+$('context-create').onclick = async () => {
+  if (!contextDraft || contextLoading || !await confirmDiscardContext()) return;
   contextFile = { id: contextDraft.id, isNew: true };
   contextText.value = contextTemplate;
   $('context-path').textContent = contextDraft.name;
@@ -569,8 +627,8 @@ $('context-create').onclick = () => {
   contextText.focus();
 };
 contextSelect.onchange = async () => {
-  if (contextDirty() && !window.confirm('Ungespeicherte Änderungen verwerfen?')) {
-    contextSelect.value = contextFile.id;
+  if (!await confirmDiscardContext()) {
+    if (contextFile) contextSelect.value = contextFile.id;
     return;
   }
   contextLoading = true;
@@ -586,8 +644,8 @@ contextSelect.onchange = async () => {
   finally { contextLoading = false; syncEditor(); }
 };
 contextText.oninput = syncEditor;
-function closeContext() {
-  if (!contextLoading && (!contextDirty() || window.confirm('Ungespeicherte Änderungen verwerfen?'))) contextDialog.close();
+async function closeContext() {
+  if (!contextLoading && await confirmDiscardContext()) contextDialog.close();
 }
 $('context-close').onclick = closeContext;
 contextDialog.oncancel = event => { event.preventDefault(); closeContext(); };
@@ -634,10 +692,13 @@ function renderQuota(now = Date.now()) {
   const items = windows.map(period => {
     const deadline = usageTiming.quotaDeadline(period, period.observedAt ?? report.timestamp);
     const expired = Number.isFinite(deadline) && deadline <= now;
-    return { label: period.label, value: expired ? '– %' : `${formatCount(period.used)} %`, expired };
+    return { label: period.label, value: expired ? '– %' : `${formatCount(period.used)} %`, expired, deadline };
   });
   const text = items.map(item => item.value).join(' · ') || '– %';
-  const detail = items.map(item => `${item.label}: ${item.expired ? usageTiming.stale : `${item.value} genutzt`}`).join(' · ') || 'Kein Kontingent gemeldet';
+  const detail = items.map(item => {
+    const reset = Number.isFinite(item.deadline) ? ` · Reset: ${new Date(item.deadline).toLocaleString('de-DE')}` : '';
+    return `${item.label}: ${item.expired ? usageTiming.stale : `${item.value} genutzt${reset}`}`;
+  }).join(' · ') || 'Kein Kontingent gemeldet';
   if (chip.textContent !== text) chip.textContent = text;
   if (chip.title !== detail) {
     chip.title = detail;
@@ -653,9 +714,10 @@ function usageRow(list, label, value) {
 function timedUsage(list, label, value, deadline) {
   if (!Number.isFinite(deadline)) return usageRow(list, label, value);
   const text = mk('span'), clock = mk('span', 'usage-countdown');
-  clock.title = new Date(deadline).toLocaleString('de-DE');
+  const exact = mk('time', 'usage-reset', `Gemeldeter Reset: ${new Date(deadline).toLocaleString('de-DE')}`);
+  exact.dateTime = new Date(deadline).toISOString();
   const content = mk('span');
-  content.append(text, clock);
+  content.append(text, clock, exact);
   usageRow(list, label, content);
   usageClocks.push(now => {
     const prefix = `${now >= deadline ? 'Zuletzt: ' : ''}${value}`;
@@ -684,7 +746,9 @@ function showUsage(info) {
       ? `${formatCount(tokens)} / ${formatCount(contextWindow)} Tokens (${formatCount(percent)} %)`
       : `Noch kein Wert / ${formatCount(contextWindow)} Tokens`);
   }
-  usageRow(chatStats, 'Tokens insgesamt', formatCount(info.tokens?.total));
+  usageRow(chatStats, 'Tokens in diesem Chat', formatCount(info.tokens?.total));
+  if (Number.isFinite(info.tokens?.input)) usageRow(chatStats, 'Davon Eingabe', formatCount(info.tokens.input));
+  if (Number.isFinite(info.tokens?.output)) usageRow(chatStats, 'Davon Ausgabe', formatCount(info.tokens.output));
   usageRow(chatStats, 'Modelllimit pro Antwort', Number.isFinite(info.maxOutput) ? `${formatCount(info.maxOutput)} Tokens` : '–');
   if (Number.isFinite(info.cost)) usageRow(chatStats, 'Geschätzte API-Kosten', usageCost.format(info.cost));
   const report = info.limits;
@@ -694,16 +758,18 @@ function showUsage(info) {
     for (const window of report.windows || []) {
       const period = Number.isFinite(window.minutes) && window.minutes > 0 ? ` (${formatCount(window.minutes)} Min.)` : '';
       const deadline = usageTiming.quotaDeadline(window, window.observedAt ?? report.timestamp);
-      timedUsage(summary, window.label + period, `${formatCount(window.used)} % genutzt`, deadline);
+      const remaining = Math.max(0, 100 - window.used);
+      const value = `${formatCount(window.used)} % genutzt · ${formatCount(remaining)} % übrig`;
+      timedUsage(summary, window.label + period, Number.isFinite(deadline) ? value : `${value} · Resetzeit nicht gemeldet`, deadline);
     }
     for (const item of report.counters || []) {
       const value = Number.isFinite(item.remaining) ? `${formatCount(item.remaining)}${Number.isFinite(item.limit) ? ` / ${formatCount(item.limit)}` : ''} übrig` : `Limit: ${formatCount(item.limit)}`;
-      timedUsage(summary, item.label, value, usageTiming.counterDeadline(item.reset, report.timestamp));
+      timedUsage(summary, item.label, value, usageTiming.counterDeadline(item.reset, item.observedAt ?? report.timestamp));
     }
     if (summary.childElementCount) limitStats.append(summary);
     if (report.limited) limitStats.append(mk('p', 'usage-note', `Der Anbieter meldete HTTP 429.${Number.isFinite(report.retryAfter) ? ` Wartezeit: ${formatCount(report.retryAfter)} s.` : ''}`));
   }
-  if (!report?.windows?.length) limitStats.append(mk('p', 'usage-note', 'Kein verbleibendes Abo-Kontingent gemeldet. Die Chat-Tokens sind kein Maß dafür.'));
+  if (!report?.windows?.length) limitStats.append(mk('p', 'usage-note', 'Für dieses Konto wurde noch kein Abo-Kontingent gemeldet. Chat-Tokens und Abo-Limits sind getrennte Angaben.'));
   updateUsageClocks();
 }
 async function refreshUsage() {
@@ -729,6 +795,64 @@ $('usage-open').onclick = () => {
 };
 $('usage-close').onclick = () => usageDialog.close();
 const settingsDialog = $('settings-dialog'), providerDialog = $('provider-dialog');
+const visibilityDialog = $('models-dialog'), visibilitySearch = $('models-search');
+let pendingHiddenModels;
+function updateModelVisibilityStatus() {
+  const count = models.filter(model => !pendingHiddenModels.has(modelKey(model))).length;
+  $('models-save').disabled = count === 0;
+  $('models-status').textContent = !models.length ? 'Öffne zuerst ein Projekt, um seine verfügbaren Modelle zu sehen.'
+    : !count ? 'Wähle mindestens ein Modell aus.' : `${count} von ${models.length} Modellen im Chat sichtbar.`;
+}
+function renderModelVisibility() {
+  const list = $('models-list');
+  list.replaceChildren();
+  const query = visibilitySearch.value.trim().toLowerCase();
+  const nameCount = new Map();
+  for (const model of models) nameCount.set(model.name, (nameCount.get(model.name) || 0) + 1);
+  for (const model of models) {
+    if (!`${model.name} ${model.provider} ${model.id}`.toLowerCase().includes(query)) continue;
+    const key = modelKey(model), label = mk('label', 'model-filter-item'), check = mk('input');
+    check.type = 'checkbox';
+    check.checked = !pendingHiddenModels.has(key);
+    check.onchange = () => {
+      if (check.checked) pendingHiddenModels.delete(key);
+      else pendingHiddenModels.add(key);
+      updateModelVisibilityStatus();
+    };
+    label.append(check, mk('span', '', model.name));
+    if (nameCount.get(model.name) > 1) label.append(mk('small', '', `${model.provider}/${model.id}`));
+    list.append(label);
+  }
+  if (models.length && !list.childElementCount) list.append(mk('p', 'usage-note', 'Keine Treffer.'));
+  $('models-all').disabled = $('models-none').disabled = visibilitySearch.disabled = !models.length;
+  updateModelVisibilityStatus();
+}
+$('models-open').onclick = () => {
+  pendingHiddenModels = new Set(hiddenModels);
+  visibilitySearch.value = '';
+  renderModelVisibility();
+  visibilityDialog.showModal();
+};
+visibilitySearch.oninput = renderModelVisibility;
+function selectAllModels(selected) {
+  for (const model of models) {
+    if (selected) pendingHiddenModels.delete(modelKey(model));
+    else pendingHiddenModels.add(modelKey(model));
+  }
+  renderModelVisibility();
+}
+$('models-all').onclick = () => selectAllModels(true);
+$('models-none').onclick = () => selectAllModels(false);
+$('models-cancel').onclick = () => visibilityDialog.close();
+$('models-save').onclick = () => {
+  if ($('models-save').disabled) return;
+  hiddenModels = pendingHiddenModels;
+  try { localStorage.setItem(hiddenModelsKey, JSON.stringify([...hiddenModels])); }
+  catch { notice('Die Modellauswahl konnte nicht dauerhaft gespeichert werden.', true); }
+  visibilityDialog.close();
+  renderModels();
+  sync();
+};
 let providers = [], selectedProvider, providerBusy = false, providerMode = 'login', providerLoad = 0;
 const providerPicker = createPicker($('provider-select'), {
   label: 'Anbieter', placeholder: 'Anbieternamen oder ID suchen …',
@@ -751,8 +875,8 @@ function showProviderMethods() {
       area.append(providerButton(method.id === 'api_key' ? 'API-Schlüssel' : method.label, () => providerAction('auth-start', provider, method.id), 'primary'));
     }
   }
-  if (provider.stored) area.append(providerButton('Lokal abmelden', () => {
-    if (window.confirm(`Gespeicherte Anmeldung für ${provider.name} entfernen?`)) providerAction('auth-logout', provider);
+  if (provider.stored) area.append(providerButton('Lokal abmelden', async () => {
+    if (await confirmAction('Lokal abmelden', `Gespeicherte Anmeldung für ${provider.name} entfernen?`, 'Abmelden', true)) providerAction('auth-logout', provider);
   }));
   if (!area.childElementCount) area.append(mk('p', 'path', 'Dieser Anbieter wird außerhalb der Anmeldung konfiguriert (z. B. über die Pi-Konfiguration oder Umgebungsvariablen).'));
 }
@@ -773,7 +897,7 @@ function clearAuthPanel() {
 }
 async function openProviderDialog({ provider = '', view = 'login' } = {}) {
   if (providerDialog.open) return;
-  if (settingsDialog.open) settingsDialog.close();
+  $('provider-close').textContent = settingsDialog.open ? 'Zurück' : 'Schließen';
   const load = ++providerLoad;
   providerMode = view;
   providers = [];
@@ -813,7 +937,7 @@ async function providerAction(action, provider, method) {
   finally {
     clearAuthPanel();
     providerBusy = false;
-    $('provider-close').textContent = 'Schließen';
+    $('provider-close').textContent = settingsDialog.open ? 'Zurück' : 'Schließen';
     $('provider-close').disabled = false;
     renderProviderList(provider.id);
   }
@@ -857,6 +981,8 @@ function closeProviderDialog() {
 }
 $('settings-open').onclick = () => settingsDialog.showModal();
 $('settings-close').onclick = () => settingsDialog.close();
+$('theme-open').onclick = () => $('theme-dialog').showModal();
+$('theme-back').onclick = () => $('theme-dialog').close();
 $('provider-open').onclick = () => openProviderDialog();
 $('provider-close').onclick = closeProviderDialog;
 providerDialog.oncancel = event => { event.preventDefault(); closeProviderDialog(); };
@@ -1004,18 +1130,70 @@ dropArea.addEventListener('drop', event => {
 window.addEventListener('dragover', event => { if (fileDrag(event)) event.preventDefault(); });
 window.addEventListener('drop', event => { if (fileDrag(event)) { event.preventDefault(); endImageDrag(); } });
 window.addEventListener('dragend', endImageDrag);
-const themes = new Set(['purple', 'green', 'blue', 'white']);
+const iconCanvas = mk('canvas');
+iconCanvas.width = iconCanvas.height = 1;
+const iconContext = iconCanvas.getContext('2d', { willReadFrequently: true });
+let iconFrame;
+function updateWindowIcon() {
+  if (!iconContext || iconFrame !== undefined) return;
+  iconFrame = requestAnimationFrame(() => {
+    iconFrame = undefined;
+    const palette = getComputedStyle(document.documentElement);
+    const rgb = name => {
+      iconContext.clearRect(0, 0, 1, 1);
+      iconContext.fillStyle = palette.getPropertyValue(name).trim();
+      iconContext.fillRect(0, 0, 1, 1);
+      return Array.from(iconContext.getImageData(0, 0, 1, 1).data.slice(0, 3));
+    };
+    api['window-icon'](rgb('--accent'), rgb('--on-accent')).catch(() => { /* The static app icon is still available. */ });
+  });
+}
+const appearanceOptions = $('appearance-options');
+const systemDark = matchMedia('(prefers-color-scheme: dark)');
+let appearance = 'dark';
+function applyAppearance(value) {
+  appearance = ['dark', 'light', 'system'].includes(value) ? value : 'dark';
+  document.documentElement.dataset.appearance = appearance === 'system' ? (systemDark.matches ? 'dark' : 'light') : appearance;
+  appearanceOptions.querySelector(`[value="${appearance}"]`).checked = true;
+  updateWindowIcon();
+}
+try { applyAppearance(localStorage.getItem('pi-desktop-appearance')); } catch { applyAppearance('dark'); }
+systemDark.addEventListener('change', () => { if (appearance === 'system') applyAppearance('system'); });
+appearanceOptions.onchange = event => {
+  applyAppearance(event.target.value);
+  try { localStorage.setItem('pi-desktop-appearance', appearance); } catch { /* Appearance still applies in this window. */ }
+};
+const themes = new Map([
+  ['purple', 'Lila'], ['blue', 'Blau'], ['teal', 'Türkis'], ['green', 'Grün'], ['gold', 'Gold'],
+  ['orange', 'Orange'], ['red', 'Rot'], ['pink', 'Rosa'], ['white', 'Weiß'],
+]);
+const themeInputs = new Map();
 function applyTheme(value) {
   const theme = themes.has(value) ? value : 'purple';
-  $('theme').value = theme;
+  themeInputs.get(theme).checked = true;
+  $('theme-current').textContent = themes.get(theme);
   document.documentElement.dataset.theme = theme;
+  updateWindowIcon();
+}
+for (const [theme, name] of themes) {
+  const label = mk('label', 'theme-card'), radio = mk('input', 'theme-option');
+  label.dataset.theme = theme;
+  radio.type = 'radio';
+  radio.name = 'desktop-theme';
+  radio.value = theme;
+  radio.onchange = () => {
+    if (!radio.checked) return;
+    applyTheme(theme);
+    try { localStorage.setItem('pi-desktop-theme', theme); } catch { /* Theme still applies for this window. */ }
+  };
+  const preview = mk('span', 'theme-preview');
+  preview.setAttribute('aria-hidden', 'true');
+  preview.append(mk('span', 'theme-preview-sidebar'), mk('span', 'theme-preview-chat'));
+  label.append(radio, preview, mk('span', 'theme-name', name));
+  $('theme-options').append(label);
+  themeInputs.set(theme, radio);
 }
 try { applyTheme(localStorage.getItem('pi-desktop-theme')); } catch { applyTheme('purple'); }
-$('theme').onchange = () => {
-  const theme = $('theme').value;
-  applyTheme(theme);
-  try { localStorage.setItem('pi-desktop-theme', theme); } catch { /* Theme still applies for this window. */ }
-};
 async function sendPrompt(queueMode) {
   if ($('send').disabled) return;
   const text = draft.value, images = attachments;

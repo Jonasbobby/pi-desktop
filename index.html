@@ -17,10 +17,17 @@
   <aside class="sidebar" aria-label="Projekte">
     <div class="brand"><div class="logo" aria-hidden="true">π</div><div>Pi Desktop <small>CODE-ASSISTENT</small></div></div>
     <button id="open" class="project-open" type="button">＋ Projekt öffnen</button>
+    <button id="context-open" class="instructions-button" type="button" aria-haspopup="dialog" title="Projektanweisungen (AGENTS.md)" disabled>
+      <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><path d="M14 3v6h6M8 13h8m-8 4h5"/></svg>
+      Anweisungen
+    </button>
     <h2 class="eyebrow">ZULETZT GEÖFFNET</h2>
     <nav id="projects" aria-label="Zuletzt geöffnete Projekte"></nav>
     <section class="chat-sidebar" aria-labelledby="chat-list-title">
-      <h2 id="chat-list-title" class="eyebrow">CHATS IM PROJEKT</h2>
+      <div class="chat-sidebar-header">
+        <h2 id="chat-list-title" class="eyebrow">CHATS IM PROJEKT</h2>
+        <button id="new" type="button" class="chat-add" aria-label="Neuer Chat" title="Neuer Chat" disabled>+</button>
+      </div>
       <input id="chat-search" type="search" aria-label="Chats nach Titel oder Vorschau suchen" placeholder="Chats suchen …" autocomplete="off" disabled>
       <p id="chats-status" class="chats-status" role="status">Öffne zuerst ein Projekt.</p>
       <nav id="chat-list" aria-label="Chats im aktuellen Projekt"></nav>
@@ -33,16 +40,9 @@
   <main>
     <header class="top">
       <div class="project-head">
-        <div class="project-title-row">
-          <h1 id="title">Arbeitsbereich</h1>
-          <button id="context-open" class="instructions-button" type="button" aria-haspopup="dialog" title="Projektanweisungen (AGENTS.md)" disabled>
-            <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><path d="M14 3v6h6M8 13h8m-8 4h5"/></svg>
-            Anweisungen
-          </button>
-        </div>
+        <h1 id="title">Arbeitsbereich</h1>
         <div id="path" class="path">Kein Projekt geöffnet</div>
       </div>
-      <button id="new" type="button" class="secondary" disabled>Neuer Chat</button>
     </header>
     <section id="scroll" class="scroll" aria-label="Chatverlauf" tabindex="0">
       <div id="chat" class="chat"></div>
@@ -73,19 +73,19 @@
       <div class="footer-row"><span id="status" role="status">Projekt auswählen</span><div class="footer-tools"><span id="quota-used" class="quota-used" title="Kein Kontingent gemeldet" aria-label="Kein Kontingent gemeldet">– %</span><button id="usage-open" type="button" class="secondary" aria-haspopup="dialog" disabled>Nutzung</button><div id="thinking" class="picker picker-up"></div><div id="model" class="picker picker-up"></div></div></div>
     </footer>
   </main>
-  <dialog id="ask" aria-labelledby="ask-title">
+  <dialog id="ask" aria-labelledby="ask-title" aria-describedby="ask-message">
     <form method="dialog">
       <h2 id="ask-title"></h2><p id="ask-message"></p><div id="ask-body"></div>
       <div class="actions" id="ask-actions"></div>
     </form>
   </dialog>
   <dialog id="chat-rename" aria-labelledby="chat-rename-title">
-    <h2 id="chat-rename-title">Chat umbenennen</h2>
+    <h2 id="chat-rename-title">Chat verwalten</h2>
     <form id="chat-rename-form">
       <label for="chat-name">Name (leer für automatischen Titel)</label>
       <input id="chat-name" maxlength="200" autocomplete="off">
       <p id="chat-name-error" class="chat-name-error" role="alert" hidden></p>
-      <div class="actions"><button id="chat-rename-cancel" type="button" class="secondary">Abbrechen</button><button id="chat-rename-save" class="primary">Speichern</button></div>
+      <div class="actions"><button id="chat-delete" type="button" class="danger">Chat löschen</button><button id="chat-rename-cancel" type="button" class="secondary">Abbrechen</button><button id="chat-rename-save" class="primary">Speichern</button></div>
     </form>
   </dialog>
   <dialog id="usage-dialog" aria-labelledby="usage-title">
@@ -99,11 +99,41 @@
     <h2 id="settings-title">Einstellungen</h2>
     <div class="settings-items">
       <button id="provider-open" class="settings-row secondary" type="button" aria-haspopup="dialog"><span>Modellanbieter</span><span aria-hidden="true">›</span></button>
-      <label class="settings-row" for="theme">Akzentfarbe <select id="theme"><option value="purple">Lila</option><option value="green">Grün</option><option value="blue">Blau</option><option value="white">Weiß</option></select></label>
+      <button id="models-open" class="settings-row secondary" type="button" aria-haspopup="dialog"><span>Modelle im Chat</span><span aria-hidden="true">›</span></button>
+      <button id="theme-open" class="settings-row secondary" type="button" aria-haspopup="dialog"><span>Darstellung</span><span id="theme-current">Lila</span><span aria-hidden="true">›</span></button>
     </div>
     <div class="actions"><button id="settings-close" class="secondary" type="button">Schließen</button></div>
   </dialog>
-  <dialog id="provider-dialog" aria-labelledby="provider-title">
+  <dialog id="theme-dialog" class="settings-subpage" aria-labelledby="theme-title">
+    <h2 id="theme-title">Darstellung</h2>
+    <fieldset id="appearance-options" class="appearance-options">
+      <legend>Helligkeit</legend>
+      <div class="appearance-segments">
+        <label><input type="radio" name="appearance" value="dark"> Dunkel</label>
+        <label><input type="radio" name="appearance" value="light"> Hell</label>
+        <label><input type="radio" name="appearance" value="system"> Systemstandard</label>
+      </div>
+    </fieldset>
+    <h3 id="accent-title" class="theme-section-title">Akzentfarbe</h3>
+    <div id="theme-options" class="theme-grid" role="radiogroup" aria-labelledby="accent-title"></div>
+    <div class="actions"><button id="theme-back" class="secondary" type="button">Zurück</button></div>
+  </dialog>
+  <dialog id="models-dialog" class="settings-subpage" aria-labelledby="models-title">
+    <h2 id="models-title">Modelle im Chat</h2>
+    <p class="usage-note">Wähle die Modelle, die in der Chat-Auswahl erscheinen sollen. Dein aktives Modell bleibt unverändert.</p>
+    <input id="models-search" type="search" aria-label="Modelle suchen" placeholder="Modelle suchen …" autocomplete="off">
+    <div class="model-filter-actions">
+      <button id="models-all" class="secondary" type="button">Alle auswählen</button>
+      <button id="models-none" class="secondary" type="button">Alle abwählen</button>
+    </div>
+    <div id="models-list" class="model-filter-list" role="group" aria-label="Sichtbare Modelle"></div>
+    <p id="models-status" class="usage-note" role="status"></p>
+    <div class="actions">
+      <button id="models-cancel" class="secondary" type="button">Zurück</button>
+      <button id="models-save" class="primary" type="button">Speichern</button>
+    </div>
+  </dialog>
+  <dialog id="provider-dialog" class="settings-subpage" aria-labelledby="provider-title">
     <h2 id="provider-title">Modellanbieter</h2>
     <div id="provider-select" class="picker"></div>
     <div id="provider-methods" class="provider-actions"></div>

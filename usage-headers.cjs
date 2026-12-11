@@ -32,4 +32,18 @@ function usageHeaders(headers, status) {
   if (!counters.length && !windows.length && status !== 429) return null;
   return { counters, windows, limited: status === 429, retryAfter: status === 429 ? number('retry-after', 86400) : undefined };
 }
-module.exports = { usageHeaders };
+function codexUsageEvent(data) {
+  if (!data || data.type !== 'codex.rate_limits') return null;
+  // Model-specific quota events must not overwrite the account's default Codex windows.
+  const bucket = data.metered_limit_name ?? data.limit_name;
+  if (bucket != null && (typeof bucket !== 'string' || bucket.trim().toLowerCase() !== 'codex')) return null;
+  const bounded = (value, max) => Number.isFinite(value) && value >= 0 && value <= max ? value : undefined;
+  const windows = ['primary', 'secondary'].flatMap((key, index) => {
+    const period = data.rate_limits?.[key];
+    const used = bounded(period?.used_percent, 10000);
+    if (used === undefined) return [];
+    return [{ label: `Kontingent ${index + 1}`, used, minutes: bounded(period.window_minutes, 100000), resetsAt: bounded(period.reset_at, 1e11) }];
+  });
+  return windows.length ? { windows } : null;
+}
+module.exports = { usageHeaders, codexUsageEvent };

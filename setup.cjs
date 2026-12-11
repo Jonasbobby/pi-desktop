@@ -1,6 +1,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
+const { logoInk, logoAlpha } = require('./app-icon.cjs');
 
 function iconBitmap(size) {
   const stride = Math.ceil(size / 32) * 4;
@@ -15,15 +16,11 @@ function iconBitmap(size) {
     for (let col = 0; col < size; col++) {
       const x = col * 64 / size, y = row * 64 / size;
       const offset = 40 + ((size - 1 - row) * size + col) * 4;
-      const distance = Math.hypot(Math.max(15 - x, 0, x - 48), Math.max(15 - y, 0, y - 48));
-      const ink = (x > 14 && x < 49 && y >= 20 && y <= 25)
-        || (y > 24 && y < 46 && x > 21 - (y - 25) * .22 && x < 28 - (y - 25) * .22)
-        || (y > 24 && y < 44 && x >= 36 && x <= 42)
-        || (x >= 38 && x <= 47 && y >= 41 && y <= 46);
+      const ink = logoInk(x, y);
       dib[offset] = ink ? 55 : 255;
       dib[offset + 1] = ink ? 15 : 197 - y * .65;
       dib[offset + 2] = ink ? 29 : 217 - y * .53;
-      dib[offset + 3] = Math.round(Math.max(0, Math.min(1, (14.5 - distance) * size / 64)) * 255);
+      dib[offset + 3] = logoAlpha(x, y, size);
       if (!dib[offset + 3]) dib[pixelEnd + (size - 1 - row) * stride + (col >> 3)] |= 128 >> (col % 8);
     }
   }

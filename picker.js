@@ -1,4 +1,4 @@
-function createPicker(root, { label, placeholder, onSelect }) {
+function createPicker(root, { label, placeholder, emptyBrowse = 'Keine Treffer', onSelect }) {
   const node = (tag, cls, text) => {
     const el = document.createElement(tag);
     if (cls) el.className = cls;
@@ -57,7 +57,10 @@ function createPicker(root, { label, placeholder, onSelect }) {
   }
   function renderOptions(alignSelected = false) {
     const terms = search.value.toLowerCase().trim().split(/\s+/).filter(Boolean);
-    visible = items.filter(item => terms.every(term => `${item.label} ${item.detail || ''}`.toLowerCase().includes(term)));
+    visible = items.filter(item => terms.length
+      ? terms.every(term => `${item.label} ${item.detail || ''} ${item.keywords || ''}`.toLowerCase().includes(term))
+      : !item.searchOnly);
+    empty.textContent = terms.length ? 'Keine Treffer' : emptyBrowse;
     list.replaceChildren(...visible.map((item, index) => {
       const li = node('li', 'picker-option');
       li.id = `${list.id}-${index}`;

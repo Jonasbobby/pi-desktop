@@ -1,4 +1,4 @@
-const { app, BrowserWindow, clipboard, dialog, ipcMain, shell, Menu } = require('electron');
+const { app, BrowserWindow, clipboard, dialog, ipcMain, shell, Menu, nativeImage } = require('electron');
 const fs = require('node:fs');
 const path = require('node:path');
 const { homedir } = require('node:os');
@@ -10,6 +10,7 @@ const { contextFiles, readContext, saveContext, projectContextDraft, createProje
 const { promptImages } = require('./images.cjs');
 const { providerRuntime, providerList, AuthFlow } = require('./provider-auth.cjs');
 const { chatManager, listDesktopChats, resolveDesktopChat, normalizedChatName } = require('./chat-sessions.cjs');
+const { windowIconPixels } = require('./app-icon.cjs');
 const bridge = path.join(app.isPackaged ? path.join(process.resourcesPath, 'pi-extension') : __dirname, 'desktop-bridge.ts');
 const internal = name => name?.startsWith('desktop-internal-');
 
@@ -96,9 +97,11 @@ function eventFrom(client, event) {
       if (typeof provider === 'string' && limits) {
         client.reportedLimits ??= new Map();
         const timestamp = Date.now();
-        const windows = new Map((client.reportedLimits.get(provider)?.windows || []).map(window => [window.label, window]));
+        const previous = client.reportedLimits.get(provider);
+        const windows = new Map((previous?.windows || []).map(window => [window.label, window]));
         for (const window of limits.windows || []) windows.set(window.label, { ...window, observedAt: timestamp });
-        const report = { ...limits, timestamp, windows: [...windows.values()].sort((a, b) => a.label.localeCompare(b.label)) };
+        const counters = limits.counters?.map(item => ({ ...item, observedAt: timestamp })) ?? previous?.counters ?? [];
+        const report = { ...previous, ...limits, timestamp, counters, windows: [...windows.values()].sort((a, b) => a.label.localeCompare(b.label)) };
         client.reportedLimits.set(provider, report);
         send({ type: 'limits_updated', provider, report });
       }
@@ -198,11 +201,11 @@ async function newChat(client) {
   const result = await client.request('new_session', {}, 900000);
   return result?.cancelled ? null : snapshot();
 }
-function chooseCommandOption(title, options) {
+function askDesktop(question) {
   const id = randomUUID();
   return new Promise(resolve => {
-    questions.set(id, { expires: Infinity, resolve, options });
-    send({ type: 'extension_ui_request', id, method: 'select', title, options });
+    questions.set(id, { expires: Infinity, resolve, method: question.method, options: question.options });
+    send({ type: 'extension_ui_request', id, ...question });
   });
 }
 async function runBuiltin(client, name, args) {
@@ -247,7 +250,8 @@ async function runBuiltin(client, name, args) {
         const { messages } = await request('get_fork_messages');
         if (!messages.length) return { text: 'Es gibt noch keine Nachricht zum Abzweigen.' };
         const options = messages.map(({ text }, i) => `${i + 1}. ${text.replace(/\s+/g, ' ').trim().slice(0, 100)}`);
-        const selected = await chooseCommandOption('Vor welcher Nachricht soll der Chat abzweigen?', options);
+        const selected = await askDesktop({ method: 'select', title: 'Chat abzweigen',
+          message: 'Wähle die Nachricht, vor der ein neuer Chat beginnen soll.', options, confirmLabel: 'Abzweigen' });
         if (!selected || backend !== client || quitting) return {};
         const result = await request('fork', { entryId: messages[options.indexOf(selected)].entryId });
         return result.cancelled ? {} : { state: await snapshot(), draft: result.text };
@@ -358,6 +362,11 @@ function startProviderAction(...args) {
   return providerWork;
 }
 function handlers() {
+  handle('window-icon', (background, foreground) => {
+    if (process.platform !== 'win32') return;
+    const size = 64, pixels = windowIconPixels(background, foreground, size);
+    if (pixels) window.setIcon(nativeImage.createFromBitmap(pixels, { width: size, height: size }));
+  });
   handle('usage', async () => {
     const client = backend;
     if (!client) return null;
@@ -486,15 +495,42 @@ function handlers() {
       return name;
     } finally { changing = false; }
   });
+  handle('chat-delete', async id => {
+    const client = contextClient();
+    changing = true;
+    try {
+      const current = await client.request('get_state');
+      const isActive = current.sessionId === id;
+      const dir = sessionDir(cwd);
+      const manager = await chatManager(managedPi(agentDir).packageDir);
+      const saved = !isActive || Boolean(current.sessionFile && fs.existsSync(current.sessionFile));
+      if (saved) resolveDesktopChat(manager, cwd, dir, id);
+      const confirmed = await askDesktop({
+        method: 'confirm', title: 'Chat löschen', danger: true, cancelLabel: 'Abbrechen',
+        message: `${saved ? 'Diesen Chat in den Papierkorb verschieben?' : 'Diesen ungespeicherten Chat verwerfen?'}\n\n${isActive ? 'Pi Desktop öffnet anschließend einen neuen Chat.' : 'Der aktuell geöffnete Chat bleibt unverändert.'}`,
+        confirmLabel: saved ? 'In den Papierkorb' : 'Verwerfen',
+      });
+      if (!confirmed || backend !== client || busy || questions.size || quitting) return {};
+      const state = isActive ? await newChat(client) : null;
+      if (isActive && !state) return { warning: 'Pi hat den Wechsel zu einem neuen Chat abgebrochen.' };
+      try {
+        if (saved) await shell.trashItem(resolveDesktopChat(manager, cwd, dir, id));
+      } catch {
+        return { state, warning: 'Der Chat konnte nicht in den Papierkorb verschoben werden. Die App hat ihn nicht gelöscht.' };
+      }
+      return { state, deleted: true };
+    } finally { changing = false; }
+  });
   handle('reply', (id, value) => {
     const request = questions.get(id);
-    if (!backend || !request) return;
+    if (!request) return;
     questions.delete(id);
     if (Date.now() >= request.expires) return;
     if (request.resolve) {
-      request.resolve(request.options.includes(value) ? value : undefined);
+      request.resolve(request.method === 'confirm' ? value === true : request.options.includes(value) ? value : undefined);
       return;
     }
+    if (!backend) return;
     let data = { cancelled: true };
     if (request.method === 'confirm' && typeof value === 'boolean') data = { confirmed: value };
     else if (request.method === 'choice') {
@@ -543,11 +579,9 @@ function handlers() {
     let url;
     try { url = new URL(href); } catch { return; }
     if (!['https:', 'http:'].includes(url.protocol)) return;
-    const result = await dialog.showMessageBox(window, {
-      type: 'question', message: 'Link im Browser öffnen?', detail: url.href,
-      buttons: ['Abbrechen', 'Öffnen'], defaultId: 0, cancelId: 0,
-    });
-    if (result.response === 1) await shell.openExternal(url.href);
+    const confirmed = await askDesktop({ method: 'confirm', title: 'Link im Browser öffnen?',
+      message: url.href, confirmLabel: 'Im Browser öffnen', cancelLabel: 'Abbrechen' });
+    if (confirmed && !quitting) await shell.openExternal(url.href);
   });
 }
 function createWindow() {

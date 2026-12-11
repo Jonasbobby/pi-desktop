@@ -19,6 +19,7 @@ files:
   - index.html
   - style.css
   - pi.ico
+  - app-icon.cjs
   - picker.js
   - usage-time.js
   - rpc.cjs
