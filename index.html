@@ -180,9 +180,14 @@
       <button id="context-create" type="button" class="secondary" hidden><span aria-hidden="true">＋</span> AGENTS.md anlegen</button>
     </div>
     <p id="context-path" class="context-path"></p>
+    <div class="context-modes" role="group" aria-label="Ansicht der Projektanweisungen">
+      <button id="context-edit-mode" class="secondary" type="button" aria-pressed="true" aria-controls="context-content">Bearbeiten</button>
+      <button id="context-preview-mode" class="secondary" type="button" aria-pressed="false" aria-controls="context-preview" disabled>Vorschau</button>
+    </div>
     <div class="context-editor">
       <div id="context-highlight" aria-hidden="true"></div>
       <textarea id="context-content" aria-label="Inhalt der AGENTS.md" aria-describedby="context-hint" spellcheck="false" disabled></textarea>
+      <div id="context-preview" class="text" role="region" aria-label="Markdown-Vorschau" tabindex="0" hidden></div>
     </div>
     <p id="context-hint" class="usage-note">Enter übernimmt die Einrückung und setzt Markdown-Listen fort.</p>
     <p id="context-status" role="status"></p>

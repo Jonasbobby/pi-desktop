@@ -56,6 +56,12 @@ function markdown(node, text) {
   }
   node.replaceChildren(fragment);
 }
+function openMarkdownLink(event, onError) {
+  const link = event.target.closest('a');
+  if (!link) return;
+  event.preventDefault();
+  if (link.hasAttribute('href')) api.link(link.href).catch(error => onError(error.message));
+}
 function bottom(force = false) {
   const stick = force || scroll.scrollHeight - scroll.clientHeight - scroll.scrollTop < 100;
   return () => { if (stick) scroll.scrollTop = scroll.scrollHeight; };
@@ -572,8 +578,29 @@ function renderContextSelect(selected) {
   if (!contextSelect.options.length) contextSelect.append(mk('option', '', 'Keine AGENTS.md geladen'));
   if (selected) contextSelect.value = selected;
 }
-const contextHighlight = $('context-highlight');
-let highlightedContext;
+const contextHighlight = $('context-highlight'), contextPreview = $('context-preview');
+const contextEditMode = $('context-edit-mode'), contextPreviewMode = $('context-preview-mode');
+let highlightedContext, previewedContext, showContextPreview = false;
+function syncContextMode() {
+  contextEditMode.setAttribute('aria-pressed', String(!showContextPreview));
+  contextPreviewMode.setAttribute('aria-pressed', String(showContextPreview));
+  contextPreviewMode.disabled = contextLoading || !contextFile;
+  contextText.hidden = contextHighlight.hidden = $('context-hint').hidden = showContextPreview;
+  contextPreview.hidden = !showContextPreview;
+  if (!showContextPreview) {
+    scrollContextHighlight();
+    return;
+  }
+  const value = contextText.value;
+  if (previewedContext === value) return;
+  previewedContext = value;
+  if (value.trim()) markdown(contextPreview, value);
+  else contextPreview.replaceChildren(mk('p', 'usage-note', 'Noch kein Markdown-Text vorhanden.'));
+  contextPreview.scrollTop = 0;
+}
+contextEditMode.onclick = () => { showContextPreview = false; syncContextMode(); };
+contextPreviewMode.onclick = () => { showContextPreview = true; syncContextMode(); };
+contextPreview.onclick = event => openMarkdownLink(event, editorStatus);
 function scrollContextHighlight() {
   contextHighlight.scrollTop = contextText.scrollTop;
 }
@@ -597,6 +624,7 @@ function refreshContextHighlight() {
 }
 function syncEditor() {
   refreshContextHighlight();
+  syncContextMode();
   contextSelect.disabled = contextLoading || !contextEntries.length;
   contextText.disabled = contextLoading || !contextFile;
   $('context-close').disabled = contextLoading;
@@ -617,6 +645,8 @@ async function openContextFile(id) {
   contextFile = { id, revision: file.revision, original: contextText.value };
 }
 $('context-open').onclick = async () => {
+  showContextPreview = false;
+  previewedContext = undefined;
   contextFile = undefined;
   contextDraft = null;
   contextEntries = [];
@@ -651,6 +681,7 @@ $('context-create').onclick = async () => {
   $('context-path').textContent = contextDraft.name;
   renderContextSelect(contextFile.id);
   editorStatus(contextDraft.fallback ? `Beim Anlegen ersetzt AGENTS.md für Pi die ${contextDraft.fallback} im Projektordner.` : 'Die Datei wird erst mit „Datei anlegen“ gespeichert.');
+  showContextPreview = false;
   syncEditor();
   contextText.focus();
 };
@@ -1155,12 +1186,7 @@ draft.onkeydown = event => {
     if (!event.repeat) $('compose').requestSubmit();
   }
 };
-chat.onclick = event => {
-  const link = event.target.closest('a');
-  if (!link) return;
-  event.preventDefault();
-  if (link.hasAttribute('href')) api.link(link.href).catch(error => notice(error.message, true));
-};
+chat.onclick = event => openMarkdownLink(event, message => notice(message, true));
 function imagePreview(image) {
   if (!imageTypes.includes(image.mimeType) || typeof image.data !== 'string') return null;
   const img = mk('img');

@@ -346,6 +346,8 @@ body:has(.settings-subpage[open]) #settings-dialog::backdrop { visibility: hidde
 .attachment-remove { position: absolute; top: 3px; right: 3px; padding: 0 6px; background: var(--base); border-color: var(--line); }
 #attach { display: grid; place-items: center; width: 34px; height: 34px; margin-right: auto; padding: 0; color: var(--accent); font-size: 22px; line-height: 1; }
 .drop-hint { position: absolute; z-index: 2; inset: 3px; display: grid; place-items: center; border: 2px dashed var(--accent); border-radius: 12px; background: var(--tint); color: var(--tint-text); font-weight: 650; pointer-events: none; }
+.context-modes { display: flex; gap: 5px; margin: 0 0 8px; }
+.context-modes [aria-pressed="true"] { background: var(--tint); border-color: var(--tint-line); color: var(--tint-text); }
 .context-editor {
   position: relative; overflow: hidden; resize: vertical; min-height: 160px; height: 45vh; max-height: 60vh;
   border: 1px solid var(--line); border-radius: var(--input-radius); background: var(--input);
@@ -359,6 +361,7 @@ body:has(.settings-subpage[open]) #settings-dialog::backdrop { visibility: hidde
 #context-highlight { overflow: hidden; pointer-events: none; }
 #context-content { display: block; resize: none; overflow: auto; outline: none; background: transparent; }
 #context-content:disabled { opacity: 1; }
+#context-preview { position: absolute; inset: 0; overflow: auto; overflow-wrap: anywhere; padding: 14px; }
 .context-editor.highlight-active #context-content { color: transparent; caret-color: var(--text); }
 .context-editor.highlight-active #context-content::selection { color: var(--text); background: var(--tint-strong); }
 .context-markdown-marker { color: var(--accent); }
