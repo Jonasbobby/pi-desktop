@@ -4,7 +4,9 @@ const path = require('node:path');
 
 function managedPi(agentDir) {
   const root = path.join(agentDir, 'install');
-  const version = readFileSync(path.join(root, 'current-version'), 'utf8').trim();
+  const marker = path.join(root, 'current-version');
+  if (!existsSync(marker)) throw new Error('Die verwaltete Pi-Installation fehlt. Installiere Pi zuerst mit dem offiziellen Windows-Installer von pi.dev.');
+  const version = readFileSync(marker, 'utf8').trim();
   if (!/^[\w.+-]+$/.test(version) || ['.', '..'].includes(version)) throw new Error('Ungültige Pi-Version.');
   const pkg = path.join(root, 'releases', version, 'node_modules', '@earendil-works', 'pi-coding-agent');
   const { bin } = JSON.parse(readFileSync(path.join(pkg, 'package.json'), 'utf8'));

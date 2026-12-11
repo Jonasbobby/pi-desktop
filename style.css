@@ -15,7 +15,22 @@ button:disabled { opacity: .46; cursor: default; }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
 button:not(:disabled):hover { background: #282638; }
 .project-open { text-align: left; background: var(--tint); color: var(--tint-text); border-color: var(--tint-line); font-weight: 650; }
-nav { min-height: 0; overflow-y: auto; flex: 1; padding: 3px; }
+nav { min-height: 0; overflow-y: auto; padding: 3px; }
+#projects { max-height: min(23vh, 185px); }
+.chat-sidebar { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 7px; padding-top: 5px; border-top: 1px solid var(--line); }
+.chat-sidebar h2 { margin: 4px 6px 0; }
+#chat-search { font-size: 12px; padding: 6px 8px; }
+#chat-list { flex: 1; }
+.chats-status { margin: 3px 6px 0; color: var(--muted); font-size: 12px; }
+.chat-row { display: flex; align-items: center; gap: 3px; margin-bottom: 4px; padding: 2px; border: 1px solid transparent; border-radius: 9px; }
+.chat-row:has([aria-current]) { background: var(--tint); border-color: var(--tint-line); }
+.chat-select { flex: 1; min-width: 0; text-align: left; padding: 5px 6px; }
+.chat-select span { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.chat-select .chat-title { font-size: 12px; font-weight: 700; }
+.chat-select .chat-preview { color: var(--muted); font-size: 11px; }
+.chat-pencil { flex: none; padding: 4px 6px; color: var(--muted); font-size: 14px; }
+#chat-rename label { display: block; margin-bottom: 6px; font-size: 13px; color: var(--muted); }
+.chat-name-error { color: #ffcac6; font-size: 13px; }
 .project { display: block; width: 100%; padding: 7px 8px; text-align: left; margin-bottom: 4px; }
 .project[aria-current] { background: var(--tint); border-color: var(--tint-line); }
 #settings-open { display: flex; align-items: center; gap: 8px; text-align: left; }

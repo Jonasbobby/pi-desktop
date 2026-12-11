@@ -5,6 +5,8 @@ let cwd, ready = false, busy = false, locked = false, projects = [], partial, fr
 let models = [], currentModel, commands = [], suggestions = [], selectedCommand = 0;
 let sending = false, stopping = false, attachments = [], loadingImages = false;
 const imageTypes = ['image/png', 'image/jpeg', 'image/webp'];
+const chatSearch = $('chat-search'), renameDialog = $('chat-rename');
+let chatEntries = [], activeChat, activeChatName, chatRead = 0, chatLoaded = false, chatListError, renameTarget, draftKey;
 const tools = new Map(), liveDetails = new Set(), choices = new Map(), questions = [], drafts = new Map();
 const queueChoice = $('queue-choice'), contextDialog = $('context'), contextSelect = $('context-file'), contextText = $('context-content');
 let contextEntries = [], contextFile, contextDraft, contextLoading = false;
@@ -57,6 +59,8 @@ function sync() {
   const unavailable = locked || busy || sending || stopping;
   $('open').disabled = unavailable;
   for (const button of $('projects').querySelectorAll('button')) button.disabled = unavailable;
+  for (const button of $('chat-list').querySelectorAll('button')) button.disabled = unavailable || !ready;
+  chatSearch.disabled = !ready;
   $('new').disabled = !ready || unavailable;
   $('context-open').disabled = !ready || unavailable;
   $('provider-open').disabled = unavailable;
@@ -133,6 +137,96 @@ function listProjects() {
   }
   sync();
 }
+function renderChats() {
+  const list = $('chat-list'), status = $('chats-status');
+  list.replaceChildren();
+  const items = [...chatEntries];
+  if (activeChat && !items.some(item => item.id === activeChat)) items.unshift({ id: activeChat, name: activeChatName });
+  const terms = chatSearch.value.toLowerCase().trim().split(/\s+/).filter(Boolean);
+  for (const item of items) {
+    const title = item.name || item.preview || 'Neuer Chat';
+    if (!terms.every(term => `${title} ${item.preview || ''}`.toLowerCase().includes(term))) continue;
+    const row = mk('div', 'chat-row');
+    const select = mk('button', 'chat-select');
+    select.type = 'button';
+    select.title = [title, item.preview && item.preview !== title ? item.preview : ''].filter(Boolean).join('\n');
+    if (item.id === activeChat) select.setAttribute('aria-current', 'true');
+    select.onclick = () => { if (item.id !== activeChat) runChange(() => api['chat-open'](item.id)); };
+    select.append(mk('span', 'chat-title', title));
+    const date = Number.isFinite(item.updated) ? new Date(item.updated).toLocaleDateString('de-DE') : 'Noch nicht gespeichert';
+    select.append(mk('span', 'chat-preview', item.name && item.preview ? `${date} · ${item.preview}` : date));
+    const rename = mk('button', 'chat-pencil', '✎');
+    rename.type = 'button';
+    rename.title = 'Chat umbenennen';
+    rename.setAttribute('aria-label', `Chat umbenennen: ${title}`);
+    rename.onclick = () => openChatRename(item);
+    row.append(select, rename);
+    list.append(row);
+  }
+  status.textContent = !ready ? 'Öffne zuerst ein Projekt.' : chatListError || (!chatLoaded ? 'Chats werden geladen …' : list.childElementCount ? '' : terms.length ? 'Keine passenden Chats.' : 'Noch keine Chats.');
+  status.hidden = !status.textContent;
+  sync();
+}
+async function refreshChats() {
+  if (!ready) return;
+  const read = ++chatRead;
+  try {
+    const state = await api.chats();
+    if (!state || read !== chatRead) return;
+    chatEntries = state.chats;
+    activeChat = state.activeId;
+    activeChatName = state.activeName;
+    chatListError = undefined;
+  } catch {
+    if (read !== chatRead) return;
+    chatListError = 'Chatliste konnte nicht geladen werden.';
+  }
+  chatLoaded = true;
+  renderChats();
+}
+function openChatRename(item) {
+  renameTarget = item.id;
+  $('chat-name').value = item.name || '';
+  $('chat-name-error').hidden = true;
+  renameDialog.showModal();
+  $('chat-name').select();
+}
+chatSearch.oninput = renderChats;
+$('chat-rename-cancel').onclick = () => renameDialog.close();
+renameDialog.addEventListener('cancel', event => { if ($('chat-rename-save').disabled) event.preventDefault(); });
+$('chat-rename-form').onsubmit = async event => {
+  event.preventDefault();
+  if (!renameTarget || locked || busy || sending || stopping || !ready) return;
+  locked = true;
+  for (const id of ['chat-name', 'chat-rename-cancel', 'chat-rename-save']) $(id).disabled = true;
+  $('chat-name-error').hidden = true;
+  sync();
+  try {
+    await api['chat-rename'](renameTarget, $('chat-name').value);
+    renameDialog.close();
+    void refreshChats();
+  } catch (error) {
+    $('chat-name-error').textContent = error.message;
+    $('chat-name-error').hidden = false;
+  } finally {
+    for (const id of ['chat-name', 'chat-rename-cancel', 'chat-rename-save']) $(id).disabled = false;
+    locked = false;
+    sync();
+  }
+};
+function selectChatDraft(project, sessionId) {
+  const next = JSON.stringify([project, sessionId]);
+  if (next === draftKey) return;
+  if (draftKey) {
+    if (draft.value || attachments.length) drafts.set(draftKey, { text: draft.value, attachments });
+    else drafts.delete(draftKey);
+    const saved = drafts.get(next);
+    draft.value = saved?.text || '';
+    attachments = saved?.attachments || [];
+    renderAttachments();
+  }
+  draftKey = next;
+}
 function displayPath() {
   $('title').textContent = cwd ? nameOf(cwd) : 'Arbeitsbereich';
   $('title').title = $('title').textContent;
@@ -169,6 +263,9 @@ function apply(state) {
   projects = state.projects || projects;
   if (state.cwd) {
     cwd = state.cwd;
+    selectChatDraft(state.cwd, state.sessionId);
+    activeChat = state.sessionId;
+    activeChatName = state.sessionName;
     ready = true;
     busy = state.busy;
     currentModel = state.model;
@@ -183,6 +280,8 @@ function apply(state) {
   if (state.startupError) notice(state.startupError, true);
   displayPath();
   listProjects();
+  renderChats();
+  if (state.cwd) void refreshChats();
   showStatus(busy ? 'Pi arbeitet …' : ready ? 'Bereit' : 'Projekt auswählen');
 }
 async function runChange(action) {
@@ -821,12 +920,13 @@ function renderAttachments() {
 }
 async function addScreenshots(files) {
   if (loadingImages || sending || locked) return;
-  const project = cwd;
+  const project = cwd, startingDraft = draftKey;
+  const sameDraft = () => project === cwd && startingDraft === draftKey;
   loadingImages = true;
   sync();
   try {
     for (const file of files) {
-      if (project !== cwd) break;
+      if (!sameDraft()) break;
       if (attachments.length >= 4) { notice('Pro Nachricht passen bis zu vier Screenshots.', true); break; }
       if (!imageTypes.includes(file.type) || !file.size || file.size > 5 * 1024 * 1024) {
         notice('Nur PNG, JPEG oder WebP bis 5 MB sind erlaubt.', true);
@@ -838,7 +938,7 @@ async function addScreenshots(files) {
         reader.onerror = reject;
         reader.readAsDataURL(file);
       });
-      if (project === cwd) attachments.push({ name: file.name || 'Screenshot', mimeType: file.type, data });
+      if (sameDraft()) attachments.push({ name: file.name || 'Screenshot', mimeType: file.type, data });
     }
   } catch { notice('Der Screenshot konnte nicht gelesen werden.', true); }
   finally { loadingImages = false; renderAttachments(); sync(); }
@@ -943,6 +1043,8 @@ async function sendPrompt(queueMode) {
       showStatus(busy ? 'Pi arbeitet …' : 'Bereit');
       if (response.text) notice(response.text);
       if (response.authDialog) void openProviderDialog(response.authDialog);
+      if (response.chatList) { chatSearch.focus(); chatSearch.select(); }
+      if (response.chatsChanged) void refreshChats();
     }
   } catch (error) {
     if (!wasBusy) { busy = false; collapseActivity(); }
@@ -966,15 +1068,15 @@ api.onEvent(event => {
   const stick = bottom();
   switch (event.type) {
     case 'opening':
-      if (cwd && cwd !== event.cwd) {
-        drafts.set(cwd, { text: draft.value, attachments });
-        const saved = drafts.get(event.cwd);
-        draft.value = saved?.text || '';
-        attachments = saved?.attachments || [];
-        renderAttachments();
-      }
+      if (cwd !== event.cwd) chatSearch.value = '';
       cwd = event.cwd;
       ready = false;
+      chatRead++;
+      chatEntries = [];
+      activeChat = activeChatName = chatListError = undefined;
+      chatLoaded = false;
+      if (renameDialog.open) renameDialog.close();
+      renderChats();
       models = []; currentModel = undefined; commands = [];
       quotaReports.clear();
       renderModels(); hideCommands();
@@ -987,6 +1089,10 @@ api.onEvent(event => {
       quotaReports.clear();
       renderModels(); hideCommands();
       clearQuestionCards();
+      chatRead++;
+      chatEntries = [];
+      activeChat = activeChatName = undefined;
+      renderChats();
       collapseActivity();
       renderQueue();
       showStatus('Verbindung getrennt'); listProjects(); notice(event.reason, true);
@@ -1008,8 +1114,9 @@ api.onEvent(event => {
       }
       break;
     case 'agent_start': busy = true; showStatus('Pi arbeitet …'); sync(); break;
-    case 'agent_settled': busy = false; collapseActivity(); showStatus(event.aborted ? 'Gestoppt' : 'Bereit'); sync(); void refreshUsage(); break;
+    case 'agent_settled': busy = false; collapseActivity(); showStatus(event.aborted ? 'Gestoppt' : 'Bereit'); sync(); void refreshUsage(); void refreshChats(); break;
     case 'limits_updated': recordQuota(event.provider, event.report); void refreshUsage(); break;
+    case 'session_info_changed': void refreshChats(); break;
     case 'queue_update': renderQueue(event); break;
     case 'questions_cleared': clearQuestionCards(); break;
     case 'compaction_start': showStatus('Pi fasst den Kontext zusammen …'); break;

@@ -9,13 +9,14 @@ const { builtins, commandList, parseCommand, modelInfo, findModel } = require('.
 const { contextFiles, readContext, saveContext, projectContextDraft, createProjectContext } = require('./context-files.cjs');
 const { promptImages } = require('./images.cjs');
 const { providerRuntime, providerList, AuthFlow } = require('./provider-auth.cjs');
-const bridge = path.join(__dirname, 'desktop-bridge.ts');
+const { chatManager, listDesktopChats, resolveDesktopChat, normalizedChatName } = require('./chat-sessions.cjs');
+const bridge = path.join(app.isPackaged ? path.join(process.resourcesPath, 'pi-extension') : __dirname, 'desktop-bridge.ts');
 const internal = name => name?.startsWith('desktop-internal-');
 
 const appId = 'Pi.Desktop.Local';
 const page = path.join(__dirname, 'index.html');
 const icon = path.join(__dirname, 'pi.ico');
-const agentDir = path.resolve(__dirname, '..');
+const agentDir = app.isPackaged ? path.join(app.getPath('home'), '.pi', 'agent') : path.resolve(__dirname, '..');
 app.setName('Pi Desktop');
 app.setAppUserModelId(appId);
 let window, backend, cwd, busy = false, changing = false, quitting = false, readyToQuit = false;
@@ -35,7 +36,13 @@ function send(event) {
   if (window && !window.isDestroyed()) window.webContents.send('pi:event', event);
 }
 function argsForShortcut() {
-  return `"${__dirname}"`;
+  return app.isPackaged ? '' : `"${__dirname}"`;
+}
+function nodeExecutable() {
+  const { node } = json(path.join(__dirname, 'runtime.json'), {});
+  if (node) return node;
+  const installed = process.env.ProgramFiles && path.join(process.env.ProgramFiles, 'nodejs', 'node.exe');
+  return installed && fs.existsSync(installed) ? installed : 'node.exe';
 }
 function makeShortcuts() {
   const programs = path.join(app.getPath('appData'), 'Microsoft', 'Windows', 'Start Menu', 'Programs');
@@ -116,7 +123,7 @@ async function snapshot() {
     client.request('get_state'), client.request('get_messages'), availableModels(client), client.request('get_commands'),
   ]);
   client.extensionCommands = new Set(commands.filter(command => command.source === 'extension').map(command => command.name));
-  return { cwd, messages, projects, model: modelInfo(state.model), models, commands: commandList(commands.filter(command => !internal(command.name))), busy };
+  return { cwd, messages, projects, sessionId: state.sessionId, sessionName: state.sessionName, model: modelInfo(state.model), models, commands: commandList(commands.filter(command => !internal(command.name))), busy };
 }
 function sessionDir(project) {
   const key = createHash('sha256').update(project.toLowerCase()).digest('hex');
@@ -130,7 +137,6 @@ async function openProject(directory, { reload = false, sessionFile } = {}) {
     if (!fs.statSync(project).isDirectory()) throw new Error('Bitte einen Ordner auswählen.');
     if (cwd === project && backend && !reload) return null;
     const { cli, root } = managedPi(agentDir);
-    const { node } = json(path.join(__dirname, 'runtime.json'), {});
     const sessions = sessionDir(project);
     fs.mkdirSync(sessions, { recursive: true });
     const previous = backend;
@@ -140,7 +146,7 @@ async function openProject(directory, { reload = false, sessionFile } = {}) {
     cwd = project;
     send({ type: 'opening', cwd });
     const sessionArgs = reload ? (sessionFile && fs.existsSync(sessionFile) ? ['--session', sessionFile] : []) : ['--continue'];
-    const client = new Rpc(node || 'node.exe', [cli, '--mode', 'rpc', '--extension', bridge, '--session-dir', sessions, ...sessionArgs], {
+    const client = new Rpc(nodeExecutable(), [cli, '--mode', 'rpc', '--extension', bridge, '--session-dir', sessions, ...sessionArgs], {
       cwd, env: { ...process.env, PI_MANAGED_INSTALL_ROOT: root },
     }, event => eventFrom(client, event), reason => {
       if (backend !== client) return;
@@ -217,22 +223,10 @@ async function runBuiltin(client, name, args) {
         return { text: `Denkstufe: ${args}` };
       }
       case 'new': return { state: await newChat(client) };
-      case 'resume': {
-        const dir = fs.realpathSync(sessionDir(cwd));
-        const pick = await dialog.showOpenDialog(window, {
-          title: 'Desktop-Chat öffnen', defaultPath: dir, properties: ['openFile'], filters: [{ name: 'Pi-Sitzungen', extensions: ['jsonl'] }],
-        });
-        if (pick.canceled) return {};
-        const sessionPath = fs.realpathSync(pick.filePaths[0]);
-        if (path.relative(dir, path.dirname(sessionPath)) || path.extname(sessionPath).toLowerCase() !== '.jsonl') {
-          throw new Error('Bitte eine Desktop-Sitzung aus dem Sitzungsordner dieses Projekts auswählen.');
-        }
-        const result = await request('switch_session', { sessionPath });
-        return result.cancelled ? {} : { state: await snapshot() };
-      }
+      case 'resume': return { chatList: true };
       case 'name':
-        if (args) await request('set_session_name', { name: args });
-        return { text: `Chatname: ${(await request('get_state')).sessionName || 'Nicht benannt'}` };
+        if (args) await request('set_session_name', { name: normalizedChatName(args) });
+        return { text: `Chatname: ${(await request('get_state')).sessionName || 'Nicht benannt'}`, chatsChanged: Boolean(args) };
       case 'session': {
         const [stats, state] = await Promise.all([request('get_session_stats'), request('get_state')]);
         return { text: `${state.sessionName || 'Unbenannter Chat'} · ${stats.userMessages} Nutzernachrichten · ${stats.assistantMessages} Pi-Nachrichten · ${stats.tokens.total} Tokens` };
@@ -439,6 +433,40 @@ function handlers() {
     try { return await newChat(backend); }
     finally { changing = false; }
   });
+  handle('chats', async () => {
+    const project = cwd, client = backend;
+    if (!client) return null;
+    const manager = await chatManager(managedPi(agentDir).packageDir);
+    const [state, chats] = await Promise.all([client.request('get_state'), listDesktopChats(manager, project, sessionDir(project))]);
+    if (client !== backend) return null;
+    return { chats, activeId: state.sessionId, activeName: state.sessionName };
+  });
+  handle('chat-open', async id => {
+    const client = contextClient();
+    changing = true;
+    try {
+      const state = await client.request('get_state');
+      if (state.sessionId === id) return null;
+      const manager = await chatManager(managedPi(agentDir).packageDir);
+      const sessionPath = resolveDesktopChat(manager, cwd, sessionDir(cwd), id);
+      const result = await client.request('switch_session', { sessionPath }, 900000);
+      return result.cancelled ? null : await snapshot();
+    } finally { changing = false; }
+  });
+  handle('chat-rename', async (id, text) => {
+    const client = contextClient(), name = normalizedChatName(text);
+    changing = true;
+    try {
+      const state = await client.request('get_state');
+      if (state.sessionId === id) await client.request('set_session_name', { name });
+      else {
+        const manager = await chatManager(managedPi(agentDir).packageDir);
+        const dir = sessionDir(cwd);
+        manager.open(resolveDesktopChat(manager, cwd, dir, id), dir).appendSessionInfo(name);
+      }
+      return name;
+    } finally { changing = false; }
+  });
   handle('reply', (id, value) => {
     const request = questions.get(id);
     if (!backend || !request) return;
@@ -510,7 +538,7 @@ function createWindow() {
     title: 'Pi Desktop', icon, show: false, autoHideMenuBar: true,
     webPreferences: { preload: path.join(__dirname, 'preload.cjs'), sandbox: true, contextIsolation: true, nodeIntegration: false, spellcheck: false, devTools: false },
   });
-  window.setAppDetails({ appId, appIconPath: icon, relaunchCommand: `"${process.execPath}" ${argsForShortcut()}`, relaunchDisplayName: 'Pi Desktop' });
+  window.setAppDetails({ appId, appIconPath: app.isPackaged ? process.execPath : icon, relaunchCommand: `"${process.execPath}" ${argsForShortcut()}`, relaunchDisplayName: 'Pi Desktop' });
   const contents = window.webContents;
   contents.setWindowOpenHandler(() => ({ action: 'deny' }));
   contents.on('will-navigate', event => event.preventDefault());

@@ -2,15 +2,23 @@
 
 Ein eigenständiges Windows-Fenster für die vorhandene Pi-Installation. Pi läuft lokal im RPC-Modus und verwendet dieselbe Modellkonfiguration und Anmeldung wie im Terminal. Der Chat zeigt Antworten während des Streamings als Markdown an; Tool-Aufrufe und ihre Textausgaben, einschließlich verfügbarer Live-Ausgaben, bleiben während des Auftrags offen. Wenn Pi fertig ist, werden sie eingeklappt und lassen sich wieder öffnen.
 
+## Unter Windows installieren
+
+1. Installiere zuerst Pi mit dem **offiziellen Windows-Installer** von [pi.dev](https://pi.dev/). Pi Desktop braucht die verwaltete Pi-Installation und verwendet deren Node.js und Pi-Konfiguration. Eine rein globale npm-Installation von Pi reicht nicht.
+2. Lade die Datei **`Pi-Desktop-Setup-<Version>-x64.exe`** aus den [GitHub-Releases](https://github.com/Jonasbobby/pi-desktop/releases/latest) und führe sie aus. Sie enthält Electron und die App-Abhängigkeiten; `npm` und Git sind für die Desktop-Installation nicht nötig. Der Installer ist derzeit nicht signiert, deshalb kann Windows eine SmartScreen-Warnung anzeigen. Nutze nur das offizielle Release dieses Repos.
+3. Öffne **Pi Desktop**, wähle einen Projektordner und verbinde bei Bedarf deinen eigenen Modellanbieter.
+
+Die Installation verwendet denselben Desktop-Datenordner wie das manuelle Setup. Das Deinstallieren entfernt die App, nicht die vorhandenen Chats und nicht Pi selbst.
+
 ## Starten und anheften
 
 - **Pi Desktop** im Startmenü suchen oder die Verknüpfung auf dem Desktop doppelklicken.
-- Im Terminal-Pi nach `/reload` den Befehl `/desktop` eingeben, um das aktuelle Projekt im Fenster zu öffnen.
+- Nach dem manuellen Setup kannst du im Terminal-Pi mit `/reload` und dann `/desktop` das aktuelle Projekt im Fenster öffnen. Der Windows-Installer richtet diese Terminal-Erweiterung nicht ein.
 - Im Startmenü **Pi Desktop** suchen, rechtsklicken und **An Taskleiste anheften** wählen (je nach Windows-Version unter **Mehr**). Windows verlangt hierfür deinen Klick. Fehlende Verknüpfungen lassen sich über das Setup erneut erstellen.
 
 ## Projekte und Chats
 
-Links **Projekt öffnen** wählen. Pi verwendet den gewählten Ordner als Arbeitsverzeichnis. Zuletzt geöffnete Projekte erscheinen links; beim Start wird das letzte verfügbare Projekt wieder geöffnet. Jedes Projekt setzt seinen letzten Desktop-Chat fort. **Neuer Chat** startet eine frische Sitzung, ohne die vorherige zu löschen. Die Desktop-Sitzungen liegen getrennt von den Terminal-Sitzungen unter `%APPDATA%\Pi Desktop\sessions`; `/desktop` überträgt keinen laufenden Terminal-Chat.
+Links **Projekt öffnen** wählen. Pi verwendet den gewählten Ordner als Arbeitsverzeichnis. Zuletzt geöffnete Projekte erscheinen links; beim Start wird das letzte verfügbare Projekt wieder geöffnet. Jedes Projekt setzt seinen letzten Desktop-Chat fort. **Neuer Chat** startet eine frische Sitzung, ohne die vorherige zu löschen. Links unter **Chats im Projekt** kannst du frühere Chats mit Datum und Vorschau öffnen, nach Namen oder Vorschau suchen und sie über den Stift umbenennen. `/resume` fokussiert die Chatliste. Leere Chats ohne gespeicherte Nachrichten erscheinen nach dem Neustart nicht im Verlauf. Die Desktop-Sitzungen liegen getrennt von den Terminal-Sitzungen unter `%APPDATA%\Pi Desktop\sessions`; `/desktop` überträgt keinen laufenden Terminal-Chat.
 
 Du kannst schon vor der Projektauswahl einen Entwurf schreiben. Er bleibt beim Öffnen des ersten Projekts erhalten. Sobald Pi bereit ist, kannst du die Nachricht mit **Enter** oder **Senden** abschicken. **Strg+Enter** fügt einen Zeilenumbruch ein. Während Pi arbeitet, bietet **Senden** zwei Optionen: **Hinten anstellen** wartet auf den Abschluss des Auftrags; **Als Nächstes bearbeiten** übergibt die Nachricht nach der aktuellen Runde samt laufenden Tool-Aufrufen. Die Warteschlange wird oberhalb des Eingabefelds angezeigt. **Stoppen** bricht den Auftrag ab und leert die Warteschlange. Pi kann weiterhin Dateien ändern und Tools ausführen: Der Projektordner ist keine Sandbox. Das Fenster ändert keine Vertrauenseinstellungen von Pi. Terminal-spezifische Erweiterungsoberflächen sind in RPC nicht verfügbar. Markdown lädt keine externen Bilder; Browser-Links werden erst nach Bestätigung geöffnet.
 
@@ -36,7 +44,7 @@ Tippe `/` am Anfang der Nachricht, um Befehle zu finden. **↑/↓** markiert ei
 
 Desktop-Aktionen sind `/model`, `/login`, `/logout`, `/thinking`, `/new`, `/resume`, `/name`, `/session`, `/fork`, `/clone`, `/compact`, `/copy`, `/export` (HTML), `/hotkeys`, `/changelog`, `/reload` und `/quit`. Die übrigen eingebauten Pi-Befehle (z. B. `/settings` und `/mcp`) sind in der Liste als noch nicht verfügbar markiert. Erweiterungsfunktionen, die eine echte Terminal-UI voraussetzen, laufen nicht im RPC-Modus. Es gibt keine eigene Shell-Eingabe.
 
-## Erneut installieren / testen
+## Aus dem Quellcode installieren / testen
 
 In `%USERPROFILE%\.pi\agent\desktop`:
 
@@ -46,7 +54,7 @@ npm run setup
 npm test
 ```
 
-Das Setup erstellt die beiden Windows-Verknüpfungen und kopiert den Launcher nach `~/.pi/agent/extensions/pi-desktop.ts`. `npm test` prüft das RPC-Protokoll sowie den Start mit der installierten Pi-Version ohne Modellanfrage. `npm start` öffnet das Fenster direkt.
+Das Setup erstellt die beiden Windows-Verknüpfungen und kopiert den Launcher nach `~/.pi/agent/extensions/pi-desktop.ts`. `npm test` prüft das RPC-Protokoll sowie den Start mit der installierten Pi-Version ohne Modellanfrage. `npm start` öffnet das Fenster direkt. `npm run dist:win` erzeugt den Windows-x64-Installer in `dist/`. GitHub Actions baut und veröffentlicht ihn bei neuen Versionstags.
 
 ## Lizenz
 

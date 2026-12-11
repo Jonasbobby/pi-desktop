@@ -19,6 +19,12 @@
     <button id="open" class="project-open" type="button">＋ Projekt öffnen</button>
     <h2 class="eyebrow">ZULETZT GEÖFFNET</h2>
     <nav id="projects" aria-label="Zuletzt geöffnete Projekte"></nav>
+    <section class="chat-sidebar" aria-labelledby="chat-list-title">
+      <h2 id="chat-list-title" class="eyebrow">CHATS IM PROJEKT</h2>
+      <input id="chat-search" type="search" aria-label="Chats nach Titel oder Vorschau suchen" placeholder="Chats suchen …" autocomplete="off" disabled>
+      <p id="chats-status" class="chats-status" role="status">Öffne zuerst ein Projekt.</p>
+      <nav id="chat-list" aria-label="Chats im aktuellen Projekt"></nav>
+    </section>
     <button id="settings-open" class="secondary" type="button" aria-haspopup="dialog">
       <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.9-.3 1.7 1.7 0 0 0-1 1.6v.2a2 2 0 1 1-4 0v-.2A1.7 1.7 0 0 0 9 19.4a1.7 1.7 0 0 0-1.9.3l-.1.1A2 2 0 1 1 4.2 17l.1-.1A1.7 1.7 0 0 0 4.6 15a1.7 1.7 0 0 0-1.6-1h-.2a2 2 0 1 1 0-4H3A1.7 1.7 0 0 0 4.6 9a1.7 1.7 0 0 0-.3-1.9l-.1-.1A2 2 0 1 1 7 4.2l.1.1A1.7 1.7 0 0 0 9 4.6a1.7 1.7 0 0 0 1-1.6v-.2a2 2 0 1 1 4 0V3A1.7 1.7 0 0 0 15 4.6a1.7 1.7 0 0 0 1.9-.3l.1-.1A2 2 0 1 1 19.8 7l-.1.1A1.7 1.7 0 0 0 19.4 9a1.7 1.7 0 0 0 1.6 1h.2a2 2 0 1 1 0 4H21a1.7 1.7 0 0 0-1.6 1Z"/></svg>
       Einstellungen
@@ -71,6 +77,15 @@
     <form method="dialog">
       <h2 id="ask-title"></h2><p id="ask-message"></p><div id="ask-body"></div>
       <div class="actions" id="ask-actions"></div>
+    </form>
+  </dialog>
+  <dialog id="chat-rename" aria-labelledby="chat-rename-title">
+    <h2 id="chat-rename-title">Chat umbenennen</h2>
+    <form id="chat-rename-form">
+      <label for="chat-name">Name (leer für automatischen Titel)</label>
+      <input id="chat-name" maxlength="200" autocomplete="off">
+      <p id="chat-name-error" class="chat-name-error" role="alert" hidden></p>
+      <div class="actions"><button id="chat-rename-cancel" type="button" class="secondary">Abbrechen</button><button id="chat-rename-save" class="primary">Speichern</button></div>
     </form>
   </dialog>
   <dialog id="usage-dialog" aria-labelledby="usage-title">

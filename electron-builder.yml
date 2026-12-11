@@ -1,0 +1,43 @@
+appId: Pi.Desktop.Local
+productName: Pi Desktop
+asar: true
+# Pi loads the extension from its own Node process, outside Electron's ASAR support.
+extraResources:
+  - from: desktop-bridge.ts
+    to: pi-extension/desktop-bridge.ts
+  - from: usage-headers.cjs
+    to: pi-extension/usage-headers.cjs
+npmRebuild: false
+directories:
+  output: dist
+files:
+  - package.json
+  - LICENSE
+  - main.cjs
+  - preload.cjs
+  - renderer.js
+  - index.html
+  - style.css
+  - pi.ico
+  - picker.js
+  - usage-time.js
+  - rpc.cjs
+  - commands.cjs
+  - context-files.cjs
+  - images.cjs
+  - provider-auth.cjs
+  - chat-sessions.cjs
+win:
+  icon: pi.ico
+  target:
+    - target: nsis
+      arch: x64
+  artifactName: Pi-Desktop-Setup-${version}-x64.${ext}
+nsis:
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  createStartMenuShortcut: true
+  createDesktopShortcut: true
+  deleteAppDataOnUninstall: false
+  shortcutName: Pi Desktop

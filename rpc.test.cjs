@@ -10,6 +10,35 @@ const { promptImages } = require('./images.cjs');
 const { AuthFlow } = require('./provider-auth.cjs');
 const { usageHeaders } = require('./usage-headers.cjs');
 const { quotaDeadline, counterDeadline, countdown, stale } = require('./usage-time.js');
+const { chatManager, listDesktopChats, resolveDesktopChat, normalizedChatName } = require('./chat-sessions.cjs');
+
+test('lists saved Desktop chats for one project and renames a chat without changing its messages', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pi-desktop-chats-'));
+  try {
+    const project = fs.realpathSync(dir);
+    const sessions = path.join(project, 'sessions'), other = path.join(project, 'other');
+    fs.mkdirSync(other);
+    const { packageDir } = managedPi(path.resolve(__dirname, '..'));
+    const manager = await chatManager(packageDir);
+    function save(cwd, message) {
+      const session = manager.create(cwd, sessions);
+      session.appendMessage({ role: 'user', content: [{ type: 'text', text: message }], timestamp: Date.now() });
+      session.appendMessage({ role: 'assistant', content: [{ type: 'text', text: 'Reply' }], timestamp: Date.now(), provider: 'fixture', api: 'openai-completions', model: 'fixture', stopReason: 'stop', usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } } });
+      return session;
+    }
+    const own = save(project, 'First\nmessage'), foreign = save(other, 'Other project');
+    const id = own.getSessionId(), otherId = foreign.getSessionId();
+    const rows = await listDesktopChats(manager, project, sessions);
+    assert.deepEqual(rows.map(({ id, preview }) => ({ id, preview })), [{ id, preview: 'First message' }]);
+    const file = resolveDesktopChat(manager, project, sessions, id);
+    assert.equal(file, fs.realpathSync(own.getSessionFile()));
+    assert.throws(() => resolveDesktopChat(manager, project, sessions, otherId), /nicht mehr verfügbar/);
+    manager.open(file, sessions).appendSessionInfo(normalizedChatName(' Renamed\nchat '));
+    const renamed = manager.open(file, sessions);
+    assert.equal(renamed.getSessionName(), 'Renamed chat');
+    assert.deepEqual(renamed.getEntries().filter(entry => entry.type === 'message'), own.getEntries().filter(entry => entry.type === 'message'));
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
 
 test('calculates quota deadlines from the actual response time and never assumes a refill', () => {
   const observed = 1700000000000;
