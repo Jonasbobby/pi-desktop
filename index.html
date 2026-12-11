@@ -11,6 +11,7 @@
   <script defer src="node_modules/dompurify/dist/purify.min.js"></script>
   <script defer src="picker.js"></script>
   <script defer src="usage-time.js"></script>
+  <script defer src="markdown-editor.js"></script>
   <script defer src="renderer.js"></script>
 </head>
 <body>
@@ -179,7 +180,11 @@
       <button id="context-create" type="button" class="secondary" hidden><span aria-hidden="true">＋</span> AGENTS.md anlegen</button>
     </div>
     <p id="context-path" class="context-path"></p>
-    <textarea id="context-content" aria-label="Inhalt der AGENTS.md" spellcheck="false" disabled></textarea>
+    <div class="context-editor">
+      <div id="context-highlight" aria-hidden="true"></div>
+      <textarea id="context-content" aria-label="Inhalt der AGENTS.md" aria-describedby="context-hint" spellcheck="false" disabled></textarea>
+    </div>
+    <p id="context-hint" class="usage-note">Enter übernimmt die Einrückung und setzt Markdown-Listen fort.</p>
     <p id="context-status" role="status"></p>
     <div class="actions">
       <button id="context-close" type="button" class="secondary">Schließen</button>

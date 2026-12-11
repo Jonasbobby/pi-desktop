@@ -346,5 +346,25 @@ body:has(.settings-subpage[open]) #settings-dialog::backdrop { visibility: hidde
 .attachment-remove { position: absolute; top: 3px; right: 3px; padding: 0 6px; background: var(--base); border-color: var(--line); }
 #attach { display: grid; place-items: center; width: 34px; height: 34px; margin-right: auto; padding: 0; color: var(--accent); font-size: 22px; line-height: 1; }
 .drop-hint { position: absolute; z-index: 2; inset: 3px; display: grid; place-items: center; border: 2px dashed var(--accent); border-radius: 12px; background: var(--tint); color: var(--tint-text); font-weight: 650; pointer-events: none; }
-#context-content { display: block; min-height: 160px; height: 45vh; max-height: 48vh; resize: vertical; font: 14px/1.5 Consolas, monospace; }
+.context-editor {
+  position: relative; overflow: hidden; resize: vertical; min-height: 160px; height: 45vh; max-height: 60vh;
+  border: 1px solid var(--line); border-radius: var(--input-radius); background: var(--input);
+}
+.context-editor:focus-within { outline: 2px solid var(--accent); outline-offset: 2px; }
+#context-highlight, #context-content {
+  position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; padding: 9px;
+  border: 0; border-radius: 0; font: 14px/1.5 Consolas, monospace; font-variant-ligatures: none;
+  white-space: pre-wrap; overflow-wrap: break-word; tab-size: 4; scrollbar-gutter: stable;
+}
+#context-highlight { overflow: hidden; pointer-events: none; }
+#context-content { display: block; resize: none; overflow: auto; outline: none; background: transparent; }
+#context-content:disabled { opacity: 1; }
+.context-editor.highlight-active #context-content { color: transparent; caret-color: var(--text); }
+.context-editor.highlight-active #context-content::selection { color: var(--text); background: var(--tint-strong); }
+.context-markdown-marker { color: var(--accent); }
+.context-markdown-code { color: var(--tint-text); }
+@media (forced-colors: active) {
+  .context-editor.highlight-active #context-content { color: CanvasText; caret-color: CanvasText; }
+  #context-highlight { visibility: hidden; }
+}
 .context-path, #context-status { color: var(--muted); font-size: 12px; margin: 8px 0; }

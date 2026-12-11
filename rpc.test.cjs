@@ -10,6 +10,28 @@ const { promptImages } = require('./images.cjs');
 const { AuthFlow } = require('./provider-auth.cjs');
 const { usageHeaders, codexUsageEvent } = require('./usage-headers.cjs');
 const { windowIconPixels } = require('./app-icon.cjs');
+const { markdownEnter, markdownTokens } = require('./markdown-editor.js');
+
+test('continues indentation and Markdown lists, but not inside fenced code', () => {
+  const enter = value => {
+    const edit = markdownEnter(value, value.length, value.length);
+    return value.slice(0, edit.start) + edit.text + value.slice(edit.end);
+  };
+  assert.equal(enter('  Text'), '  Text\n  ');
+  assert.equal(enter('  - [x] Fertig'), '  - [x] Fertig\n  - [ ] ');
+  assert.equal(enter('3) Schritt'), '3) Schritt\n4) ');
+  assert.equal(enter('  - '), '  ');
+  assert.equal(enter('```js\n  - 1'), '```js\n  - 1\n  ');
+  assert.equal(enter('```\n```\n- Text'), '```\n```\n- Text\n- ');
+  assert.deepEqual(markdownEnter('\n- Text', 0, 0), { start: 0, end: 0, text: '\n' });
+});
+
+test('highlights common Markdown markers without altering the input', () => {
+  const source = '# Titel\n- [ ] `<tag>`\n```\n# Code\n```\n';
+  const tokens = markdownTokens(source);
+  assert.equal(tokens.map(([text]) => text).join(''), source);
+  assert.deepEqual(tokens.filter(([, kind]) => kind).map(([text]) => text), ['#', '-', '[ ]', '`<tag>`', '```', '```']);
+});
 const { modelKey, normalizePolicy, routeSubagent } = require('./subagent-routing.cjs');
 
 test('routes simple subagent tasks to cheaper allowed models without widening the model pool', () => {

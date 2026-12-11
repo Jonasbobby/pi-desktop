@@ -27,6 +27,7 @@ files:
   - pi.ico
   - app-icon.cjs
   - picker.js
+  - markdown-editor.js
   - usage-time.js
   - rpc.cjs
   - commands.cjs

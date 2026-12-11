@@ -572,7 +572,31 @@ function renderContextSelect(selected) {
   if (!contextSelect.options.length) contextSelect.append(mk('option', '', 'Keine AGENTS.md geladen'));
   if (selected) contextSelect.value = selected;
 }
+const contextHighlight = $('context-highlight');
+let highlightedContext;
+function scrollContextHighlight() {
+  contextHighlight.scrollTop = contextText.scrollTop;
+}
+function refreshContextHighlight() {
+  const value = contextText.value;
+  if (value === highlightedContext) return;
+  highlightedContext = value;
+  // Keep the plain editor responsive for unusually large files.
+  const enabled = value.length <= 100_000;
+  contextText.parentElement.classList.toggle('highlight-active', enabled);
+  contextHighlight.replaceChildren();
+  if (!enabled) return;
+  const fragment = document.createDocumentFragment();
+  for (const [text, kind] of markdownTokens(value)) {
+    if (!text) continue;
+    fragment.append(kind ? mk('span', `context-markdown-${kind}`, text) : text);
+  }
+  if (value.endsWith('\n')) fragment.append('\u200b');
+  contextHighlight.append(fragment);
+  scrollContextHighlight();
+}
 function syncEditor() {
+  refreshContextHighlight();
   contextSelect.disabled = contextLoading || !contextEntries.length;
   contextText.disabled = contextLoading || !contextFile;
   $('context-close').disabled = contextLoading;
@@ -648,6 +672,19 @@ contextSelect.onchange = async () => {
   finally { contextLoading = false; syncEditor(); }
 };
 contextText.oninput = syncEditor;
+contextText.onscroll = scrollContextHighlight;
+contextText.onkeydown = event => {
+  if (event.key !== 'Enter' || event.isComposing || event.shiftKey || event.ctrlKey || event.altKey || event.metaKey) return;
+  const edit = markdownEnter(contextText.value, contextText.selectionStart, contextText.selectionEnd);
+  if (edit.text === '\n') return;
+  event.preventDefault();
+  contextText.setSelectionRange(edit.start, edit.end);
+  // Chromium's insertText keeps the change in the textarea's native undo history.
+  if (edit.text ? !document.execCommand('insertText', false, edit.text) : !document.execCommand('delete')) {
+    contextText.setRangeText(edit.text, edit.start, edit.end, 'end');
+    syncEditor();
+  }
+};
 async function closeContext() {
   if (!contextLoading && await confirmDiscardContext()) contextDialog.close();
 }
