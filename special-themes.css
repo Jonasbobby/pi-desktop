@@ -1,0 +1,79 @@
+/* Special appearance presets for Pi Desktop. Keep colors paired for light-dark(). */
+:is(:root, .theme-card)[data-theme="handheld"] {
+  --hue: 83; --chroma: .72;
+  --base: light-dark(#e8ebcf, #151a11); --panel: light-dark(#f5f7df, #20271a); --sidebar: light-dark(#d5dcb4, #1a2115);
+  --input: light-dark(#f8f9e6, #182013); --button: var(--panel); --hover: var(--tint);
+  --line: light-dark(#737d50, #58683d); --text: light-dark(#202814, #eaf0ce); --muted: light-dark(#465233, #b5c493);
+  --code: light-dark(#dce2bd, #11170f); --table-head: var(--tint); --compose-line: var(--line);
+  --accent-source: light-dark(#465c20, #c0e76a); --accent-hover-source: light-dark(#334516, #d6f59a);
+  --tint-source: light-dark(#d8e3b2, #29371c); --tint-line-source: light-dark(#a1b277, #536d37);
+  --tint-text-source: light-dark(#293717, #e0efbd); --tint-strong-source: light-dark(#c4d397, #354a23);
+  --on-accent: light-dark(#fff, #1d2b0d); --brand-background: var(--accent);
+  --ui-font: Consolas, 'Cascadia Mono', monospace;
+  --panel-radius: 2px; --compose-radius: 2px; --control-radius: 2px; --input-radius: 1px;
+  --brand-radius: 1px; --brand-large-radius: 2px; --preview-logo-radius: 0px;
+  --message-padding: 8px 11px; --surface-shadow: none;
+  --workspace-pattern: linear-gradient(to right, light-dark(#4e642018, #bce96c18) 1px, transparent 1px), linear-gradient(to bottom, light-dark(#4e642018, #bce96c18) 1px, transparent 1px);
+  --workspace-pattern-size: 6px 6px;
+  --scrollbar-radius: 0px;
+}
+:root[data-theme="handheld"] .logo { outline: 1px solid var(--accent); outline-offset: 3px; }
+:root[data-theme="handheld"] .top { min-height: 60px; }
+
+:is(:root, .theme-card)[data-theme="editorial"] {
+  --hue: 27; --chroma: .82;
+  --base: light-dark(#f5f0e7, #211d1a); --panel: light-dark(#fffdf8, #2b2521); --sidebar: light-dark(#e9e1d5, #26211e);
+  --input: var(--panel); --button: var(--panel); --hover: var(--tint);
+  --line: light-dark(#c9bbaa, #5c4d43); --text: light-dark(#30241d, #f3e8d9); --muted: light-dark(#5d4a3c, #c9b8a6);
+  --code: light-dark(#eee7dc, #211c19); --table-head: light-dark(#e9dfd1, #3a302a); --compose-line: var(--line);
+  --accent-source: light-dark(#8a422e, #f0ad83); --accent-hover-source: light-dark(#6f3022, #ffca9f);
+  --tint-source: light-dark(#f0dfcf, #403027); --tint-line-source: light-dark(#d5b8a0, #72513e);
+  --tint-text-source: light-dark(#4a2d21, #f1d9c3); --tint-strong-source: light-dark(#e6cfbb, #503a2e);
+  --on-accent: light-dark(#fff, #392016); --brand-background: linear-gradient(140deg, var(--accent-hover), var(--accent));
+  --ui-font: Georgia, 'Times New Roman', serif;
+  --panel-radius: 2px; --compose-radius: 2px; --control-radius: 3px; --input-radius: 2px;
+  --brand-radius: 2px; --brand-large-radius: 3px; --preview-logo-radius: 1px;
+  --message-padding: 13px 19px; --surface-shadow: none;
+  --workspace-pattern: none;
+}
+
+:root[data-theme="editorial"] .empty h2 { font-size: clamp(24px, 5vw, 42px); }
+:root[data-theme="editorial"] .top { border-bottom: 3px double var(--line); }
+:root[data-theme="editorial"] article:not(.notice) {
+  border-inline: 0;
+  border-block-start: 1px solid var(--line);
+  border-block-end: 1px solid var(--line);
+}
+
+:is(:root, .theme-card)[data-theme="orbital"] {
+  --hue: 199; --chroma: .88;
+  --base: light-dark(#edf2f2, #10171b); --panel: light-dark(#fbfdfb, #192329); --sidebar: light-dark(#dce6e6, #141e24);
+  --input: var(--panel); --button: var(--panel); --hover: var(--tint);
+  --line: light-dark(#9aafb1, #3b555e); --text: light-dark(#182a30, #e7eff0); --muted: light-dark(#405b62, #a9c1c6);
+  --code: light-dark(#e0e9e8, #121c21); --table-head: light-dark(#dfe9e8, #22343b); --compose-line: var(--line);
+  --accent-source: light-dark(#17667a, #70d4df); --accent-hover-source: light-dark(#104d60, #a0edf0);
+  --tint-source: light-dark(#d7e9e9, #203b42); --tint-line-source: light-dark(#91b9bd, #41666e);
+  --tint-text-source: light-dark(#1d454d, #c5ebea); --tint-strong-source: light-dark(#c1dfe0, #294a52);
+  --on-accent: light-dark(#fff, #102d33);
+  --brand-background: linear-gradient(140deg, light-dark(#b5613f, #f0ad78), var(--accent));
+  --panel-radius: 5px; --compose-radius: 5px; --control-radius: 4px; --input-radius: 3px;
+  --brand-radius: 3px; --brand-large-radius: 5px; --preview-logo-radius: 1px;
+  --message-padding: 12px 16px; --surface-shadow: 0 4px 14px var(--shadow);
+  --workspace-pattern: radial-gradient(circle at 1px 1px, light-dark(#17667a22, #70d4df20) 1px, transparent 1.5px);
+  --workspace-pattern-size: 16px 16px;
+  --scrollbar-radius: 3px;
+}
+:root[data-theme="orbital"] article:not(.notice),
+.theme-card[data-theme="orbital"] .theme-preview {
+  clip-path: polygon(0 0, calc(100% - 9px) 0, 100% 9px, 100% 100%, 9px 100%, 0 calc(100% - 9px));
+}
+/* The composer uses painted corners so its command menu stays unclipped. */
+:root[data-theme="orbital"] .compose {
+  background-image: linear-gradient(225deg, var(--base) 6px, var(--line) 6px 7px, transparent 7px), linear-gradient(45deg, var(--base) 6px, var(--line) 6px 7px, transparent 7px);
+  background-position: top right, bottom left;
+  background-size: 12px 12px;
+  background-repeat: no-repeat;
+}
+:root[data-theme="orbital"] .text blockquote {
+  border-left-color: var(--accent);
+}

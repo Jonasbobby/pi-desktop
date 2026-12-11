@@ -7,7 +7,10 @@
   --text: light-dark(#182034, #e8ebf5); --muted: light-dark(#4b566c, #a4aec5);
   --button: light-dark(#f4f6fb, #1d202c); --hover: light-dark(#e5eaf4, #282638);
   --code: light-dark(#edf1f8, #10121a); --table-head: light-dark(#e8edf7, #25283a);
-  --compose-line: light-dark(#abb7ce, #42465e); --scrollbar: light-dark(#9aa8be, #434a61);
+  --compose-line: light-dark(#abb7ce, #42465e);
+  --scrollbar-size: 13px; --scrollbar-radius: 999px;
+  --scrollbar-thumb: color-mix(in srgb, var(--muted) 72%, var(--accent) 28%);
+  --scrollbar-track: color-mix(in srgb, var(--line) 30%, transparent);
   --shadow: light-dark(#23345430, #090a1290); --backdrop: light-dark(#202b4666, #0a0a13c7);
   --danger-text: light-dark(#861f29, #ffcac6); --danger-line: light-dark(#d1a2a4, #684448); --danger-hover: light-dark(#f9dfe1, #422630);
   --accent-source: light-dark(#5c399b, #b6a1ff); --accent-hover-source: light-dark(#482782, #d3c4ff); --on-accent: light-dark(#fff, #190e36);
@@ -89,7 +92,7 @@
   --on-accent: light-dark(#fff, #08240d); --brand-background: var(--accent);
   --tint-source: light-dark(#e2f1e0, #13291a); --tint-line-source: var(--line);
   --tint-text-source: var(--text); --tint-strong-source: light-dark(#c5dfc4, #20452b);
-  --table-head: var(--tint-source); --scrollbar: var(--line);
+  --table-head: var(--tint-source); --scrollbar-radius: 0px;
   --ui-font: Consolas, 'Cascadia Mono', monospace;
   --panel-radius: 0px; --compose-radius: 0px; --control-radius: 0px; --input-radius: 0px;
   --brand-radius: 1px; --brand-large-radius: 1px; --preview-logo-radius: 0px;
@@ -125,6 +128,18 @@
   --workspace-pattern-size: 24px 24px;
 }
 * { box-sizing: border-box; }
+@media (forced-colors: none) {
+  ::-webkit-scrollbar { width: var(--scrollbar-size); height: var(--scrollbar-size); }
+  ::-webkit-scrollbar-track { background: var(--scrollbar-track); border-radius: var(--scrollbar-radius); }
+  ::-webkit-scrollbar-thumb {
+    background: var(--scrollbar-thumb); background-clip: padding-box;
+    border: 3px solid transparent; border-radius: var(--scrollbar-radius);
+  }
+  ::-webkit-scrollbar-thumb:hover { background-color: var(--accent); }
+  ::-webkit-scrollbar-thumb:active { background-color: var(--accent-hover); }
+  ::-webkit-scrollbar-button { display: none; }
+  ::-webkit-scrollbar-corner { background: transparent; }
+}
 [hidden] { display: none !important; }
 body { margin: 0; height: 100vh; display: grid; grid-template-columns: clamp(178px, 23vw, 248px) minmax(0, 1fr); background: var(--base); color: var(--text); }
 .sidebar { background: var(--sidebar); border-right: 1px solid var(--line); display: flex; flex-direction: column; min-height: 0; padding: 21px 14px 14px; gap: 12px; }
@@ -174,7 +189,7 @@ h1 { margin: 0; font-size: 19px; }
 .instructions-button svg { width: 13px; height: 13px; color: var(--accent); }
 .instructions-button:not(:disabled):hover { background: var(--tint-strong); border-color: var(--accent); }
 .path { color: var(--muted); font-size: 12px; }
-.scroll { flex: 1; min-height: 0; overflow: auto; scrollbar-color: var(--scrollbar) var(--base); background-image: var(--workspace-pattern); background-size: var(--workspace-pattern-size); }
+.scroll { flex: 1; min-height: 0; overflow: auto; background-image: var(--workspace-pattern); background-size: var(--workspace-pattern-size); }
 .chat { max-width: 900px; margin: auto; padding: 18px clamp(14px, 4vw, 34px); }
 .empty { display: grid; justify-items: center; text-align: center; padding: clamp(28px, 11vh, 105px) 18px 22px; }
 .empty .logo { width: 62px; height: 62px; font-size: 40px; border-radius: var(--brand-large-radius); margin-bottom: 20px; box-shadow: 0 12px 45px color-mix(in srgb, var(--accent) 17%, transparent); }
@@ -289,7 +304,7 @@ textarea, input, select { font: inherit; color: inherit; border: 1px solid var(-
 .picker-up .picker-panel { position: absolute; z-index: 3; right: 0; bottom: calc(100% + 6px); width: min(390px, 68vw); }
 #thinking .picker-panel { width: min(230px, 55vw); }
 .picker-search { border-radius: 9px; }
-.picker-options { position: relative; max-height: min(35vh, 240px); overflow-y: auto; scrollbar-color: var(--scrollbar) var(--base); list-style: none; padding: 0; margin: 6px 0 0; }
+.picker-options { position: relative; max-height: min(35vh, 240px); overflow-y: auto; list-style: none; padding: 0; margin: 6px 0 0; }
 .picker-option { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 6px 9px; border-radius: 8px; cursor: pointer; }
 .picker-option:hover, .picker-option.picker-active { background: var(--tint-strong); }
 .picker-option[aria-selected="true"] .picker-label { color: var(--accent); }

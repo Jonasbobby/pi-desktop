@@ -24,6 +24,7 @@ files:
   - renderer.js
   - index.html
   - style.css
+  - special-themes.css
   - pi.ico
   - app-icon.cjs
   - picker.js
