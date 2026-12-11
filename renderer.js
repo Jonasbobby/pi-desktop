@@ -81,13 +81,14 @@ function sync() {
   for (const button of $('chat-list').querySelectorAll('button')) button.disabled = unavailable || !ready;
   chatSearch.disabled = !ready;
   $('new').disabled = !ready || unavailable;
-  $('context-open').disabled = !ready || unavailable;
+  $('context-open').disabled = !ready || !activeChat || unavailable;
   $('provider-open').disabled = unavailable;
-  $('usage-open').disabled = !ready || locked;
+  $('usage-open').disabled = !ready || !activeChat || locked;
   modelPicker.disable(!ready || unavailable || !models.length);
   thinkingPicker.disable(!ready || unavailable || !currentModel || (activeThinking?.levels.length ?? 0) <= 1);
-  $('attach').disabled = locked || sending || loadingImages || attachments.length >= 4;
-  $('send').disabled = !ready || locked || sending || stopping || loadingImages || (!draft.value.trim() && !attachments.length);
+  draft.disabled = ready && !activeChat;
+  $('attach').disabled = draft.disabled || locked || sending || loadingImages || attachments.length >= 4;
+  $('send').disabled = !ready || !activeChat || locked || sending || stopping || loadingImages || (!draft.value.trim() && !attachments.length);
   $('stop').hidden = !busy;
   $('stop').disabled = stopping;
   if ($('send').disabled) queueChoice.hidden = true;
@@ -263,7 +264,7 @@ $('chat-delete').onclick = () => withChatActions(async id => {
   if (result.warning) notice(result.warning, true);
 });
 function selectChatDraft(project, sessionId) {
-  const next = JSON.stringify([project, sessionId]);
+  const next = sessionId ? JSON.stringify([project, sessionId]) : undefined;
   if (next === draftKey) return;
   if (draftKey) {
     if (draft.value || attachments.length) drafts.set(draftKey, { text: draft.value, attachments });
@@ -280,7 +281,9 @@ function displayPath() {
   $('title').title = $('title').textContent;
   $('path').textContent = cwd || 'Kein Projekt geöffnet';
   $('path').title = cwd || '';
-  $('empty-copy').textContent = cwd ? 'Beschreibe deine Aufgabe oder stelle eine Frage zum Projekt.' : 'Schreib schon mal deine Nachricht. Zum Senden öffne links einen Projektordner.';
+  $('empty-title').textContent = ready && !activeChat ? 'Kein Chat geöffnet' : 'Woran arbeiten wir?';
+  $('empty-copy').textContent = ready && !activeChat ? 'Öffne links einen vorhandenen Chat oder starte einen neuen mit +.'
+    : cwd ? 'Beschreibe deine Aufgabe oder stelle eine Frage zum Projekt.' : 'Schreib schon mal deine Nachricht. Zum Senden öffne links einen Projektordner.';
 }
 function renderQueue({ steering = [], followUp = [] } = {}) {
   const list = $('pending-list');
@@ -331,7 +334,7 @@ function apply(state) {
   listProjects();
   renderChats();
   if (state.cwd) void refreshChats();
-  showStatus(busy ? 'Pi arbeitet …' : ready ? 'Bereit' : 'Projekt auswählen');
+  showStatus(busy ? 'Pi arbeitet …' : !ready ? 'Projekt auswählen' : activeChat ? 'Bereit' : 'Kein Chat geöffnet');
 }
 async function runChange(action) {
   if (busy || locked || sending || stopping) return;
@@ -1066,7 +1069,7 @@ function renderAttachments() {
   strip.hidden = !attachments.length;
 }
 async function addScreenshots(files) {
-  if (loadingImages || sending || locked) return;
+  if (draft.disabled || loadingImages || sending || locked) return;
   const project = cwd, startingDraft = draftKey;
   const sameDraft = () => project === cwd && startingDraft === draftKey;
   loadingImages = true;

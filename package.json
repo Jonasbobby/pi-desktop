@@ -2,7 +2,7 @@
   "name": "pi-desktop",
   "productName": "Pi Desktop",
   "description": "A Windows desktop interface for a managed Pi installation.",
-  "version": "1.6.0",
+  "version": "1.6.1",
   "private": true,
   "license": "MIT",
   "main": "main.cjs",

@@ -288,9 +288,15 @@ async function runBuiltin(client, name, args) {
     }
   } finally { changing = false; }
 }
-function contextClient() {
-  if (!backend || busy || changing || promptPending || stopping || questions.size || quitting) throw new Error('Bitte zuerst die laufende Aktion beenden.');
+function idleProjectClient() {
+  if (!cwd) throw new Error('Bitte zuerst ein Projekt öffnen.');
+  if (busy || changing || promptPending || stopping || questions.size || quitting) throw new Error('Bitte zuerst die laufende Aktion beenden.');
   return backend;
+}
+function contextClient() {
+  const client = idleProjectClient();
+  if (!client) throw new Error('Bitte zuerst einen Chat öffnen.');
+  return client;
 }
 async function loadedContext(client) {
   if (!client.extensionCommands?.has('desktop-internal-context')) throw new Error('Die Desktop-Erweiterung ist nicht geladen.');
@@ -456,37 +462,42 @@ function handlers() {
     } finally { stopping = false; }
   });
   handle('new', async () => {
-    if (!backend || changing || busy || questions.size) return null;
+    const client = idleProjectClient();
+    if (!client) return openProject(cwd, { reload: true });
     changing = true;
-    try { return await newChat(backend); }
+    try { return await newChat(client); }
     finally { changing = false; }
   });
   handle('chats', async () => {
     const project = cwd, client = backend;
-    if (!client) return null;
+    if (!project) return null;
     const manager = await chatManager(managedPi(agentDir).packageDir);
-    const [state, chats] = await Promise.all([client.request('get_state'), listDesktopChats(manager, project, sessionDir(project))]);
-    if (client !== backend) return null;
-    return { chats, activeId: state.sessionId, activeName: state.sessionName };
+    const [state, chats] = await Promise.all([client?.request('get_state'), listDesktopChats(manager, project, sessionDir(project))]);
+    if (client !== backend || project !== cwd) return null;
+    return { chats, activeId: state?.sessionId, activeName: state?.sessionName };
   });
   handle('chat-open', async id => {
-    const client = contextClient();
+    const client = idleProjectClient();
+    let sessionPath;
     changing = true;
     try {
-      const state = await client.request('get_state');
-      if (state.sessionId === id) return null;
+      const state = await client?.request('get_state');
+      if (state?.sessionId === id) return null;
       const manager = await chatManager(managedPi(agentDir).packageDir);
-      const sessionPath = resolveDesktopChat(manager, cwd, sessionDir(cwd), id);
-      const result = await client.request('switch_session', { sessionPath }, 900000);
-      return result.cancelled ? null : await snapshot();
+      sessionPath = resolveDesktopChat(manager, cwd, sessionDir(cwd), id);
+      if (client) {
+        const result = await client.request('switch_session', { sessionPath }, 900000);
+        return result.cancelled ? null : await snapshot();
+      }
     } finally { changing = false; }
+    return openProject(cwd, { reload: true, sessionFile: sessionPath });
   });
   handle('chat-rename', async (id, text) => {
-    const client = contextClient(), name = normalizedChatName(text);
+    const client = idleProjectClient(), name = normalizedChatName(text);
     changing = true;
     try {
-      const state = await client.request('get_state');
-      if (state.sessionId === id) await client.request('set_session_name', { name });
+      const state = await client?.request('get_state');
+      if (state && state.sessionId === id) await client.request('set_session_name', { name });
       else {
         const manager = await chatManager(managedPi(agentDir).packageDir);
         const dir = sessionDir(cwd);
@@ -496,23 +507,28 @@ function handlers() {
     } finally { changing = false; }
   });
   handle('chat-delete', async id => {
-    const client = contextClient();
+    const client = idleProjectClient();
     changing = true;
     try {
-      const current = await client.request('get_state');
-      const isActive = current.sessionId === id;
+      const current = await client?.request('get_state');
+      const isActive = Boolean(current && current.sessionId === id);
       const dir = sessionDir(cwd);
       const manager = await chatManager(managedPi(agentDir).packageDir);
       const saved = !isActive || Boolean(current.sessionFile && fs.existsSync(current.sessionFile));
       if (saved) resolveDesktopChat(manager, cwd, dir, id);
       const confirmed = await askDesktop({
         method: 'confirm', title: 'Chat löschen', danger: true, cancelLabel: 'Abbrechen',
-        message: `${saved ? 'Diesen Chat in den Papierkorb verschieben?' : 'Diesen ungespeicherten Chat verwerfen?'}\n\n${isActive ? 'Pi Desktop öffnet anschließend einen neuen Chat.' : 'Der aktuell geöffnete Chat bleibt unverändert.'}`,
+        message: `${saved ? 'Diesen Chat in den Papierkorb verschieben?' : 'Diesen ungespeicherten Chat verwerfen?'}\n\n${isActive ? 'Es wird kein neuer Chat geöffnet.' : client ? 'Der aktuell geöffnete Chat bleibt unverändert.' : 'Die Chatliste bleibt geöffnet.'}`,
         confirmLabel: saved ? 'In den Papierkorb' : 'Verwerfen',
       });
       if (!confirmed || backend !== client || busy || questions.size || quitting) return {};
-      const state = isActive ? await newChat(client) : null;
-      if (isActive && !state) return { warning: 'Pi hat den Wechsel zu einem neuen Chat abgebrochen.' };
+      let state;
+      if (isActive) {
+        // Stop Pi before trashing its current file so shutdown hooks cannot recreate it.
+        backend = undefined;
+        await client.stop();
+        state = { cwd, projects, messages: [], models: [], commands: [], busy: false };
+      }
       try {
         if (saved) await shell.trashItem(resolveDesktopChat(manager, cwd, dir, id));
       } catch {
