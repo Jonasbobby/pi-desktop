@@ -1245,6 +1245,7 @@ appearanceOptions.onchange = event => {
   try { localStorage.setItem('pi-desktop-appearance', appearance); } catch { /* Appearance still applies in this window. */ }
 };
 const presetThemes = new Map([
+  ['terminal', 'Terminal'], ['studio', 'Studio'], ['blueprint', 'Blueprint'],
   ['nordlicht', 'Nordlicht'], ['espresso', 'Espresso'], ['paper', 'Papier & Tinte'], ['arcade', 'Arcade'], ['graphite', 'Graphit'],
 ]);
 const themes = new Map([
