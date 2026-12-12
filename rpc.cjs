@@ -12,7 +12,7 @@ function managedPi(agentDir) {
   const { bin } = JSON.parse(readFileSync(path.join(pkg, 'package.json'), 'utf8'));
   const cli = path.resolve(pkg, typeof bin === 'string' ? bin : bin.pi);
   if (path.relative(pkg, cli).startsWith('..') || !existsSync(cli)) throw new Error('Pi-CLI nicht gefunden.');
-  return { cli, root, packageDir: pkg };
+  return { cli, root, packageDir: pkg, version };
 }
 
 class Rpc {

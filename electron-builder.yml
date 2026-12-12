@@ -33,6 +33,7 @@ files:
   - artifact-preview.js
   - usage-time.js
   - rpc.cjs
+  - pi-update.cjs
   - commands.cjs
   - context-files.cjs
   - images.cjs

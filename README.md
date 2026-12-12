@@ -15,6 +15,7 @@ Die Installation verwendet denselben Desktop-Datenordner wie das manuelle Setup.
 - **Pi Desktop** im Startmenü suchen oder die Verknüpfung auf dem Desktop doppelklicken.
 - Nach dem manuellen Setup kannst du im Terminal-Pi mit `/reload` und dann `/desktop` das aktuelle Projekt im Fenster öffnen. Der Windows-Installer richtet diese Terminal-Erweiterung nicht ein.
 - Im Startmenü **Pi Desktop** suchen, rechtsklicken und **An Taskleiste anheften** wählen (je nach Windows-Version unter **Mehr**). Windows verlangt hierfür deinen Klick. Fehlende Verknüpfungen lassen sich über das Setup erneut erstellen.
+- Pi Desktop prüft beim Start im Hintergrund auf Updates der **Pi-Laufzeit**, nicht der Desktop-App. Der Hinweis lässt sich mit **Später** bis zum nächsten Start schließen. **Aktualisieren** startet erst nach einem Klick den offiziellen Pi-Updater und lädt den aktuellen Chat neu. Während Pi arbeitet, kannst du nicht aktualisieren. Offline läuft die App wie gewohnt.
 
 ## Projekte und Chats
 

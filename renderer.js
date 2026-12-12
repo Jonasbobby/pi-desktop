@@ -169,6 +169,7 @@ function showStatus(text) { $('status').textContent = text; }
 function sync() {
   const unavailable = locked || busy || sending || stopping;
   $('open').disabled = unavailable;
+  $('pi-update-install').disabled = unavailable || loadingImages;
   for (const button of $('projects').querySelectorAll('button')) button.disabled = unavailable;
   for (const button of $('chat-list').querySelectorAll('button')) button.disabled = unavailable || !ready;
   chatSearch.disabled = !ready;
@@ -448,6 +449,44 @@ async function runChange(action) {
   catch (error) { notice(error.message, true); }
   finally { locked = false; if (!ready) showStatus('Projekt auswählen'); sync(); }
 }
+const updateBanner = $('pi-update'), updateStatus = $('pi-update-status');
+const updateInstall = $('pi-update-install'), updateLater = $('pi-update-later');
+async function showRuntimeUpdate() {
+  const update = await api['pi-update-check']().catch(() => null);
+  if (!update) return;
+  updateStatus.textContent = `Pi ${update.current} → ${update.latest}`;
+  updateBanner.hidden = false;
+}
+updateLater.onclick = () => { updateBanner.hidden = true; };
+updateInstall.onclick = async () => {
+  if (updateInstall.disabled) return;
+  locked = true;
+  updateLater.disabled = true;
+  updateStatus.textContent = 'Pi wird aktualisiert …';
+  sync();
+  try {
+    const { state, version, warning } = await api['pi-update-install']();
+    const currentDraft = { text: draft.value, images: attachments };
+    apply(state);
+    // An empty chat can get a new ID when the runtime restarts.
+    if (!draft.value && !attachments.length && (currentDraft.text || currentDraft.images.length)) {
+      draft.value = currentDraft.text;
+      attachments = currentDraft.images;
+      renderAttachments();
+    }
+    $('pi-update-title').textContent = 'Pi aktualisiert';
+    updateStatus.textContent = warning || `Pi ${version} ist installiert.`;
+    updateInstall.hidden = true;
+    updateLater.textContent = 'Schließen';
+    updateLater.disabled = false;
+    updateLater.focus();
+  } catch (error) { updateStatus.textContent = error.message; }
+  finally {
+    updateLater.disabled = false;
+    locked = false;
+    sync();
+  }
+};
 const subagentList = $('active-subagent-list');
 const activeSubagents = new Set();
 const subagentPhase = new Map([
@@ -1698,3 +1737,4 @@ api.onEvent(event => {
 renderModels();
 sync();
 runChange(() => api.init());
+void showRuntimeUpdate();

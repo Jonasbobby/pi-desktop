@@ -5,6 +5,7 @@ const { homedir } = require('node:os');
 const { createHash, randomUUID } = require('node:crypto');
 const { pathToFileURL } = require('node:url');
 const { Rpc, managedPi } = require('./rpc.cjs');
+const { checkPiUpdate, isNewerPiVersion, runManagedPiUpdate } = require('./pi-update.cjs');
 const { builtins, commandList, parseCommand, modelInfo, findModel } = require('./commands.cjs');
 const { contextFiles, readContext, saveContext, projectContextDraft, createProjectContext } = require('./context-files.cjs');
 const { promptImages } = require('./images.cjs');
@@ -26,7 +27,7 @@ const generalProject = 'pi-desktop:general';
 const currentProject = () => general ? generalProject : cwd;
 let projects = [], startup = projectArg(process.argv), promptPending = false, stopping = false;
 const questions = new Map();
-let authFlow, providerWork;
+let authFlow, providerWork, updateCheck, updateOffer, updateWork, updateAbort;
 const isSetup = process.argv.includes('--create-shortcuts');
 const json = (file, fallback) => {
   try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return fallback; }
@@ -137,21 +138,20 @@ async function switchModelAndReadThinking(client, provider, id) {
   const model = modelInfo(await client.request('set_model', { provider, modelId: id }, 900000));
   return { model, thinking: await thinkingProfile(client) };
 }
-async function snapshot() {
-  const client = backend;
+async function snapshot(client = backend, project = cwd, isGeneral = general) {
   if (!client) throw new Error('Bitte zuerst ein Projekt öffnen.');
   const stateRequest = client.request('get_state');
   const [state, { messages }, models, { commands }, thinking] = await Promise.all([
     stateRequest, client.request('get_messages'), availableModels(client), client.request('get_commands'), thinkingProfile(client, stateRequest),
   ]);
   client.extensionCommands = new Set(commands.filter(command => command.source === 'extension').map(command => command.name));
-  return { cwd, general, messages, projects: projects.filter(project => project !== generalProject), sessionId: state.sessionId, sessionName: state.sessionName, model: modelInfo(state.model), thinking, models, commands: commandList(commands.filter(command => !internal(command.name))), busy };
+  return { cwd: project, general: isGeneral, messages, projects: projects.filter(item => item !== generalProject), sessionId: state.sessionId, sessionName: state.sessionName, model: modelInfo(state.model), thinking, models, commands: commandList(commands.filter(command => !internal(command.name))), busy };
 }
 function sessionDir(project, isGeneral = general) {
   const key = createHash('sha256').update((isGeneral ? generalProject : project).toLowerCase()).digest('hex');
   return path.join(app.getPath('userData'), 'sessions', key);
 }
-async function openProject(directory, { reload = false, sessionFile } = {}) {
+async function openProject(directory, { reload = false, sessionFile, keepExisting = false } = {}) {
   if (changing || busy || promptPending || stopping || questions.size || quitting) throw new Error('Bitte zuerst die laufende Aktion beenden.');
   changing = true;
   try {
@@ -165,19 +165,21 @@ async function openProject(directory, { reload = false, sessionFile } = {}) {
     const sessions = sessionDir(project, isGeneral);
     fs.mkdirSync(sessions, { recursive: true });
     const previous = backend;
-    backend = undefined;
-    await previous?.stop();
-    if (quitting) return null;
-    cwd = project;
-    general = isGeneral;
-    send({ type: 'opening', cwd, general });
+    if (!keepExisting) {
+      backend = undefined;
+      await previous?.stop();
+      if (quitting) return null;
+      cwd = project;
+      general = isGeneral;
+      send({ type: 'opening', cwd, general });
+    }
     const sessionArgs = reload ? (sessionFile && fs.existsSync(sessionFile) ? ['--session', sessionFile] : []) : ['--continue'];
-    const generalArgs = general ? [
+    const generalArgs = isGeneral ? [
       '--no-tools', '--no-extensions', '--no-mcp', '--no-skills', '--no-prompt-templates', '--no-context-files',
       '--system-prompt', 'You are a helpful general-purpose assistant in Pi Desktop. This workspace has no project files or system tools.',
     ] : [];
     const client = new Rpc(nodeExecutable(), [cli, '--mode', 'rpc', ...generalArgs, '--extension', bridge, '--session-dir', sessions, ...sessionArgs], {
-      cwd, env: { ...process.env, PI_MANAGED_INSTALL_ROOT: root, PI_DESKTOP_GENERAL_WORKSPACE: general ? '1' : '', PI_DESKTOP_SUBAGENT_POLICY_FILE: general ? '' : subagentPolicyFile() },
+      cwd: project, env: { ...process.env, PI_MANAGED_INSTALL_ROOT: root, PI_DESKTOP_GENERAL_WORKSPACE: isGeneral ? '1' : '', PI_DESKTOP_SUBAGENT_POLICY_FILE: isGeneral ? '' : subagentPolicyFile() },
     }, event => eventFrom(client, event), reason => {
       if (backend !== client) return;
       backend = undefined;
@@ -185,15 +187,26 @@ async function openProject(directory, { reload = false, sessionFile } = {}) {
       clearQuestions();
       send({ type: 'disconnected', reason });
     });
-    backend = client;
+    if (!keepExisting) backend = client;
     let state;
-    try { state = await snapshot(); } catch (error) {
+    try {
+      state = await snapshot(client, project, isGeneral);
+      if (client.ended) throw new Error('Pi wurde beim Start beendet.');
+    } catch (error) {
       if (backend === client) {
         backend = undefined;
         clearQuestions(client);
-        await client.stop();
       }
+      await client.stop();
       throw error;
+    }
+    if (keepExisting) {
+      // Publish the upgraded backend only when it can serve the same session.
+      if (quitting) { await client.stop(); return null; }
+      backend = client;
+      cwd = project;
+      general = isGeneral;
+      await previous?.stop();
     }
     const selected = currentProject();
     projects = [selected, ...projects.filter(item => item.toLowerCase() !== selected.toLowerCase())].slice(0, 12);
@@ -384,7 +397,47 @@ function startProviderAction(...args) {
   providerWork = doProviderAction(...args).finally(() => { providerWork = undefined; });
   return providerWork;
 }
+function checkRuntimeUpdate() {
+  return updateCheck ??= (async () => {
+    try { return (updateOffer = await checkPiUpdate(managedPi(agentDir).version)); }
+    catch { return null; }
+  })();
+}
+async function installRuntimeUpdate() {
+  if (!updateOffer) throw new Error('Es liegt kein bestätigtes Pi-Update vor.');
+  if (busy || changing || promptPending || stopping || questions.size || quitting) throw new Error('Warte, bis Pi fertig ist.');
+  const expected = updateOffer.latest, project = currentProject() || generalProject;
+  changing = true;
+  let previous, installedVersion;
+  try {
+    previous = await backend?.request('get_state');
+    if (quitting) throw new Error('Pi Desktop wird beendet.');
+    const installed = managedPi(agentDir);
+    if (isNewerPiVersion(expected, installed.version)) await runManagedPiUpdate(nodeExecutable(), installed, updateAbort.signal);
+    installedVersion = managedPi(agentDir).version;
+    if (installedVersion !== expected && !isNewerPiVersion(installedVersion, expected)) {
+      throw new Error('Die neue Pi-Version konnte nicht bestätigt werden. Versuche es erneut oder nutze „pi update“ im Terminal.');
+    }
+    updateOffer = null;
+  } finally { changing = false; }
+  if (quitting) return { version: installedVersion };
+  try {
+    const state = await openProject(project, { reload: true, sessionFile: previous?.sessionFile, keepExisting: true });
+    return { version: installedVersion, state };
+  } catch {
+    return { version: installedVersion, warning: backend && !backend.ended
+      ? 'Pi wurde aktualisiert. Der aktuelle Chat läuft weiter mit der alten Version. Starte Pi Desktop später neu.'
+      : 'Pi wurde aktualisiert, aber der Chat konnte nicht neu geladen werden. Öffne das Projekt erneut.' };
+  }
+}
 function handlers() {
+  handle('pi-update-check', checkRuntimeUpdate);
+  handle('pi-update-install', () => {
+    if (updateWork) throw new Error('Pi wird bereits aktualisiert.');
+    updateAbort = new AbortController();
+    updateWork = installRuntimeUpdate().finally(() => { updateWork = updateAbort = undefined; });
+    return updateWork;
+  });
   handle('copy-code', text => {
     if (typeof text !== 'string' || text.length > 2_000_000) throw new Error('Der Codeblock ist zu groß oder ungültig.');
     clipboard.writeText(text);
@@ -678,6 +731,12 @@ if (isSetup) {
   app.on('before-quit', event => {
     if (readyToQuit) return;
     quitting = true;
+    if (updateWork) {
+      event.preventDefault();
+      updateAbort.abort();
+      updateWork.then(() => app.quit(), () => app.quit());
+      return;
+    }
     if (providerWork) {
       event.preventDefault();
       authFlow?.cancel();
