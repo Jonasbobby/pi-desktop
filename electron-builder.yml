@@ -26,6 +26,8 @@ files:
   - renderer/updates.js
   - renderer/chat-position.js
   - renderer/chat-scroll.js
+  - renderer/markdown-stream.js
+  - renderer/tool-output.js
   - index.html
   - style.css
   - special-themes.css

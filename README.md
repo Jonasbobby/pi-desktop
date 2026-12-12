@@ -1,6 +1,6 @@
 # Pi Desktop für Windows
 
-Ein eigenständiges Windows-Fenster für die vorhandene Pi-Installation. Pi läuft lokal im RPC-Modus und verwendet dieselbe Modellkonfiguration und Anmeldung wie im Terminal. Der Chat zeigt Antworten während des Streamings als Markdown an; Tool-Aufrufe und ihre Textausgaben, einschließlich verfügbarer Live-Ausgaben, sind zu Beginn geöffnet, lassen sich aber auch während des Auftrags einklappen. Wenn Pi fertig ist, werden sie eingeklappt und lassen sich wieder öffnen.
+Ein eigenständiges Windows-Fenster für die vorhandene Pi-Installation. Pi läuft lokal im RPC-Modus und verwendet dieselbe Modellkonfiguration und Anmeldung wie im Terminal. Der Chat zeigt Antworten während des Streamings als Markdown an; Tool-Aufrufe und kurze Textausgaben sind live sichtbar und lassen sich auch während des Auftrags einklappen. Längere Textausgaben werden erst mit **Große Ausgabe anzeigen** in die Ansicht geladen. Wenn Pi fertig ist, werden sie eingeklappt und lassen sich wieder öffnen.
 
 ## Unter Windows installieren
 
@@ -69,7 +69,7 @@ npm run setup
 npm test
 ```
 
-Das Setup erstellt die beiden Windows-Verknüpfungen und kopiert den Launcher nach `~/.pi/agent/extensions/pi-desktop.ts`. `npm test` prüft das RPC-Protokoll sowie den Start mit der installierten Pi-Version ohne Modellanfrage. `npm run test:responsive` prüft Fenstergrößen, Navigation und die Aktivitätsanzeige mit simulierten Pi-Ereignissen. `npm run test:drafts` verwendet zwei getrennte Electron-Prozesse mit demselben Testprofil, um die Wiederherstellung von Entwürfen zu prüfen. `npm run test:context` prüft Dateiauswahl, Markdown-Checklisten und das Schließen des Anweisungseditors. `npm run test:chat-position` prüft Lesepositionen beim Chatwechsel und nach einem Neustart, verspätete Ereignisse sowie Live-Scrollen mit Mausrad, Tastatur, Bildern und Fensteränderungen. `npm start` öffnet das Fenster direkt. `npm run dist:win` erzeugt den Windows-x64-Installer in `dist/`. Der GitHub-Actions-Workflow für den Installer wird bei Bedarf manuell für einen vorhandenen Versionstag gestartet. Ein Git-Tag allein löst keinen Build aus.
+Das Setup erstellt die beiden Windows-Verknüpfungen und kopiert den Launcher nach `~/.pi/agent/extensions/pi-desktop.ts`. `npm test` prüft das RPC-Protokoll sowie den Start mit der installierten Pi-Version ohne Modellanfrage. `npm run test:responsive` prüft Fenstergrößen, Navigation und die Aktivitätsanzeige mit simulierten Pi-Ereignissen. `npm run test:drafts` verwendet zwei getrennte Electron-Prozesse mit demselben Testprofil, um die Wiederherstellung von Entwürfen zu prüfen. `npm run test:context` prüft Dateiauswahl, Markdown-Checklisten und das Schließen des Anweisungseditors. `npm run test:chat-position` prüft Lesepositionen beim Chatwechsel und nach einem Neustart, verspätete Ereignisse sowie Live-Scrollen mit Mausrad, Tastatur, Bildern und Fensteränderungen. `npm run test:streaming` prüft stabile Markdown-Blöcke, Kopieren, Textauswahl und verzögert gerenderte Werkzeugausgaben. `npm start` öffnet das Fenster direkt. `npm run dist:win` erzeugt den Windows-x64-Installer in `dist/`. Der GitHub-Actions-Workflow für den Installer wird bei Bedarf manuell für einen vorhandenen Versionstag gestartet. Ein Git-Tag allein löst keinen Build aus.
 
 ## Lizenz
 

@@ -57,8 +57,9 @@ md.use({ renderer: {
   // Read-only markers without widening the sanitizer to input elements.
   checkbox: ({ checked }) => checked ? '☑ ' : '☐ ',
 } });
-function markdown(node, text, { codeBlocks = false, streaming = false } = {}) {
-  const fragment = DOMPurify.sanitize(md.parse(text), {
+function markdownFragment(html, { codeBlocks = false, streaming = false } = {}) {
+  if (!html) return document.createDocumentFragment();
+  const fragment = DOMPurify.sanitize(html, {
     RETURN_DOM_FRAGMENT: true,
     ALLOWED_TAGS: ['p', 'br', 'em', 'strong', 'del', 'ul', 'ol', 'li', 'a', 'blockquote', 'pre', 'code', 'hr', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'table', 'thead', 'tbody', 'tr', 'th', 'td'],
     ALLOWED_ATTR: ['href', 'title', 'start'], ALLOW_DATA_ATTR: false, ALLOW_ARIA_ATTR: false,
@@ -72,7 +73,34 @@ function markdown(node, text, { codeBlocks = false, streaming = false } = {}) {
     } catch { link.removeAttribute('href'); }
   }
   if (codeBlocks) decorateCodeBlocks(fragment, streaming);
-  node.replaceChildren(fragment);
+  return fragment;
+}
+function markdown(node, text, options) {
+  node.replaceChildren(markdownFragment(md.parse(text), options));
+}
+function renderMarkdownToken(token, complete) {
+  const fragment = markdownFragment(md.parser([token]), { codeBlocks: true, streaming: !complete });
+  const needsFinal = !complete && Boolean(fragment.querySelector('.code-block'));
+  let appendCode;
+  if (!complete && token.type === 'code' && !token.escaped) {
+    const code = fragment.querySelector('.code-block pre > code');
+    const sourceOf = block => block.text.replace(/\n$/, '');
+    let source = code?.textContent;
+    if (source !== undefined && source === sourceOf(token)) {
+      appendCode = {
+        canGrow(next) { return next.type === 'code' && next.lang === token.lang && !next.escaped && sourceOf(next).startsWith(source); },
+        grow(next) {
+          const text = sourceOf(next), suffix = text.slice(source.length);
+          if (suffix) {
+            if (code.firstChild) code.firstChild.appendData(suffix);
+            else code.textContent = suffix;
+          }
+          source = text;
+        },
+      };
+    }
+  }
+  return { fragment, needsFinal, appendCode };
 }
 function decorateCodeBlocks(fragment, streaming) {
   for (const code of fragment.querySelectorAll('pre > code')) {
@@ -109,7 +137,7 @@ function decorateCodeBlocks(fragment, streaming) {
     button.append(icon);
     let feedbackTimer;
     button.onclick = async () => {
-      try { await api['copy-code'](source); feedback.textContent = 'Kopiert'; }
+      try { await api['copy-code'](streaming ? code.textContent : source); feedback.textContent = 'Kopiert'; }
       catch { feedback.textContent = 'Kopieren fehlgeschlagen'; }
       if (!button.isConnected) return;
       clearTimeout(feedbackTimer);
@@ -552,6 +580,8 @@ function resetChat() {
   subagentList.replaceChildren();
   liveDetails.clear();
   renderQueue();
+  cancelStreamFrame();
+  partial?.markdown.dispose();
   partial = undefined;
 }
 function apply(state) {
@@ -664,8 +694,9 @@ function startSubagentCard(args, live) {
   const heading = mk('h3', 'subagent-title'), meta = mk('span', 'subagent-meta'), task = mk('p', 'subagent-task');
   const more = mk('details'), disclosure = mk('summary', '', 'Details');
   const assignment = mk('pre', '', typeof args?.task === 'string' ? args.task : 'Kein Auftragstext verfügbar.');
-  const activity = mk('p', 'usage-note'), result = mk('div'), output = mk('pre');
-  result.append(mk('p', 'subagent-detail-label', 'Ergebnis'), output);
+  const activity = mk('p', 'usage-note'), result = mk('div');
+  result.append(mk('p', 'subagent-detail-label', 'Ergebnis'));
+  const output = createToolOutput(result);
   result.hidden = true;
   more.append(disclosure, mk('p', 'subagent-detail-label', 'Auftrag'), assignment, activity, result);
   card.append(heading, meta, task, more);
@@ -701,7 +732,7 @@ function updateSubagentCard(agent, details, content, phase) {
   }
   // Earlier Desktop versions recorded the chosen model in the tool's first output line.
   if (!agent.modelId) {
-    const legacy = /^(scout|planner|reviewer|worker) → ([^\s/]+)\/(\S+)(?:\r?\n|$)/.exec(textOf(content));
+    const legacy = /^(scout|planner|reviewer|worker) → ([^\s/]+)\/(\S+)$/.exec(toolOutputFirstLine(content));
     if (legacy) [, agent.role, agent.provider, agent.modelId] = legacy;
   }
   if (subagentPhase.has(phase)) agent.phase = phase;
@@ -733,9 +764,7 @@ function showTool(id, name, args, live = busy) {
   const heading = mk('summary', '', `Tool · ${name || 'Pi'}`);
   item.append(heading);
   if (args !== undefined) item.append(mk('pre', '', JSON.stringify(args, null, 2)));
-  const output = mk('pre');
-  output.hidden = true;
-  item.append(output);
+  const output = createToolOutput(item);
   if (live) {
     item.open = true;
     liveDetails.add(item);
@@ -745,19 +774,19 @@ function showTool(id, name, args, live = busy) {
   tools.set(id, tool);
   return tool;
 }
-function showToolOutput(tool, content) {
-  tool.output.textContent = textOf(content);
-  tool.output.hidden = !tool.output.textContent;
+function showToolOutput(tool, content, format = textOf) {
+  return tool.output.set(content, format);
 }
 function toolResult(id, name, content, failed, live = busy, details) {
   const tool = showTool(id, name, undefined, live);
   if (tool.subagent) {
     updateSubagentCard(tool, details, content);
     finishSubagentCard(tool, details?.phase === 'aborted' ? 'aborted' : failed || details?.failed ? 'failed' : 'done');
-    const raw = textOf(content), heading = `${tool.role} → ${tool.provider}/${tool.modelId}`;
-    const output = tool.modelId && raw.split(/\r?\n/, 1)[0] === heading ? raw.slice(heading.length).trimStart() : raw;
-    showToolOutput(tool, output);
-    tool.result.hidden = tool.output.hidden;
+    const heading = `${tool.role} → ${tool.provider}/${tool.modelId}`;
+    tool.result.hidden = !showToolOutput(tool, content, payload => {
+      const raw = textOf(payload);
+      return tool.modelId && raw.split(/\r?\n/, 1)[0] === heading ? raw.slice(heading.length).trimStart() : raw;
+    });
     return;
   }
   tool.heading.textContent = `Tool · ${tool.name || name}${failed ? ' · Fehler' : ' · fertig'}`;
@@ -771,9 +800,13 @@ function showMessage(message, live = busy) {
     const text = textOf(content);
     if (text) {
       view.article.dataset.chatAnchor = messageAnchor(message, anchorOccurrences);
-      markdown(view.text, text, { codeBlocks: true });
+      if (view.markdown) view.markdown.update(text, true);
+      else markdown(view.text, text, { codeBlocks: true });
       if (!view.article.isConnected) add(view.article);
-    } else view.article.remove();
+    } else {
+      view.markdown?.dispose();
+      view.article.remove();
+    }
     if (message.errorMessage && message.stopReason !== 'aborted') notice(message.errorMessage, true);
     for (const block of content || []) if (block.type === 'toolCall') showTool(block.id, block.name, block.arguments, live);
   } else if (role === 'user' || (role === 'custom' && message.display)) {
@@ -787,22 +820,30 @@ function showMessage(message, live = busy) {
     toolResult(message.toolCallId, message.toolName, content, message.isError, live, message.details);
   }
 }
+function cancelStreamFrame() {
+  if (frame !== undefined) cancelAnimationFrame(frame);
+  frame = undefined;
+}
 function takePartial() {
+  cancelStreamFrame();
   const view = partial || card('assistant', 'PI');
   partial = undefined;
   return view;
 }
 function stream(update) {
   if (!['text_delta', 'text_end'].includes(update?.type)) return;
-  if (!partial) partial = { ...card('assistant', 'PI'), blocks: [] };
-  const index = update.contentIndex;
-  partial.blocks[index] = update.type === 'text_end' ? update.content : (partial.blocks[index] || '') + update.delta;
-  if (frame) return;
+  if (!partial) {
+    const view = card('assistant', 'PI');
+    partial = { ...view, blocks: [], markdown: createMarkdownStream(view.text, { lex: text => md.lexer(text), renderToken: renderMarkdownToken }) };
+  }
+  const view = partial, index = update.contentIndex;
+  view.blocks[index] = update.type === 'text_end' ? update.content : (view.blocks[index] || '') + update.delta;
+  if (frame !== undefined) return;
   frame = requestAnimationFrame(() => {
     frame = undefined;
-    if (!partial) return;
-    markdown(partial.text, partial.blocks.filter(Boolean).join('\n\n'), { codeBlocks: true, streaming: true });
-    if (!partial.article.isConnected) add(partial.article);
+    if (partial !== view) return;
+    view.markdown.update(view.blocks.filter(Boolean).join('\n\n'));
+    if (!view.article.isConnected) add(view.article);
   });
 }
 function selectQuestionOption(req, id) {
