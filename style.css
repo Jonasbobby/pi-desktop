@@ -353,10 +353,10 @@ textarea, input, select { font: inherit; color: inherit; border: 1px solid var(-
 .footer-row { justify-content: space-between; margin: 6px 3px 0; }
 #status { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .picker { position: relative; min-width: 0; font-size: 14px; }
-.footer-tools { display: flex; align-items: center; gap: 7px; min-width: 0; max-width: 84%; }
-#model, #thinking { width: max-content; font-size: 12px; color: var(--text); }
-#model { min-width: 100px; }
-#thinking { flex: none; }
+.footer-tools { display: flex; align-items: center; gap: 7px; min-width: 0; }
+#model, #thinking { font-size: 12px; color: var(--text); }
+#model { flex: 1 1 auto; min-width: 88px; max-width: 280px; }
+#thinking { flex: none; width: max-content; }
 #usage-open, #model-connect { flex: none; padding: 5px 8px; }
 .quota-used { display: flex; flex: none; flex-wrap: wrap; column-gap: 8px; color: var(--accent); font-variant-numeric: tabular-nums; }
 .quota-used span { max-width: 100%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
@@ -539,6 +539,8 @@ dialog .actions { margin-top: 12px; flex-wrap: wrap; }
   .brand small { display: none; }
   #projects { min-height: 80px; }
   .compose textarea { max-height: min(14vh, 90px); }
+  .compose { padding: 8px; }
+  .compose-bottom .picker-trigger { padding-block: 5px; }
   .compose .attachments { flex-wrap: nowrap; overflow-x: auto; }
   .compose .attachment { flex: none; }
   .compose .attachment img { height: 46px; width: 69px; }

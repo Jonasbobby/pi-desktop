@@ -510,6 +510,9 @@ app.whenReady().then(async () => {
     await new Promise(resolve => setTimeout(resolve, 25));
     assert.ok(attempt < 119, 'navigation width did not survive reload');
   }
+  assert.deepEqual(await inPage(`return [$('compose').contains($('model')), $('compose').contains($('thinking')),
+    document.querySelector('.footer-row').contains($('model')), document.querySelector('.footer-row').contains($('usage-open'))];`),
+  [true, true, false, true], 'model and thinking live in the composer while usage stays below');
   assert.deepEqual(pageErrors, []);
   console.log('Responsive layout, model availability, composer and settings smoke test passed');
   app.exit(0);
