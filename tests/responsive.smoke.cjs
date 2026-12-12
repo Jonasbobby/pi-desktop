@@ -93,6 +93,37 @@ app.whenReady().then(async () => {
     })(); })()
   `), [true, true, ['Öffnen', 'Aus Liste entfernen'], true, ['C:/layout-fixture/project-1'], ['Öffnen', 'Umbenennen oder löschen…']],
   'workspaces collapse, explain inactive chats, and remove only from the recent list');
+  assert.deepEqual(await run(`(() => { const $ = id => document.getElementById(id); return (async () => {
+    let branchVisible = false;
+    for (let attempt = 0; attempt < 50; attempt++) {
+      if ($('git-branch').textContent === 'feature/demo' && !$('git-branch').hidden) { branchVisible = true; break; }
+      await new Promise(resolve => setTimeout(resolve, 10));
+    }
+    $('chat-find-toggle').click();
+    $('chat-find-input').value = 'Testantwort 1';
+    $('chat-find-input').dispatchEvent(new Event('input'));
+    await new Promise(resolve => setTimeout(resolve, 80));
+    const count = $('chat-find-count').textContent;
+    const highlighted = CSS.highlights.get('chat-find')?.size > 0;
+    $('chat-find-next').click();
+    const afterNext = $('chat-find-count').textContent;
+    $('chat-find-close').click();
+    const closed = $('chat-find-bar').hidden;
+    $('chat-more').click();
+    const menuLabels = Array.from($('context-menu').querySelectorAll('button'), button => button.textContent);
+    $('context-menu').querySelector('button').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    const menuClosed = $('context-menu').hidden && document.activeElement === $('chat-more');
+    emitTestEvent({ type: 'opening', cwd: 'C:/layout-fixture/main', general: true });
+    const hiddenInGeneral = $('git-branch').hidden;
+    testDraftState('main', 'chat-0');
+    let restored = false;
+    for (let attempt = 0; attempt < 50; attempt++) {
+      if ($('git-branch').textContent === 'feature/demo' && !$('git-branch').hidden) { restored = true; break; }
+      await new Promise(resolve => setTimeout(resolve, 10));
+    }
+    return [branchVisible, count, highlighted, afterNext, closed, menuLabels, menuClosed, hiddenInGeneral, restored];
+  })(); })()`), [true, '1 / 11', true, '2 / 11', true, ['Exportieren…', 'Umbenennen…', 'Duplizieren'], true, true, true],
+  'header shows the branch, finds in the current chat, and offers chat actions');
   await measure(false);
   await run(`{
     emitTestEvent({ type: 'agent_start' });

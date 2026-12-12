@@ -515,8 +515,10 @@ function showContextMenu(event, items, trigger) {
     return button;
   }));
   contextMenu.hidden = false;
-  contextMenu.style.left = `${Math.max(8, Math.min(event.clientX, innerWidth - contextMenu.offsetWidth - 8))}px`;
-  contextMenu.style.top = `${Math.max(8, Math.min(event.clientY, innerHeight - contextMenu.offsetHeight - 8))}px`;
+  const triggerRect = trigger?.getBoundingClientRect();
+  const x = event.clientX || triggerRect?.left || 0, y = event.clientY || triggerRect?.bottom || 0;
+  contextMenu.style.left = `${Math.max(8, Math.min(x, innerWidth - contextMenu.offsetWidth - 8))}px`;
+  contextMenu.style.top = `${Math.max(8, Math.min(y, innerHeight - contextMenu.offsetHeight - 8))}px`;
   contextMenu.querySelector('button:not(:disabled)')?.focus({ preventScroll: true });
 }
 contextMenu.addEventListener('keydown', event => {
@@ -612,7 +614,7 @@ async function refreshChats() {
     const state = await api.chats();
     if (!state || read !== chatRead) return;
     chatEntries = state.chats;
-    if (state.activeId === activeChat) activeChatName = state.activeName;
+    if (state.activeId === activeChat) { activeChatName = state.activeName; displayPath(); }
     chatListError = undefined;
   } catch {
     if (read !== chatRead) return;
@@ -730,7 +732,8 @@ function clearSubmittedDraft(scope, text, images) {
   }
 }
 function displayPath() {
-  $('title').textContent = general ? 'Allgemein' : cwd ? nameOf(cwd) : 'Arbeitsbereich';
+  const projectLabel = general ? 'Allgemein' : cwd ? nameOf(cwd) : 'Arbeitsbereich';
+  $('title').textContent = activeChatName ? `${projectLabel} / ${activeChatName}` : projectLabel;
   $('title').title = $('title').textContent;
   $('path').textContent = general ? 'Ohne Projektordner · keine Datei- oder Shell-Werkzeuge' : cwd || 'Kein Projekt geöffnet';
   $('path').title = general ? '' : cwd || '';
@@ -739,6 +742,124 @@ function displayPath() {
     : general ? 'Stelle eine Frage oder lass dir etwas erklären – ohne Projektordner.'
     : cwd ? 'Beschreibe deine Aufgabe oder stelle eine Frage zum Projekt.' : 'Schreib schon mal deine Nachricht. Zum Senden wähle links Allgemein oder einen Projektordner.';
 }
+let branchRequest = 0;
+async function refreshGitBranch() {
+  const request = ++branchRequest, project = cwd, isGeneral = general, chip = $('git-branch');
+  if (!project || isGeneral) { chip.hidden = true; chip.textContent = ''; return; }
+  chip.hidden = true;
+  try {
+    const branch = await api['git-branch']();
+    if (request !== branchRequest || project !== cwd || general !== isGeneral) return;
+    if (branch) { chip.textContent = branch; chip.title = `Git-Branch: ${branch}`; chip.hidden = false; }
+    else chip.textContent = '';
+  } catch { /* No branch chip outside a repository or without Git. */ }
+}
+const chatFindBar = $('chat-find-bar'), chatFindInput = $('chat-find-input'), chatFindCount = $('chat-find-count');
+const chatFindHighlight = new Highlight(), chatFindCurrentHighlight = new Highlight();
+try {
+  CSS.highlights.set('chat-find', chatFindHighlight);
+  CSS.highlights.set('chat-find-current', chatFindCurrentHighlight);
+} catch { /* Search still counts matches without visual highlights. */ }
+let findRanges = [], findIndex = -1, findFrame;
+function clearChatFind() {
+  findRanges = [];
+  findIndex = -1;
+  chatFindHighlight.clear();
+  chatFindCurrentHighlight.clear();
+  chatFindCount.textContent = '';
+}
+function collectChatFindRanges() {
+  const query = chatFindInput.value.trim().toLowerCase(), ranges = [];
+  if (!query) return ranges;
+  const walker = document.createTreeWalker(chat, NodeFilter.SHOW_TEXT, {
+    acceptNode(node) { return node.nodeValue.toLowerCase().includes(query) ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_REJECT; },
+  });
+  let node;
+  while ((node = walker.nextNode()) && ranges.length < 500) {
+    const text = node.nodeValue.toLowerCase();
+    let from = 0, at;
+    while ((at = text.indexOf(query, from)) !== -1 && ranges.length < 500) {
+      const range = document.createRange();
+      range.setStart(node, at);
+      range.setEnd(node, at + query.length);
+      ranges.push(range);
+      from = at + Math.max(1, query.length);
+    }
+  }
+  return ranges;
+}
+function scrollToFindRange(range) {
+  const rect = range.getBoundingClientRect(), view = scroll.getBoundingClientRect();
+  if (rect.bottom < view.top || rect.top > view.bottom) {
+    scroll.scrollTop += rect.top - view.top - view.height / 2 + rect.height / 2;
+  }
+}
+function applyChatFind(mode = 'keep') {
+  findRanges = collectChatFindRanges();
+  chatFindHighlight.clear();
+  chatFindCurrentHighlight.clear();
+  if (!findRanges.length) {
+    findIndex = -1;
+    chatFindCount.textContent = chatFindInput.value.trim() ? 'Keine Treffer' : '';
+    return;
+  }
+  if (mode === 'first') findIndex = 0;
+  else if (mode === 'next') findIndex = (findIndex + 1) % findRanges.length;
+  else if (mode === 'prev') findIndex = (findIndex - 1 + findRanges.length) % findRanges.length;
+  else findIndex = Math.min(Math.max(findIndex, 0), findRanges.length - 1);
+  for (const range of findRanges) chatFindHighlight.add(range);
+  chatFindCurrentHighlight.add(findRanges[findIndex].cloneRange());
+  chatFindCount.textContent = `${findIndex + 1} / ${findRanges.length}${findRanges.length === 500 ? '+' : ''}`;
+  if (mode !== 'keep') scrollToFindRange(findRanges[findIndex]);
+}
+function setChatFindOpen(open) {
+  chatFindBar.hidden = !open;
+  $('chat-find-toggle').setAttribute('aria-expanded', String(open));
+  if (open) {
+    applyChatFind('keep');
+    chatFindInput.focus();
+    chatFindInput.select();
+  } else {
+    clearChatFind();
+    chatFindInput.value = '';
+    $('chat-find-toggle').focus({ preventScroll: true });
+  }
+}
+$('chat-find-toggle').onclick = () => setChatFindOpen(chatFindBar.hidden);
+$('chat-find-close').onclick = () => setChatFindOpen(false);
+$('chat-find-prev').onclick = () => applyChatFind('prev');
+$('chat-find-next').onclick = () => applyChatFind('next');
+chatFindInput.oninput = () => applyChatFind('first');
+chatFindInput.onkeydown = event => {
+  if (event.key === 'Enter') { event.preventDefault(); applyChatFind(event.shiftKey ? 'prev' : 'next'); }
+  else if (event.key === 'Escape') { event.preventDefault(); setChatFindOpen(false); }
+};
+new MutationObserver(() => {
+  if (chatFindBar.hidden || !chatFindInput.value || findFrame !== undefined) return;
+  findFrame = requestAnimationFrame(() => { findFrame = undefined; applyChatFind('keep'); });
+}).observe(chat, { childList: true, subtree: true, characterData: true });
+async function runHeaderCommand(command) {
+  const savedText = draft.value, savedAttachments = attachments;
+  draft.value = command;
+  sync();
+  await sendPrompt();
+  if (!draft.value && savedText) {
+    draft.value = savedText;
+    attachments = savedAttachments;
+    renderAttachments();
+    queueDraftSave();
+    sync();
+  }
+}
+$('chat-more').onclick = event => {
+  const unavailable = locked || busy || sending || stopping || !ready || !activeChat;
+  const withAttachments = unavailable || attachments.length > 0;
+  showContextMenu(event, [
+    { label: 'Exportieren…', disabled: withAttachments, action: () => runHeaderCommand('/export') },
+    { label: 'Umbenennen…', disabled: unavailable, action: () => openChatRename({ id: activeChat, name: activeChatName }) },
+    { label: 'Duplizieren', disabled: withAttachments, action: () => runHeaderCommand('/clone') },
+  ], $('chat-more'));
+};
 function renderQueue({ steering = [], followUp = [] } = {}) {
   const list = $('pending-list');
   list.replaceChildren();
@@ -801,6 +922,7 @@ function apply(state) {
   if (state.cwd) void refreshChats();
   showStatus(busy ? 'Pi arbeitet …' : !ready ? 'Projekt auswählen' : activeChat ? 'Bereit' : 'Kein Chat geöffnet');
   if (state.cwd) {
+    refreshGitBranch();
     chatPosition.open(state);
     chatScroller.activate();
     const matching = pendingTranscript.filter(event => event.chatGeneration === displayedGeneration);
@@ -2201,7 +2323,7 @@ async function sendPrompt(queueMode) {
       busy = Boolean(response.busy ?? response.state?.busy);
       showStatus(busy ? 'Pi arbeitet …' : 'Bereit');
       if (response.text) notice(response.text);
-      if (response.authDialog) void openProviderDialog(response.authDialog);
+      if (response.authDialog) void openProviderPanel(response.authDialog);
       if (response.chatList) {
         setNavigation(true);
         if (!narrowWindow.matches) wideNavigationOpen = true;
@@ -2247,6 +2369,7 @@ function receiveEvent(event) {
         selectChatDraft(event);
       }
       ready = false;
+      $('git-branch').hidden = true;
       chatRead++;
       chatEntries = [];
       activeChat = activeChatName = chatListError = undefined;
@@ -2299,7 +2422,7 @@ function receiveEvent(event) {
       busy = false;
       collapseActivity();
       finishActiveSubagents(event.aborted ? 'aborted' : 'interrupted');
-      showStatus(event.aborted ? 'Gestoppt' : 'Bereit'); sync(); void refreshUsage(); void refreshChats();
+      showStatus(event.aborted ? 'Gestoppt' : 'Bereit'); sync(); void refreshUsage(); void refreshChats(); refreshGitBranch();
       break;
     case 'limits_updated': recordQuota(event.provider, event.report); void refreshUsage(); break;
     case 'session_info_changed': void refreshChats(); break;

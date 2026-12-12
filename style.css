@@ -191,7 +191,22 @@ main { min-height: 0; display: flex; flex-direction: column; }
 .top { min-height: 68px; border-bottom: 1px solid var(--line); display: flex; align-items: center; gap: 12px; padding: 10px clamp(14px, 4vw, 34px); }
 .icon-button { display: grid; place-items: center; flex: none; width: 34px; height: 34px; padding: 0; }
 .icon-button svg { width: 19px; height: 19px; }
-.project-head { min-width: 0; }
+.project-head { flex: 1; min-width: 0; }
+.top-actions { display: flex; flex: none; align-items: center; gap: 8px; margin-inline-start: auto; }
+.top-actions svg { width: 17px; height: 17px; }
+.git-branch {
+  max-width: 190px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
+  padding: 4px 9px; border: 1px solid var(--tint-line); border-radius: 999px;
+  background: var(--tint); color: var(--tint-text); font-size: 12px; font-weight: 650;
+}
+.chat-find {
+  display: flex; flex: none; align-items: center; gap: 8px;
+  padding: 8px clamp(14px, 4vw, 34px); border-bottom: 1px solid var(--line); background: var(--panel);
+}
+.chat-find label { display: flex; flex: 1; align-items: center; gap: 10px; min-width: 0; color: var(--muted); font-size: 13px; }
+.chat-find output { flex: none; min-width: 7ch; color: var(--muted); font-size: 12px; text-align: end; font-variant-numeric: tabular-nums; }
+::highlight(chat-find) { background: var(--tint-strong); color: var(--tint-text); }
+::highlight(chat-find-current) { background: var(--accent); color: var(--on-accent); }
 h1 { margin: 0; font-size: 19px; }
 .project-head h1 { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .instructions-button { display: flex; flex: none; align-items: center; align-self: flex-start; text-align: left; gap: 5px; padding: 3px 7px; font-size: 11px; font-weight: 650; border-radius: var(--control-radius, 7px); color: var(--tint-text); border-color: var(--tint-line); background: var(--tint); }
@@ -505,6 +520,9 @@ dialog .actions { margin-top: 12px; flex-wrap: wrap; }
   .compose .attachment img { height: 46px; width: 69px; }
 }
 @media (width <= 560px) {
+  .project-head .path { display: none; }
+  .git-branch { max-width: 92px; }
+  .chat-find label > span { display: none; }
   .footer-tools { gap: 5px; }
   .quota-used { display: grid; line-height: 1.2; }
   .footer-tools .picker-trigger { gap: 7px; padding-inline: 7px; }

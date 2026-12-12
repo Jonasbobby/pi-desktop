@@ -1,4 +1,5 @@
 const { app, BrowserWindow, clipboard, dialog, ipcMain, shell, Menu, nativeImage, net } = require('electron');
+const { execFile } = require('node:child_process');
 const fs = require('node:fs');
 const path = require('node:path');
 const { homedir } = require('node:os');
@@ -454,8 +455,21 @@ const runtimeUpdates = createRuntimeUpdates({
     };
   },
 });
+function gitBranch(directory) {
+  return new Promise(resolve => {
+    if (!directory || general) return resolve(null);
+    execFile('git', ['-C', directory, 'rev-parse', '--abbrev-ref', 'HEAD'], {
+      timeout: 3000, windowsHide: true, maxBuffer: 4096,
+    }, (error, stdout) => {
+      if (error) return resolve(null);
+      const branch = stdout.trim();
+      resolve(branch && branch !== 'HEAD' && !/[\r\n]/.test(branch) ? branch : null);
+    });
+  });
+}
 function handlers() {
   handle('close-window', () => { if (window && !window.isDestroyed()) window.close(); });
+  handle('git-branch', () => gitBranch(cwd));
   handle('pi-update-check', runtimeUpdates.check);
   handle('pi-update-install', runtimeUpdates.install);
   handle('copy-code', text => {

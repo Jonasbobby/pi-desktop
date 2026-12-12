@@ -29,6 +29,7 @@ contextBridge.exposeInMainWorld('pi', {
   'subagent-policy': async () => subagentPolicy,
   'subagent-policy-save': async policy => { subagentPolicy = policy; savedSubagentPolicies.push(policy); return policy; },
   'project-remove': async project => { removedProjects.push(project); return state.projects.filter(item => item !== project); },
+  'git-branch': async () => 'feature/demo',
   'set-model': async (provider, id) => ({
     model: availableModels.find(item => item.provider === provider && item.id === id), thinking: state.thinking
   }),
