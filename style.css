@@ -418,6 +418,8 @@ body:has(.settings-subpage[open]) #settings-dialog::backdrop { visibility: hidde
 .attachment { position: relative; }
 .attachment img { width: 92px; height: 66px; background: var(--base); }
 .attachment-remove { position: absolute; top: 3px; right: 3px; padding: 0 6px; background: var(--base); border-color: var(--line); }
+.attachment-error { margin: 0; color: var(--danger-text); font-size: 12px; overflow-wrap: anywhere; max-height: 3.2em; overflow-y: auto; }
+.attachment-error:not(:empty) { margin: 3px 4px 6px; }
 #attach { display: grid; place-items: center; width: 34px; height: 34px; margin-right: auto; padding: 0; color: var(--accent); font-size: 22px; line-height: 1; }
 .drop-hint { position: absolute; z-index: 2; inset: 3px; display: grid; place-items: center; border: 2px dashed var(--accent); border-radius: 12px; background: var(--tint); color: var(--tint-text); font-weight: 650; pointer-events: none; }
 .context-modes { display: flex; gap: 5px; margin: 0 0 8px; }

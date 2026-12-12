@@ -203,8 +203,79 @@ app.whenReady().then(async () => {
     enter('/session');
     return [blocked, testPrompts()];
   `), [true, ['Testentwurf erhalten', '/session']], 'only model-independent local commands remain usable');
+  assert.deepEqual(await inPage(`
+    const ask = (id, multiple = false) => {
+      emitTestEvent({ type: 'extension_ui_request', method: 'choice', id, multiple,
+        title: 'Bitte auswählen', options: ['A', 'B'] });
+      const form = $('chat').lastElementChild.querySelector('form');
+      return { form, option: form.querySelector('input'), custom: form.querySelector('textarea'), confirm: form.querySelector('.primary') };
+    };
+    const first = ask('focus');
+    first.option.click(); first.custom.focus();
+    first.custom.value = '  '; first.custom.dispatchEvent(new Event('input'));
+    const stillSelected = first.option.checked && !first.confirm.disabled;
+    first.confirm.click();
+    for (const multiple of [false, true]) {
+      const view = ask(multiple ? 'multiple' : 'custom', multiple);
+      view.option.click(); view.custom.value = '  Mein Text  '; view.custom.dispatchEvent(new Event('input'));
+      view.confirm.click();
+    }
+    return [stillSelected, testReplies()];
+  `), [true, [
+    { id: 'focus', answer: { indexes: [0], custom: '' } },
+    { id: 'custom', answer: { indexes: [], custom: 'Mein Text' } },
+    { id: 'multiple', answer: { indexes: [0], custom: 'Mein Text' } }
+  ]], 'only entering an actual custom answer changes the selected option');
+  assert.deepEqual(await inPage(`
+    testComposerState(true);
+    const draft = $('draft');
+    const key = (key, repeat = false) => draft.dispatchEvent(new KeyboardEvent('keydown', { key, repeat, bubbles: true, cancelable: true }));
+    const type = text => { draft.value = text; draft.dispatchEvent(new Event('input')); };
+    draft.focus();
+    type('/co'); key('ArrowDown'); key('Enter'); key('Enter', true);
+    const completed = draft.value;
+    const menuClosed = $('commands').hidden;
+    const before = testPrompts().length;
+    type('/session'); key('Enter');
+    return [completed, menuClosed, testPrompts().slice(before)];
+  `), ['/compact ', true, ['/session']], 'Enter accepts explicit navigation but sends a complete typed command once');
+  assert.deepEqual(await inPage(`
+    testComposerState(false);
+    $('scroll').scrollTop = 90;
+    const before = $('scroll').scrollTop;
+    const files = new DataTransfer();
+    files.items.add(new File(['fixture'], 'not-an-image.txt', { type: 'text/plain' }));
+    document.querySelector('main').dispatchEvent(new DragEvent('drop', { dataTransfer: files, bubbles: true, cancelable: true }));
+    const alert = $('attachment-error'), rect = alert.getBoundingClientRect();
+    return [alert.closest('form').id, alert.textContent, rect.top >= 0 && rect.bottom <= innerHeight,
+      $('scroll').scrollTop === before, !$('chat').querySelector('.notice.error')];
+  `), ['compose', 'Nur PNG, JPEG oder WebP bis 5 MB sind erlaubt.', true, true, true],
+  'invalid attachment is explained at the composer even when the reader has scrolled up');
+  assert.deepEqual(await inPage(`
+    return (async () => {
+      const canvas = document.createElement('canvas');
+      canvas.width = canvas.height = 1;
+      const png = await new Promise(resolve => canvas.toBlob(resolve));
+      const files = new DataTransfer();
+      files.items.add(new File([png], 'fixture.png', { type: 'image/png' }));
+      const loaded = new Promise(resolve => {
+        const observer = new MutationObserver(() => { observer.disconnect(); resolve(); });
+        observer.observe($('attachments'), { childList: true });
+      });
+      $('image-files').files = files.files;
+      $('image-files').dispatchEvent(new Event('change'));
+      await loaded;
+      const cleared = !$('attachment-error').textContent;
+      const before = testPrompts().length;
+      $('send').click();
+      const rejection = $('attachment-error').textContent;
+      const retained = $('attachments').childElementCount;
+      $('attachments').querySelector('button').click();
+      return [cleared, rejection, retained, !$('attachment-error').textContent, testPrompts().length === before];
+    })();
+  `), [true, 'Das aktive Modell unterstützt keine Bilder. Wähle ein bildfähiges Modell.', 1, true, true]);
   assert.deepEqual(pageErrors, []);
-  console.log('Responsive layout and model availability smoke test passed');
+  console.log('Responsive layout, model availability and composer smoke test passed');
   app.exit(0);
 }).catch(error => {
   console.error(error);

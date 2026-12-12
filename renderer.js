@@ -2,7 +2,7 @@ const $ = id => document.getElementById(id);
 const chat = $('chat'), scroll = $('scroll'), draft = $('draft'), ask = $('ask');
 const api = window.pi, commandMenu = $('commands');
 let cwd, general = false, ready = false, busy = false, locked = false, projects = [], partial, frame, activeQuestion;
-let models = [], currentModel, activeThinking, commands = [], suggestions = [], selectedCommand = 0;
+let models = [], currentModel, activeThinking, commands = [], suggestions = [], selectedCommand = 0, commandNavigated = false;
 const hiddenModelsKey = 'pi-desktop-hidden-models';
 const modelKey = model => JSON.stringify([model.provider, model.id]);
 let hiddenModels = new Set();
@@ -246,7 +246,7 @@ function sync() {
   modelPicker.disable(!ready || unavailable || !models.length);
   thinkingPicker.disable(!ready || unavailable || !currentModel || (activeThinking?.levels.length ?? 0) <= 1);
   draft.disabled = ready && !activeChat;
-  $('attach').disabled = draft.disabled || locked || sending || loadingImages || attachments.length >= 4;
+  $('attach').disabled = !canReadScreenshots() || attachments.length >= 4;
   const canSend = currentModel || (!busy && !attachments.length && isLocalCommand(promptCommand(draft.value)));
   sendButton.disabled = !ready || !activeChat || !canSend || locked || sending || stopping || loadingImages || (!draft.value.trim() && !attachments.length);
   renderStatus();
@@ -323,6 +323,7 @@ function updateCommands() {
   suggestions = matches.sort((a, b) => rank(a) - rank(b));
   if (!suggestions.length) return hideCommands();
   selectedCommand = 0;
+  commandNavigated = false;
   commandMenu.replaceChildren(...suggestions.map((command, index) => {
     const item = mk('li');
     item.id = `command-${index}`;
@@ -451,6 +452,7 @@ $('chat-delete').onclick = () => withChatActions(async id => {
 function selectChatDraft(project, sessionId) {
   const next = sessionId ? JSON.stringify([project, sessionId]) : undefined;
   if (next === draftKey) return;
+  setAttachmentError();
   if (draftKey) {
     if (draft.value || attachments.length) drafts.set(draftKey, { text: draft.value, attachments });
     else drafts.delete(draftKey);
@@ -881,7 +883,10 @@ function showChoice(event) {
     confirm.disabled = !indexes.length && !custom;
   };
   form.onchange = updateConfirm;
-  ownText.onfocus = ownText.oninput = () => { ownChoice.checked = true; updateConfirm(); };
+  ownText.oninput = () => {
+    if (ownText.value.trim()) ownChoice.checked = true;
+    updateConfirm();
+  };
   form.onsubmit = submit => {
     submit.preventDefault();
     const answer = selected();
@@ -1521,15 +1526,16 @@ draft.onkeydown = event => {
       event.preventDefault();
       const step = event.key === 'ArrowDown' ? 1 : -1;
       selectedCommand = (selectedCommand + step + suggestions.length) % suggestions.length;
+      commandNavigated = true;
       markCommand();
       return;
     }
-    if (event.key === 'Tab' || event.key === 'Escape') {
+    if (event.key === 'Tab' || (event.key === 'Enter' && commandNavigated)) {
       event.preventDefault();
-      if (event.key === 'Tab') acceptCommand(selectedCommand);
-      else { hideCommands(); sync(); }
+      if (!event.repeat) acceptCommand(selectedCommand);
       return;
     }
+    if (event.key === 'Escape') { event.preventDefault(); hideCommands(); sync(); return; }
   }
   if (event.key === 'Escape' && !queueChoice.hidden) { event.preventDefault(); setFooterPanel(); return; }
   if (event.key !== 'Enter' || event.altKey) return;
@@ -1553,6 +1559,8 @@ function imagePreview(image) {
   img.src = `data:${image.mimeType};base64,${image.data}`;
   return img;
 }
+function setAttachmentError(message = '') { $('attachment-error').textContent = message; }
+function canReadScreenshots() { return !draft.disabled && !locked && !sending && !loadingImages; }
 function renderAttachments() {
   const strip = $('attachments');
   strip.replaceChildren();
@@ -1561,7 +1569,7 @@ function renderAttachments() {
     const remove = mk('button', 'attachment-remove', '×');
     remove.type = 'button';
     remove.setAttribute('aria-label', `${attachment.name} entfernen`);
-    remove.onclick = () => { attachments.splice(index, 1); renderAttachments(); sync(); };
+    remove.onclick = () => { attachments.splice(index, 1); setAttachmentError(); renderAttachments(); sync(); };
     item.append(imagePreview(attachment), remove);
     item.title = attachment.name;
     strip.append(item);
@@ -1569,17 +1577,19 @@ function renderAttachments() {
   strip.hidden = !attachments.length;
 }
 async function addScreenshots(files) {
-  if (draft.disabled || loadingImages || sending || locked) return;
+  if (!files.length || !canReadScreenshots()) return;
   const project = cwd, startingDraft = draftKey;
   const sameDraft = () => project === cwd && startingDraft === draftKey;
+  let error;
+  setAttachmentError();
   loadingImages = true;
   sync();
   try {
     for (const file of files) {
       if (!sameDraft()) break;
-      if (attachments.length >= 4) { notice('Pro Nachricht passen bis zu vier Screenshots.', true); break; }
+      if (attachments.length >= 4) { error = 'Pro Nachricht passen bis zu vier Screenshots.'; break; }
       if (!imageTypes.includes(file.type) || !file.size || file.size > 5 * 1024 * 1024) {
-        notice('Nur PNG, JPEG oder WebP bis 5 MB sind erlaubt.', true);
+        error = 'Nur PNG, JPEG oder WebP bis 5 MB sind erlaubt.';
         continue;
       }
       const data = await new Promise((resolve, reject) => {
@@ -1590,8 +1600,13 @@ async function addScreenshots(files) {
       });
       if (sameDraft()) attachments.push({ name: file.name || 'Screenshot', mimeType: file.type, data });
     }
-  } catch { notice('Der Screenshot konnte nicht gelesen werden.', true); }
-  finally { loadingImages = false; renderAttachments(); sync(); }
+  } catch { error = 'Der Screenshot konnte nicht gelesen werden.'; }
+  finally {
+    if (sameDraft()) setAttachmentError(error);
+    loadingImages = false;
+    renderAttachments();
+    sync();
+  }
 }
 $('attach').onclick = () => $('image-files').click();
 $('image-files').onchange = event => {
@@ -1611,13 +1626,14 @@ dropArea.addEventListener('dragenter', event => {
   if (!fileDrag(event)) return;
   event.preventDefault();
   dragDepth++;
-  dropHint.hidden = $('attach').disabled;
+  dropHint.hidden = !canReadScreenshots();
 });
 dropArea.addEventListener('dragover', event => {
   if (!fileDrag(event)) return;
   event.preventDefault();
-  event.dataTransfer.dropEffect = $('attach').disabled ? 'none' : 'copy';
-  dropHint.hidden = $('attach').disabled;
+  const allowed = canReadScreenshots();
+  event.dataTransfer.dropEffect = allowed ? 'copy' : 'none';
+  dropHint.hidden = !allowed;
 });
 dropArea.addEventListener('dragleave', () => {
   if (dragDepth > 0) dragDepth--;
@@ -1627,7 +1643,7 @@ dropArea.addEventListener('drop', event => {
   if (!fileDrag(event)) return;
   event.preventDefault();
   endImageDrag();
-  if (!$('attach').disabled) { void addScreenshots([...event.dataTransfer.files]); draft.focus(); }
+  if (canReadScreenshots()) { void addScreenshots([...event.dataTransfer.files]); draft.focus({ preventScroll: true }); }
 });
 // File drops elsewhere in the window must not navigate away from the app.
 window.addEventListener('dragover', event => { if (fileDrag(event)) event.preventDefault(); });
@@ -1710,8 +1726,8 @@ async function sendPrompt(queueMode) {
   const text = draft.value, images = attachments;
   const message = text.trim() ? text : 'Schau dir den angehängten Screenshot an.';
   const source = promptCommand(message)?.source;
-  if (images.length && ['desktop', 'extension'].includes(source)) return notice('Befehle können nicht zusammen mit Screenshots ausgeführt werden.', true);
-  if (images.length && currentModel?.supportsImages === false) return notice('Das aktive Modell unterstützt keine Bilder. Wähle ein bildfähiges Modell.', true);
+  if (images.length && ['desktop', 'extension'].includes(source)) return setAttachmentError('Befehle können nicht zusammen mit Screenshots ausgeführt werden.');
+  if (images.length && currentModel?.supportsImages === false) return setAttachmentError('Das aktive Modell unterstützt keine Bilder. Wähle ein bildfähiges Modell.');
   if ((busy || queueMode) && ['desktop', 'extension'].includes(source)) {
     if (!queueChoice.hidden) setFooterPanel(undefined, draft);
     return notice('Diesen Befehl erst ausführen, wenn Pi wieder bereit ist.');
@@ -1722,6 +1738,7 @@ async function sendPrompt(queueMode) {
     return;
   }
   setFooterPanel();
+  setAttachmentError();
   draft.value = '';
   attachments = [];
   renderAttachments();
@@ -1768,7 +1785,8 @@ async function sendPrompt(queueMode) {
     if (recovered.length <= draft.maxLength) draft.value = recovered;
     else notice(`Nicht gesendet: ${message}`, true);
     showStatus(busy ? 'Pi arbeitet …' : ready ? 'Bereit' : 'Verbindung getrennt');
-    notice(error.message, true);
+    if (images.length) setAttachmentError(error.message);
+    else notice(error.message, true);
   } finally { sending = false; sync(); }
 }
 $('compose').onsubmit = event => { event.preventDefault(); void sendPrompt(); };
