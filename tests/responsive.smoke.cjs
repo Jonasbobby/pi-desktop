@@ -1,0 +1,134 @@
+// Run with npm run test:responsive. Pi is simulated; no provider or personal profile is used.
+const assert = require('node:assert/strict');
+const { mkdtempSync, rmSync } = require('node:fs');
+const { tmpdir } = require('node:os');
+const { join } = require('node:path');
+const { app, BrowserWindow } = require('electron');
+
+const profile = mkdtempSync(join(tmpdir(), 'pi-desktop-responsive-'));
+app.setPath('userData', profile);
+app.on('quit', () => {
+  try { rmSync(profile, { recursive: true }); } catch { /* Windows may still hold Chromium files open. */ }
+});
+const deadline = setTimeout(() => { console.error('Responsive test timed out'); app.exit(1); }, 20000);
+const sizes = [[1180, 800], [900, 630], [760, 530], [650, 500]];
+
+app.whenReady().then(async () => {
+  const window = new BrowserWindow({ show: false, useContentSize: true, width: 1180, height: 800, webPreferences: {
+    preload: join(__dirname, 'responsive-fixture.cjs'),
+    partition: 'responsive-smoke', sandbox: true, contextIsolation: true, backgroundThrottling: false
+  } });
+  const { webContents } = window;
+  const pageErrors = [];
+  webContents.on('console-message', ({ level, message }) => { if (level === 'error') pageErrors.push(message); });
+  await window.loadFile(join(__dirname, '..', 'index.html'));
+  const run = script => webContents.executeJavaScript(script);
+  await run(`new Promise(resolve => {
+    function wait() { if (document.querySelectorAll('.chat-row').length && document.querySelector('#chat article')) resolve(); else requestAnimationFrame(wait); }
+    wait();
+  })`);
+  const layout = () => run(`(() => {
+    const rect = selector => document.querySelector(selector).getBoundingClientRect();
+    const visible = selector => {
+      const { x, y, width, height } = rect(selector);
+      return width > 0 && height > 0 && x >= 0 && y >= 0 && x + width <= innerWidth && y + height <= innerHeight;
+    };
+    return { width: innerWidth, height: innerHeight, chat: rect('#scroll').height,
+      chatList: rect('#chat-list').height, model: rect('#model .picker-value').width,
+      controls: ['#draft', '#send', '#model .picker-trigger', '#usage-open'].every(visible),
+      stop: visible('#stop'), queueChoice: visible('#queue-choice') };
+  })()`);
+  async function waitForViewport(width, height) {
+    for (let attempt = 0; attempt < 100; attempt++) {
+      const metrics = await layout();
+      if (Math.abs(metrics.width - width) <= 2 && Math.abs(metrics.height - height) <= 2) return metrics;
+      await new Promise(resolve => setTimeout(resolve, 25));
+    }
+    const actual = await layout();
+    assert.fail(`expected ${width} × ${height}, got ${actual.width} × ${actual.height}`);
+  }
+  async function measure(busy) {
+    for (const [width, height] of sizes) {
+      window.setContentSize(width, height);
+      const metrics = await waitForViewport(width, height);
+      assert.ok(metrics.chat >= 120 && metrics.model >= 60 && metrics.controls, JSON.stringify(metrics));
+      assert.equal(metrics.stop, busy);
+      assert.equal(metrics.queueChoice, busy);
+      console.log(`${metrics.width} × ${metrics.height} ${busy ? 'busy' : 'idle'}: ${Math.round(metrics.chat)} px chat`);
+    }
+  }
+  assert.equal(await run(`(() => {
+    const navigation = document.querySelector('#navigation'), toggle = document.querySelector('#navigation-toggle');
+    const initiallyOpen = !navigation.hidden;
+    toggle.click();
+    const collapsed = navigation.hidden;
+    toggle.click();
+    return initiallyOpen && collapsed && !navigation.hidden;
+  })()`), true, 'wide navigation can be toggled');
+  await measure(false);
+  await run(`{
+    emitTestEvent({ type: 'agent_start' });
+    for (const id of ['one', 'two']) emitTestEvent({ type: 'tool_execution_start', toolCallId: id,
+      toolName: 'desktop_subagent', args: { role: 'scout', summary: 'Projekt erkunden', task: 'Fixture' } });
+    emitTestEvent({ type: 'queue_update', steering: ['Zuerst'], followUp: ['Später'] });
+    document.querySelector('#draft').value = 'Testentwurf';
+    document.querySelector('#draft').dispatchEvent(new Event('input'));
+    document.querySelector('#send').click();
+  }`);
+  await measure(true);
+  const { chat } = await layout();
+  const inPage = script => run(`(() => {
+    const $ = id => document.getElementById(id);
+    const escape = id => $(id).dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    ${script}
+  })()`);
+  assert.deepEqual(await inPage(`
+    escape('queue-later');
+    const queueClosed = $('queue-choice').hidden && document.activeElement === $('draft');
+    $('activity-toggle').click();
+    return [queueClosed, $('activity-label').textContent, $('activity-panel').hidden,
+      $('active-subagent-list').childElementCount, $('pending-list').childElementCount];
+  `), [true, '2 Subagenten aktiv · 2 Nachrichten warten', false, 2, 2]);
+  assert.equal((await layout()).chat, chat, 'opening details must not resize the chat');
+  assert.deepEqual(await inPage(`
+    $('active-subagent-list').querySelector('button').click();
+    return [$('activity-panel').hidden, document.activeElement.tagName, document.activeElement.parentElement.open];
+  `), [true, 'SUMMARY', true]);
+  assert.deepEqual(await inPage(`
+    $('navigation-toggle').click();
+    return [$('navigation').hidden, document.activeElement.id, $('navigation-toggle').getAttribute('aria-expanded')];
+  `), [false, 'navigation', 'true']);
+  const navigationOpen = await layout();
+  assert.equal(navigationOpen.chat, chat, 'narrow navigation must not resize the chat');
+  assert.ok(navigationOpen.chatList >= 100, 'navigation has room for multiple chats');
+  assert.deepEqual(await inPage(`
+    escape('navigation');
+    return [$('navigation').hidden, document.activeElement.id];
+  `), [true, 'navigation-toggle']);
+  assert.deepEqual(await inPage(`
+    $('activity-toggle').click();
+    $('scroll').scrollTop = 90;
+    const before = $('scroll').scrollTop;
+    emitTestEvent({ type: 'tool_execution_end', toolCallId: 'one', toolName: 'desktop_subagent', result: { content: [] } });
+    return [$('scroll').scrollTop === before, $('activity-label').textContent, !$('activity-panel').hidden];
+  `), [true, '1 Subagent aktiv · 2 Nachrichten warten', true]);
+  assert.equal(await inPage(`
+    $('draft').value = 'Zeile\\n'.repeat(100);
+    $('draft').dispatchEvent(new Event('input'));
+    return $('draft').scrollHeight > $('draft').clientHeight;
+  `), true, 'long draft scrolls internally');
+  webContents.setZoomFactor(1.25);
+  await waitForViewport(520, 400);
+  for (const theme of ['purple', 'terminal', 'handheld', 'studio', 'orbital', 'editorial']) {
+    await inPage(`document.querySelector('.theme-option[value=${theme}]').click(); $('send').click();`);
+    const metrics = await layout();
+    assert.ok(metrics.chat >= 120 && metrics.model >= 60 && metrics.controls && metrics.stop && metrics.queueChoice,
+      `${theme} at 125% zoom: ${JSON.stringify(metrics)}`);
+  }
+  assert.deepEqual(pageErrors, []);
+  console.log('Responsive layout smoke test passed');
+  app.exit(0);
+}).catch(error => {
+  console.error(error);
+  app.exit(1);
+}).finally(() => clearTimeout(deadline));

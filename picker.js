@@ -123,7 +123,7 @@ function createPicker(root, { label, placeholder, emptyBrowse = 'Keine Treffer',
       selected = id;
       const item = items.find(row => row.id === id) || fallback;
       value.textContent = item?.selectedLabel ?? item?.label ?? label;
-      trigger.title = item?.detail || '';
+      trigger.title = item?.detail || item?.selectedLabel || item?.label || label;
       trigger.setAttribute('aria-label', item?.label ? `${label}: ${item.label}` : label);
       if (!panel.hidden) renderOptions(true);
     },

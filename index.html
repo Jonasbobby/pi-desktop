@@ -20,7 +20,7 @@
 </head>
 <body>
   <span id="icon-palette" hidden></span>
-  <aside class="sidebar" aria-label="Projekte">
+  <aside id="navigation" class="sidebar" aria-label="Projekte und Chats" tabindex="-1" hidden>
     <div class="brand"><div class="logo" aria-hidden="true">π</div><div>Pi Desktop <small>CODE-ASSISTENT</small></div></div>
     <button id="open" class="project-open" type="button">＋ Projekt öffnen</button>
     <button id="context-open" class="instructions-button" type="button" aria-haspopup="dialog" title="Projektanweisungen (AGENTS.md)" disabled>
@@ -45,6 +45,9 @@
   </aside>
   <main>
     <header class="top">
+      <button id="navigation-toggle" class="secondary icon-button" type="button" aria-controls="navigation" aria-expanded="false" aria-label="Navigation einblenden" title="Navigation einblenden">
+        <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 6h16M4 12h16M4 18h16"/></svg>
+      </button>
       <div class="project-head">
         <h1 id="title">Arbeitsbereich</h1>
         <div id="path" class="path">Kein Projekt geöffnet</div>
@@ -70,26 +73,33 @@
       </div>
     </section>
     <footer>
-      <section id="active-subagents" class="active-subagents" aria-labelledby="active-subagents-title" hidden>
-        <h2 id="active-subagents-title">Aktive Subagenten</h2>
-        <ul id="active-subagent-list"></ul>
-      </section>
-      <section id="pending" class="pending" aria-labelledby="pending-title" hidden>
-        <h2 id="pending-title">Warteschlange</h2><ol id="pending-list"></ol>
-      </section>
-      <form id="compose" class="compose">
-        <ul id="commands" class="commands" role="listbox" aria-label="Pi-Befehle" hidden></ul>
-        <span class="composer-marker" aria-hidden="true">&gt;</span>
-        <textarea id="draft" aria-label="Nachricht" aria-keyshortcuts="Enter Control+Enter" aria-autocomplete="list" aria-controls="commands" placeholder="Nachricht an Pi …" rows="2" maxlength="200000"></textarea>
-        <div id="queue-choice" class="queue-choice" role="group" aria-label="Warteschlangenmodus" hidden>
+      <div class="activity-bar">
+        <button id="activity-toggle" class="secondary" type="button" aria-controls="activity-panel" aria-expanded="false" hidden>
+          <span id="activity-label"></span><span class="picker-chevron" aria-hidden="true"></span>
+        </button>
+        <div id="activity-panel" class="footer-panel" hidden>
+          <section id="active-subagents" class="active-subagents" aria-labelledby="active-subagents-title" hidden>
+            <h2 id="active-subagents-title">Aktive Subagenten</h2>
+            <ul id="active-subagent-list"></ul>
+          </section>
+          <section id="pending" class="pending" aria-labelledby="pending-title" hidden>
+            <h2 id="pending-title">Warteschlange</h2><ol id="pending-list"></ol>
+          </section>
+        </div>
+        <div id="queue-choice" class="footer-panel queue-choice" role="group" aria-label="Warteschlangenmodus" hidden>
           <button id="queue-later" type="button" class="secondary">Hinten anstellen</button>
           <button id="queue-next" type="button" class="secondary">Als Nächstes bearbeiten</button>
           <button id="queue-cancel" type="button">Abbrechen</button>
         </div>
+      </div>
+      <form id="compose" class="compose">
+        <ul id="commands" class="commands" role="listbox" aria-label="Pi-Befehle" hidden></ul>
+        <span class="composer-marker" aria-hidden="true">&gt;</span>
+        <textarea id="draft" aria-label="Nachricht" aria-keyshortcuts="Enter Control+Enter" aria-autocomplete="list" aria-controls="commands" placeholder="Nachricht an Pi …" rows="2" maxlength="200000"></textarea>
         <div id="attachments" class="attachments" aria-label="Anhänge" hidden></div>
         <input id="image-files" type="file" accept="image/png,image/jpeg,image/webp" multiple hidden>
         <div id="drop-hint" class="drop-hint" hidden>Screenshot hier ablegen</div>
-        <div class="compose-bottom"><button id="attach" type="button" class="secondary" aria-label="Screenshot anhängen" title="Screenshot anhängen (auch mit Strg+V)">+</button><button id="stop" type="button" class="secondary" hidden>Stoppen</button><button id="send" class="primary" disabled>Senden <span aria-hidden="true">↑</span></button></div>
+        <div class="compose-bottom"><button id="attach" type="button" class="secondary" aria-label="Screenshot anhängen" title="Screenshot anhängen (auch mit Strg+V)">+</button><button id="stop" type="button" class="secondary" hidden>Stoppen</button><button id="send" class="primary" aria-controls="queue-choice" aria-expanded="false" disabled>Senden <span aria-hidden="true">↑</span></button></div>
       </form>
       <div class="footer-row"><span id="status" role="status">Projekt auswählen</span><div class="footer-tools"><span id="quota-used" class="quota-used" title="Kein Kontingent gemeldet" aria-label="Kein Kontingent gemeldet">– %</span><button id="usage-open" type="button" class="secondary" aria-haspopup="dialog" disabled>Nutzung</button><div id="thinking" class="picker picker-up"></div><div id="model" class="picker picker-up"></div></div></div>
     </footer>

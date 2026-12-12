@@ -2,7 +2,7 @@
   "name": "pi-desktop",
   "productName": "Pi Desktop",
   "description": "A Windows desktop interface for a managed Pi installation.",
-  "version": "1.17.0",
+  "version": "1.18.0",
   "private": true,
   "license": "PolyForm-Noncommercial-1.0.0",
   "main": "main.cjs",
@@ -10,6 +10,7 @@
     "start": "electron .",
     "setup": "node setup.cjs",
     "test": "node --test rpc.test.cjs artifact-chart.test.cjs pi-update.test.cjs",
+    "test:responsive": "electron tests/responsive.smoke.cjs",
     "dist:win": "node setup.cjs --icon-only && electron-builder --win --x64 --publish never"
   },
   "dependencies": {

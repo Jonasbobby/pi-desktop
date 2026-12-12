@@ -17,7 +17,9 @@ const imageTypes = ['image/png', 'image/jpeg', 'image/webp'];
 const chatSearch = $('chat-search'), renameDialog = $('chat-rename');
 let chatEntries = [], activeChat, activeChatName, chatRead = 0, chatLoaded = false, chatListError, renameTarget, draftKey;
 const tools = new Map(), liveDetails = new Set(), choices = new Map(), questions = [], drafts = new Map();
-const queueChoice = $('queue-choice'), contextDialog = $('context'), contextSelect = $('context-file'), contextText = $('context-content');
+const navigation = $('navigation'), navigationToggle = $('navigation-toggle'), narrowWindow = matchMedia('(width <= 820px)');
+const activityToggle = $('activity-toggle'), activityPanel = $('activity-panel'), queueChoice = $('queue-choice'), sendButton = $('send');
+const contextDialog = $('context'), contextSelect = $('context-file'), contextText = $('context-content');
 let contextEntries = [], contextFile, contextDraft, contextLoading = false;
 const contextTemplate = '# Projektanweisungen\n\n## Projektregeln\n<!-- Welche Konventionen und Grenzen gelten für Änderungen? -->\n\n## Tests und Prüfungen\n<!-- Welche Befehle sollen nach Änderungen ausgeführt werden? -->\n';
 const nameOf = path => path.split(/[\\/]/).filter(Boolean).at(-1) || path;
@@ -166,6 +168,49 @@ function notice(text, error = false) {
   stick();
 }
 function showStatus(text) { $('status').textContent = text; }
+function setNavigation(open, focus = false) {
+  const hadFocus = navigation.contains(document.activeElement);
+  navigation.hidden = !open;
+  navigationToggle.setAttribute('aria-expanded', String(open));
+  navigationToggle.title = open ? 'Navigation ausblenden' : 'Navigation einblenden';
+  navigationToggle.setAttribute('aria-label', navigationToggle.title);
+  if (!open && (focus || hadFocus)) navigationToggle.focus({ preventScroll: true });
+  if (open && focus) navigation.focus({ preventScroll: true });
+}
+let wideNavigationOpen = true;
+setNavigation(!narrowWindow.matches);
+narrowWindow.addEventListener('change', () => setNavigation(!narrowWindow.matches && wideNavigationOpen));
+navigationToggle.onclick = () => {
+  const open = navigation.hidden;
+  if (!narrowWindow.matches) wideNavigationOpen = open;
+  setNavigation(open, narrowWindow.matches);
+};
+function setFooterPanel(panel, focusTarget) {
+  for (const [view, trigger] of [[activityPanel, activityToggle], [queueChoice, sendButton]]) {
+    view.hidden = view !== panel;
+    trigger.setAttribute('aria-expanded', String(view === panel));
+  }
+  focusTarget?.focus({ preventScroll: true });
+}
+activityToggle.onclick = () => {
+  hideCommands();
+  setFooterPanel(activityPanel.hidden ? activityPanel : undefined);
+};
+document.addEventListener('pointerdown', event => {
+  if (narrowWindow.matches && !navigation.hidden && !navigation.contains(event.target) && !navigationToggle.contains(event.target)) setNavigation(false);
+  if ((!activityPanel.hidden && !activityPanel.contains(event.target) && !activityToggle.contains(event.target))
+      || (!queueChoice.hidden && !queueChoice.contains(event.target) && !sendButton.contains(event.target))) setFooterPanel();
+});
+document.addEventListener('keydown', event => {
+  if (event.key !== 'Escape' || event.defaultPrevented || document.querySelector('dialog[open]')) return;
+  if (!activityPanel.hidden) {
+    event.preventDefault();
+    setFooterPanel(undefined, activityToggle);
+  } else if (narrowWindow.matches && !navigation.hidden) {
+    event.preventDefault();
+    setNavigation(false, true);
+  }
+});
 function sync() {
   const unavailable = locked || busy || sending || stopping;
   $('open').disabled = unavailable;
@@ -182,10 +227,10 @@ function sync() {
   thinkingPicker.disable(!ready || unavailable || !currentModel || (activeThinking?.levels.length ?? 0) <= 1);
   draft.disabled = ready && !activeChat;
   $('attach').disabled = draft.disabled || locked || sending || loadingImages || attachments.length >= 4;
-  $('send').disabled = !ready || !activeChat || locked || sending || stopping || loadingImages || (!draft.value.trim() && !attachments.length);
+  sendButton.disabled = !ready || !activeChat || locked || sending || stopping || loadingImages || (!draft.value.trim() && !attachments.length);
   $('stop').hidden = !busy;
   $('stop').disabled = stopping;
-  if ($('send').disabled) queueChoice.hidden = true;
+  if (sendButton.disabled && !queueChoice.hidden) setFooterPanel();
 }
 function renderModels() {
   const index = models.findIndex(item => item.provider === currentModel?.provider && item.id === currentModel?.id);
@@ -255,7 +300,7 @@ function listProjects() {
   generalButton.type = 'button';
   generalButton.append(mk('span', '', 'Allgemein'), mk('span', '', 'Chats ohne Projektordner'));
   if (general && ready) generalButton.setAttribute('aria-current', 'true');
-  generalButton.onclick = () => runChange(() => api.general());
+  generalButton.onclick = () => runChange(() => api.general(), true);
   $('projects').replaceChildren(generalButton);
   for (const project of projects) {
     const button = mk('button', 'project');
@@ -263,7 +308,7 @@ function listProjects() {
     button.title = project;
     if (!general && project === cwd && ready) button.setAttribute('aria-current', 'true');
     button.append(mk('span', '', nameOf(project)), mk('span', '', project));
-    button.onclick = () => runChange(() => api.recent(project));
+    button.onclick = () => runChange(() => api.recent(project), true);
     $('projects').append(button);
   }
   sync();
@@ -282,7 +327,7 @@ function renderChats() {
     select.type = 'button';
     select.title = [title, item.preview && item.preview !== title ? item.preview : ''].filter(Boolean).join('\n');
     if (item.id === activeChat) select.setAttribute('aria-current', 'true');
-    select.onclick = () => { if (item.id !== activeChat) runChange(() => api['chat-open'](item.id)); };
+    select.onclick = () => { if (item.id !== activeChat) runChange(() => api['chat-open'](item.id), true); };
     select.append(mk('span', 'chat-title', title));
     const date = Number.isFinite(item.updated) ? new Date(item.updated).toLocaleDateString('de-DE') : 'Noch nicht gespeichert';
     select.append(mk('span', 'chat-preview', item.name && item.preview ? `${date} · ${item.preview}` : date));
@@ -396,7 +441,7 @@ function renderQueue({ steering = [], followUp = [] } = {}) {
       list.append(item);
     }
   }
-  $('pending').hidden = !list.childElementCount;
+  syncActivity();
 }
 function collapseActivity() {
   for (const item of liveDetails) item.open = false;
@@ -408,7 +453,6 @@ function resetChat() {
   tools.clear();
   activeSubagents.clear();
   subagentList.replaceChildren();
-  syncSubagentList();
   liveDetails.clear();
   renderQueue();
   partial = undefined;
@@ -441,11 +485,15 @@ function apply(state) {
   if (state.cwd) void refreshChats();
   showStatus(busy ? 'Pi arbeitet …' : !ready ? 'Projekt auswählen' : activeChat ? 'Bereit' : 'Kein Chat geöffnet');
 }
-async function runChange(action) {
+async function runChange(action, fromNavigation = false) {
   if (busy || locked || sending || stopping) return;
   locked = true;
   sync();
-  try { apply(await action()); }
+  try {
+    const state = await action();
+    apply(state);
+    if (fromNavigation && state?.cwd && narrowWindow.matches && !navigation.hidden) setNavigation(false, true);
+  }
   catch (error) { notice(error.message, true); }
   finally { locked = false; if (!ready) showStatus('Projekt auswählen'); sync(); }
 }
@@ -501,7 +549,21 @@ function compactSubagentSummary(value) {
   // Paths, file extensions and command syntax never appear in the compact label.
   return label.length <= 56 && /^[\p{L}\p{M}\p{N}]+(?:[ -][\p{L}\p{M}\p{N}]+)*$/u.test(label) ? label : '';
 }
-function syncSubagentList() { $('active-subagents').hidden = !activeSubagents.size; }
+function syncActivity() {
+  const agents = activeSubagents.size, queued = $('pending-list').childElementCount;
+  $('active-subagents').hidden = !agents;
+  $('pending').hidden = !queued;
+  const labels = [];
+  if (agents) labels.push(`${agents} ${agents === 1 ? 'Subagent' : 'Subagenten'} aktiv`);
+  if (queued) labels.push(`${queued} ${queued === 1 ? 'Nachricht wartet' : 'Nachrichten warten'}`);
+  $('activity-label').textContent = labels.join(' · ');
+  if (!labels.length) {
+    const hadFocus = activityPanel.contains(document.activeElement) || document.activeElement === activityToggle;
+    if (!activityPanel.hidden) setFooterPanel();
+    if (hadFocus) (draft.disabled ? scroll : draft).focus({ preventScroll: true });
+  }
+  activityToggle.hidden = !labels.length;
+}
 function renderSubagentCard(agent) {
   const active = activeSubagents.has(agent);
   const catalogName = models.find(model => model.provider === agent.provider && model.id === agent.modelId)?.name;
@@ -541,6 +603,7 @@ function startSubagentCard(args, live) {
     const listRole = mk('strong'), listMeta = mk('span', 'subagent-meta'), listTask = mk('span', 'subagent-task');
     button.append(listRole, listMeta, listTask);
     button.onclick = () => {
+      setFooterPanel();
       more.open = true;
       card.scrollIntoView({ block: 'start' });
       disclosure.focus({ preventScroll: true });
@@ -549,7 +612,7 @@ function startSubagentCard(args, live) {
     subagentList.append(listItem);
     Object.assign(agent, { listItem, listRole, listMeta, listTask });
     activeSubagents.add(agent);
-    syncSubagentList();
+    syncActivity();
   }
   renderSubagentCard(agent);
   add(card);
@@ -573,11 +636,12 @@ function updateSubagentCard(agent, details, content, phase) {
 }
 function finishSubagentCard(agent, phase) {
   activeSubagents.delete(agent);
+  if (agent.listItem?.contains(document.activeElement)) activityToggle.focus({ preventScroll: true });
   agent.listItem?.remove();
   agent.phase = phase;
   agent.currentTool = '';
   renderSubagentCard(agent);
-  syncSubagentList();
+  syncActivity();
 }
 function finishActiveSubagents(phase) {
   for (const agent of activeSubagents) finishSubagentCard(agent, phase);
@@ -796,8 +860,8 @@ function clearQuestionCards() {
   finishQuestion(null, false);
 }
 ask.addEventListener('cancel', event => { event.preventDefault(); finishQuestion(null); });
-$('open').onclick = () => runChange(() => api.choose());
-$('new').onclick = () => runChange(() => api.new());
+$('open').onclick = () => runChange(() => api.choose(), true);
+$('new').onclick = () => runChange(() => api.new(), true);
 $('stop').onclick = async () => {
   stopping = true;
   sync();
@@ -1417,7 +1481,7 @@ draft.onkeydown = event => {
       return;
     }
   }
-  if (event.key === 'Escape' && !queueChoice.hidden) { event.preventDefault(); queueChoice.hidden = true; return; }
+  if (event.key === 'Escape' && !queueChoice.hidden) { event.preventDefault(); setFooterPanel(); return; }
   if (event.key !== 'Enter' || event.altKey) return;
   if (event.ctrlKey || event.metaKey) {
     event.preventDefault();
@@ -1592,7 +1656,7 @@ for (const [theme, name] of themes) {
 }
 try { applyTheme(localStorage.getItem('pi-desktop-theme')); } catch { applyTheme('purple'); }
 async function sendPrompt(queueMode) {
-  if ($('send').disabled) return;
+  if (sendButton.disabled) return;
   const text = draft.value, images = attachments;
   const message = text.trim() ? text : 'Schau dir den angehängten Screenshot an.';
   const name = /^\/([\w.:-]+)(?=\s|$)/.exec(message.trim())?.[1];
@@ -1600,16 +1664,15 @@ async function sendPrompt(queueMode) {
   if (images.length && ['desktop', 'extension'].includes(source)) return notice('Befehle können nicht zusammen mit Screenshots ausgeführt werden.', true);
   if (images.length && currentModel?.supportsImages === false) return notice('Das aktive Modell unterstützt keine Bilder. Wähle ein bildfähiges Modell.', true);
   if ((busy || queueMode) && ['desktop', 'extension'].includes(source)) {
-    queueChoice.hidden = true;
+    if (!queueChoice.hidden) setFooterPanel(undefined, draft);
     return notice('Diesen Befehl erst ausführen, wenn Pi wieder bereit ist.');
   }
   hideCommands();
   if (busy && !queueMode) {
-    queueChoice.hidden = false;
-    $('queue-later').focus();
+    setFooterPanel(queueChoice, $('queue-later'));
     return;
   }
-  queueChoice.hidden = true;
+  setFooterPanel();
   draft.value = '';
   attachments = [];
   renderAttachments();
@@ -1640,7 +1703,12 @@ async function sendPrompt(queueMode) {
       showStatus(busy ? 'Pi arbeitet …' : 'Bereit');
       if (response.text) notice(response.text);
       if (response.authDialog) void openProviderDialog(response.authDialog);
-      if (response.chatList) { chatSearch.focus(); chatSearch.select(); }
+      if (response.chatList) {
+        setNavigation(true);
+        if (!narrowWindow.matches) wideNavigationOpen = true;
+        chatSearch.focus();
+        chatSearch.select();
+      }
       if (response.chatsChanged) void refreshChats();
     }
   } catch (error) {
@@ -1657,9 +1725,9 @@ async function sendPrompt(queueMode) {
 $('compose').onsubmit = event => { event.preventDefault(); void sendPrompt(); };
 $('queue-later').onclick = () => sendPrompt('followUp');
 $('queue-next').onclick = () => sendPrompt('steer');
-$('queue-cancel').onclick = () => { queueChoice.hidden = true; draft.focus(); };
+$('queue-cancel').onclick = () => setFooterPanel(undefined, draft);
 queueChoice.onkeydown = event => {
-  if (event.key === 'Escape') { event.preventDefault(); queueChoice.hidden = true; draft.focus(); }
+  if (event.key === 'Escape') { event.preventDefault(); setFooterPanel(undefined, draft); }
 };
 api.onEvent(event => {
   const stick = bottom();
