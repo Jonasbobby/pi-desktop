@@ -615,7 +615,7 @@ function openWorkspaceMenu(event, key, trigger) {
     disabled: unavailable || (isActive && ready),
     action: () => {
       if (key === 'general') runChange(() => api.general(), true);
-      else if (!isActive) runChange(() => api.recent(key), true);
+      else runChange(() => api.recent(key), true);
     },
   }];
   if (key !== 'general') {
@@ -2465,6 +2465,7 @@ function receiveEvent(event) {
       displayedGeneration = undefined;
       saveDraft();
       ready = busy = false;
+      $('git-branch').hidden = true;
       models = []; currentModel = activeThinking = undefined; commands = [];
       quotaReports.clear();
       renderModels(); hideCommands();

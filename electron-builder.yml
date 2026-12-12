@@ -1,7 +1,7 @@
 appId: Pi.Desktop.Local
 productName: Pi Desktop
 asar: true
-# Pi loads the extension from its own Node process, outside Electron's ASAR support.
+# Pi loads the extension and startup guard from its own Node process, outside Electron's ASAR support.
 extraResources:
   - from: desktop-bridge.ts
     to: pi-extension/desktop-bridge.ts
@@ -13,6 +13,8 @@ extraResources:
     to: pi-extension/subagent-routing.cjs
   - from: rpc.cjs
     to: pi-extension/rpc.cjs
+  - from: main/project-cwd.cjs
+    to: pi-extension/project-cwd.cjs
 npmRebuild: false
 directories:
   output: dist
@@ -22,6 +24,7 @@ files:
   - main.cjs
   - main/updates.cjs
   - main/project-identity.cjs
+  - main/project-cwd.cjs
   - preload.cjs
   - renderer.js
   - renderer/updates.js

@@ -1,5 +1,6 @@
 const { test } = require('node:test');
 const { createHash } = require('node:crypto');
+const { spawnSync } = require('node:child_process');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
@@ -78,7 +79,7 @@ test('reads Codex account windows from stream events without forwarding unrelate
 });
 const { quotaDeadline, counterDeadline, quotaWindowLabels, countdown, stale } = require('./usage-time.js');
 const { chatManager, listDesktopChats, resolveDesktopChat, normalizedChatName } = require('./chat-sessions.cjs');
-const { projectIdentityFor } = require('./main/project-identity.cjs');
+const { assertProjectLocation, projectIdentityFor, startupProject } = require('./main/project-identity.cjs');
 
 const legacySessionKey = project => createHash('sha256').update(project.toLowerCase()).digest('hex');
 
@@ -86,6 +87,7 @@ test('adds stable project identities without overwriting recents or a damaged re
   const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'pi-desktop-project-id-'));
   try {
     const first = path.join(profile, 'project-one'), second = path.join(profile, 'project-two');
+    for (const dir of [first, second]) fs.mkdirSync(dir);
     const recent = process.platform === 'win32' ? first.toUpperCase() : first;
     const recentsFile = path.join(profile, 'projects.json');
     fs.writeFileSync(recentsFile, JSON.stringify([recent]));
@@ -99,10 +101,53 @@ test('adds stable project identities without overwriting recents or a damaged re
     assert.equal(new Set([a.projectId, b.projectId, general.projectId]).size, 3);
     assert.equal(fs.readFileSync(recentsFile, 'utf8'), JSON.stringify([recent]));
     const file = path.join(profile, 'project-identities.json');
+    const legacy = JSON.parse(fs.readFileSync(file, 'utf8'));
+    delete legacy.projects[0].folderId;
+    fs.writeFileSync(file, JSON.stringify(legacy));
+    assert.deepEqual(projectIdentityFor(profile, first), a, 'an existing ID is retained when adding the folder fingerprint');
     fs.writeFileSync(file, '{invalid');
     assert.throws(() => projectIdentityFor(profile, first), /nicht überschrieben/);
     assert.equal(fs.readFileSync(file, 'utf8'), '{invalid');
   } finally { fs.rmSync(profile, { recursive: true, force: true }); }
+});
+
+test('detects an actual move without opening the replacement or rewriting the registry', t => {
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'pi-desktop-move-')));
+  try {
+    const profile = path.join(root, 'profile'), first = path.join(root, 'original'), moved = path.join(root, 'renamed');
+    const otherParent = path.join(root, 'other-parent'), recent = path.join(otherParent, 'another-project');
+    fs.mkdirSync(first);
+    fs.mkdirSync(recent, { recursive: true });
+    const identity = projectIdentityFor(profile, first);
+    if (!identity.folderId) return t.skip('Filesystem does not expose a durable directory fingerprint');
+    fs.renameSync(first, moved);
+    assert.equal(startupProject(profile, [first, recent]), first, 'startup reports the tracked missing workspace');
+    assert.throws(() => assertProjectLocation(identity), { message: new RegExp('Projektordner verschoben:.*renamed') });
+    fs.mkdirSync(first);
+    const registry = path.join(profile, 'project-identities.json');
+    const before = fs.readFileSync(registry);
+    assert.throws(() => projectIdentityFor(profile, first), /Projektordner verschoben:.*renamed/);
+    assert.throws(() => projectIdentityFor(profile, moved), /Projektordner verschoben:.*renamed/);
+    const guard = path.join(__dirname, 'main', 'project-cwd.cjs');
+    const args = ['--require', guard, '-e', 'console.log("Application started")'];
+    const env = { ...process.env, PI_DESKTOP_EXPECTED_FOLDER_ID: identity.folderId };
+    const rejected = spawnSync(process.execPath, args, { cwd: first, env, encoding: 'utf8' });
+    assert.equal(rejected.status, 1);
+    assert.match(rejected.stderr, /hat sich beim Start geändert/);
+    assert.equal(rejected.stdout, '');
+    const matches = spawnSync(process.execPath, args, { cwd: moved, env, encoding: 'utf8' });
+    assert.equal(matches.status, 0);
+    assert.equal(matches.stdout.trim(), 'Application started');
+    const movedAgain = path.join(otherParent, 'moved-project');
+    fs.renameSync(moved, movedAgain);
+    assert.throws(() => assertProjectLocation(identity), /fehlt oder wurde ersetzt/);
+    assert.throws(() => assertProjectLocation(identity, [recent]), /Projektordner verschoben:.*moved-project/);
+    assert.deepEqual(fs.readFileSync(registry), before);
+    fs.rmdirSync(first);
+    fs.renameSync(movedAgain, first);
+    assert.doesNotThrow(() => assertProjectLocation(identity));
+    assert.deepEqual(projectIdentityFor(profile, first), identity);
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
 
 test('lists saved Desktop chats for one project and renames a chat without changing its messages', async () => {

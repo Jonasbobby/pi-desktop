@@ -7,7 +7,7 @@ const { randomUUID } = require('node:crypto');
 const { pathToFileURL } = require('node:url');
 const { Rpc, managedPi } = require('./rpc.cjs');
 const { createRuntimeUpdates } = require('./main/updates.cjs');
-const { projectIdentityFor } = require('./main/project-identity.cjs');
+const { assertProjectLocation, projectIdentityFor, startupProject } = require('./main/project-identity.cjs');
 const { builtins, commandList, parseCommand, modelInfo, findModel } = require('./commands.cjs');
 const { contextFiles, readContext, saveContext, projectContextDraft, createProjectContext } = require('./context-files.cjs');
 const { promptImages } = require('./images.cjs');
@@ -15,7 +15,9 @@ const { providerRuntime, providerList, AuthFlow } = require('./provider-auth.cjs
 const { chatManager, listDesktopChats, resolveDesktopChat, normalizedChatName } = require('./chat-sessions.cjs');
 const { windowIconPixels } = require('./app-icon.cjs');
 const { normalizePolicy } = require('./subagent-routing.cjs');
-const bridge = path.join(app.isPackaged ? path.join(process.resourcesPath, 'pi-extension') : __dirname, 'desktop-bridge.ts');
+const extensionDir = app.isPackaged ? path.join(process.resourcesPath, 'pi-extension') : __dirname;
+const bridge = path.join(extensionDir, 'desktop-bridge.ts');
+const cwdGuard = path.join(extensionDir, app.isPackaged ? 'project-cwd.cjs' : 'main/project-cwd.cjs');
 const internal = name => name?.startsWith('desktop-internal-');
 
 const appId = 'Pi.Desktop.Local';
@@ -30,7 +32,7 @@ const generalProject = 'pi-desktop:general';
 const currentProject = () => general ? generalProject : cwd;
 let projects = [], startup = projectArg(process.argv), promptPending = false, stopping = false;
 const questions = new Map();
-let authFlow, providerWork;
+let authFlow, providerWork, invalidProjectStop;
 const isSetup = process.argv.includes('--create-shortcuts');
 const json = (file, fallback) => {
   try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return fallback; }
@@ -168,14 +170,15 @@ async function openProject(directory, { reload = false, sessionFile, keepExistin
     const isGeneral = directory === generalProject;
     const location = isGeneral ? path.join(app.getPath('userData'), 'general-workspace') : directory;
     if (isGeneral) fs.mkdirSync(location, { recursive: true });
-    const project = fs.realpathSync(location);
-    if (!fs.statSync(project).isDirectory()) throw new Error('Bitte einen Ordner auswählen.');
+    const identity = projectIdentityFor(app.getPath('userData'), location, { general: isGeneral, recent: projects });
+    const project = isGeneral ? fs.realpathSync(location) : identity.directory;
     if (cwd === project && general === isGeneral && backend && !reload) return null;
     const { cli, root } = managedPi(agentDir);
-    const identity = projectIdentityFor(app.getPath('userData'), project, { general: isGeneral, recent: projects });
     const sessions = sessionDir(identity);
     fs.mkdirSync(sessions, { recursive: true });
     const previous = backend;
+    await invalidProjectStop;
+    if (quitting) return null;
     if (!keepExisting) {
       backend = undefined;
       await previous?.stop();
@@ -185,18 +188,21 @@ async function openProject(directory, { reload = false, sessionFile, keepExistin
       general = isGeneral;
       send({ type: 'opening', cwd, general, ...projectReference(identity) });
     }
+    assertProjectLocation(identity, projects);
     const sessionArgs = reload ? (sessionFile && fs.existsSync(sessionFile) ? ['--session', sessionFile] : []) : ['--continue'];
     const generalArgs = isGeneral ? [
       '--no-tools', '--no-extensions', '--no-mcp', '--no-skills', '--no-prompt-templates', '--no-context-files',
       '--system-prompt', 'You are a helpful general-purpose assistant in Pi Desktop. This workspace has no project files or system tools.',
     ] : [];
-    const client = new Rpc(nodeExecutable(), [cli, '--mode', 'rpc', ...generalArgs, '--extension', bridge, '--session-dir', sessions, ...sessionArgs], {
-      cwd: project, env: { ...process.env, PI_MANAGED_INSTALL_ROOT: root, PI_DESKTOP_GENERAL_WORKSPACE: isGeneral ? '1' : '', PI_DESKTOP_SUBAGENT_POLICY_FILE: isGeneral ? '' : subagentPolicyFile() },
+    const guardArgs = identity.folderId ? ['--require', cwdGuard] : [];
+    const client = new Rpc(nodeExecutable(), [...guardArgs, cli, '--mode', 'rpc', ...generalArgs, '--extension', bridge, '--session-dir', sessions, ...sessionArgs], {
+      cwd: project, env: { ...process.env, PI_MANAGED_INSTALL_ROOT: root, PI_DESKTOP_EXPECTED_FOLDER_ID: identity.folderId || '', PI_DESKTOP_GENERAL_WORKSPACE: isGeneral ? '1' : '', PI_DESKTOP_SUBAGENT_POLICY_FILE: isGeneral ? '' : subagentPolicyFile() },
     }, event => eventFrom(client, event), reason => disconnectBackend(client, reason));
     if (!keepExisting) backend = client;
     let state;
     try {
       state = await snapshot(client, project, isGeneral, identity);
+      assertProjectLocation(identity, projects);
       if (client.ended) throw new Error('Pi wurde beim Start beendet.');
     } catch (error) {
       if (backend === client) {
@@ -237,6 +243,21 @@ function disconnectBackend(client, reason) {
   clearQuestions();
   send({ type: 'disconnected', reason, chatGeneration: client.chatGeneration });
 }
+function checkActiveProject() {
+  const client = backend;
+  try { assertProjectLocation(projectIdentity, projects); }
+  catch (error) {
+    if (client) {
+      disconnectBackend(client, error.message);
+      invalidProjectStop = client.stop().finally(() => { invalidProjectStop = undefined; });
+    }
+    throw error;
+  }
+}
+function watchActiveProject() {
+  if (!backend || changing || quitting || !projectIdentity?.folderId) return;
+  try { checkActiveProject(); } catch { /* The disconnect event already carries the reason. */ }
+}
 function activateTranscript(client, state) {
   client.chatGeneration = ++chatGeneration;
   client.chatSessionId = state.sessionId;
@@ -246,11 +267,13 @@ async function switchTranscript(client, action) {
   client.switchingTranscript = true;
   let switched = false;
   try {
+    checkActiveProject();
     const result = await action();
     if (result?.cancelled) return { result, state: null };
     switched = true;
     const state = await snapshot(client);
     if (client !== backend || client.ended) throw new Error('Der neue Chat ist nicht verfügbar.');
+    checkActiveProject();
     return { result, state: activateTranscript(client, state) };
   } catch (error) {
     if (client === backend) {
@@ -360,6 +383,7 @@ async function runBuiltin(client, name, args) {
 function idleProjectClient() {
   if (!cwd) throw new Error('Bitte zuerst ein Projekt öffnen.');
   if (busy || changing || promptPending || stopping || questions.size || quitting) throw new Error('Bitte zuerst die laufende Aktion beenden.');
+  checkActiveProject();
   return backend;
 }
 function idleChatClient() {
@@ -473,7 +497,7 @@ function gitBranch(directory) {
 }
 function handlers() {
   handle('close-window', () => { if (window && !window.isDestroyed()) window.close(); });
-  handle('git-branch', () => gitBranch(cwd));
+  handle('git-branch', () => { checkActiveProject(); return gitBranch(cwd); });
   handle('pi-update-check', runtimeUpdates.check);
   handle('pi-update-install', runtimeUpdates.install);
   handle('copy-code', text => {
@@ -516,9 +540,9 @@ function handlers() {
   handle('auth-cancel', () => authFlow?.cancel());
   handle('auth-link', async id => { const url = authFlow?.links.get(id); if (url) await shell.openExternal(url); });
   handle('init', async () => {
-    const project = startup || projects.find(item => item === generalProject || fs.existsSync(item)) || generalProject;
+    const requested = startup;
     startup = undefined;
-    try { return await openProject(project); }
+    try { return await openProject(requested || startupProject(app.getPath('userData'), projects) || generalProject); }
     catch (error) { return { projects: projects.filter(item => item !== generalProject), startupError: error.message }; }
   });
   handle('general', () => openProject(generalProject));
@@ -542,6 +566,7 @@ function handlers() {
   });
   handle('prompt', async (message, queueMode, attachments) => {
     if (!backend || changing || promptPending || stopping || quitting || (!queueMode && (busy || questions.size))) throw new Error('Pi ist noch nicht bereit.');
+    checkActiveProject();
     if (typeof message !== 'string' || !message.trim() || message.length > 200000) throw new Error('Ungültige oder zu lange Nachricht.');
     if (queueMode !== undefined && !['steer', 'followUp'].includes(queueMode)) throw new Error('Unbekannter Warteschlangenmodus.');
     if (queueMode && !busy) throw new Error('Der laufende Auftrag ist beendet. Prüfe deinen Entwurf und sende ihn bei Bedarf erneut.');
@@ -764,6 +789,9 @@ function createWindow() {
   contents.session.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
   contents.session.setPermissionCheckHandler(() => false);
   contents.session.on('will-download', event => event.preventDefault());
+  const projectWatch = setInterval(watchActiveProject, 2000);
+  window.on('focus', watchActiveProject);
+  window.once('closed', () => clearInterval(projectWatch));
   window.once('ready-to-show', () => window.show());
   window.loadFile(page);
 }
@@ -778,7 +806,7 @@ if (isSetup) {
     if (window.isMinimized()) window.restore();
     window.focus();
     const project = projectArg(args);
-    if (!project || project === cwd) return;
+    if (!project) return;
     try {
       const state = await openProject(project);
       if (state) send({ type: 'snapshot', state });
@@ -810,6 +838,11 @@ if (isSetup) {
       event.preventDefault();
       authFlow?.cancel();
       providerWork.then(() => app.quit(), () => app.quit());
+      return;
+    }
+    if (invalidProjectStop) {
+      event.preventDefault();
+      invalidProjectStop.then(() => app.quit());
       return;
     }
     if (!backend) return;
