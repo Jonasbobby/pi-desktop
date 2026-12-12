@@ -1,4 +1,4 @@
-// The write and reopen phases run in separate Electron processes with an isolated profile.
+// The persistence and live-scroll phases run in separate Electron processes with an isolated profile.
 const assert = require('node:assert/strict');
 const { mkdtempSync, rmSync } = require('node:fs');
 const { tmpdir } = require('node:os');
@@ -9,8 +9,8 @@ else {
   const { spawnSync } = require('node:child_process');
   const profile = mkdtempSync(join(tmpdir(), 'pi-desktop-chat-position-'));
   try {
-    for (const phase of ['write', 'reopen']) {
-      const result = spawnSync(require('electron'), [__filename, profile, phase], { stdio: 'inherit', timeout: 20000 });
+    for (const phase of ['write', 'reopen', 'live']) {
+      const result = spawnSync(require('electron'), [__filename, profile, phase], { stdio: 'inherit', timeout: 30000 });
       if (result.error) throw result.error;
       assert.equal(result.status, 0, `chat-position phase ${phase}`);
     }
@@ -74,7 +74,7 @@ function runElectron() {
         move('A#31', -9); // Close immediately, before the scroll debounce can run.
         return [firstA, firstB, stayedInB, buffered, restored, differentPixel, deliveredOnce, restoredB];
       `), [true, true, true, true, true, true, true, true]);
-    } else {
+    } else if (phase === 'reopen') {
       const [errorA, errorB, noMessageText] = await run(`
         testScrollState('A', 1, 8);
         const errorA = Math.abs(offset('A#31') + 9);
@@ -86,7 +86,7 @@ function runElectron() {
       assert.ok(errorA <= 2 && errorB <= 2, `restored positions drifted by ${errorA} and ${errorB} px`);
       assert.equal(noMessageText, true);
       console.log(`Restored positions after restart: ${errorA} px, ${errorB} px deviation`);
-    }
+    } else await require('./live-scroll.cjs').verifyLiveScroll(window, run);
     const closed = new Promise(resolve => window.once('closed', resolve));
     window.close();
     await closed;

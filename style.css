@@ -200,7 +200,9 @@ h1 { margin: 0; font-size: 19px; }
 .pi-update p { font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
 .pi-update-actions { display: flex; flex-wrap: wrap; gap: 6px; }
 .pi-update-actions button { padding: 4px 9px; font-size: 12px; }
-.scroll { flex: 1; min-height: 0; overflow: auto; background-image: var(--workspace-pattern); background-size: var(--workspace-pattern-size); }
+.chat-viewport { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.scroll { flex: 1; min-height: 0; overflow: auto; overflow-anchor: none; background-image: var(--workspace-pattern); background-size: var(--workspace-pattern-size); }
+.chat-jump { position: absolute; z-index: 1; inset-inline-end: 20px; bottom: 8px; padding: 5px 10px; white-space: nowrap; background: var(--panel); box-shadow: var(--surface-shadow); }
 .chat { max-width: 900px; margin: auto; padding: 18px clamp(14px, 4vw, 34px); }
 .empty { display: grid; justify-items: center; text-align: center; padding: clamp(28px, 11vh, 105px) 18px 22px; }
 .empty .logo { width: 62px; height: 62px; font-size: 40px; border-radius: var(--brand-large-radius); margin-bottom: 20px; box-shadow: 0 12px 45px color-mix(in srgb, var(--accent) 17%, transparent); }

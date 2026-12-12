@@ -18,26 +18,32 @@ function messageAnchor(message, seen) {
   return `${base}:${occurrence}`;
 }
 
+function chatAnchorIndex(viewport, transcript, includeTransient = false) {
+  const eligible = node => includeTransient || node.dataset.chatAnchor;
+  const children = transcript.children, top = viewport.getBoundingClientRect().top;
+  // Find the first item crossing the top of the viewport without measuring the entire transcript.
+  let left = 0, right = children.length;
+  while (left < right) {
+    const middle = (left + right) >>> 1;
+    if (children[middle].getBoundingClientRect().bottom <= top) left = middle + 1;
+    else right = middle;
+  }
+  let primary = left;
+  while (primary < children.length && !eligible(children[primary])) primary++;
+  if (primary === children.length || children[primary].getBoundingClientRect().top >= top + viewport.clientHeight) {
+    primary = left - 1;
+    while (primary >= 0 && !eligible(children[primary])) primary--;
+  }
+  return primary;
+}
+
 function createChatPosition(viewport, transcript, getStorage) {
   const memory = new Map();
   let scope, timer;
   const offset = node => node.getBoundingClientRect().top - viewport.getBoundingClientRect().top;
   const storageKey = key => `pi-desktop-chat-position:${key}`;
   function capture() {
-    const children = transcript.children, top = viewport.getBoundingClientRect().top;
-    // Find the first item crossing the top of the viewport without measuring the entire transcript.
-    let left = 0, right = children.length;
-    while (left < right) {
-      const middle = (left + right) >>> 1;
-      if (children[middle].getBoundingClientRect().bottom <= top) left = middle + 1;
-      else right = middle;
-    }
-    let primary = left;
-    while (primary < children.length && !children[primary].dataset.chatAnchor) primary++;
-    if (primary === children.length || offset(children[primary]) >= viewport.clientHeight) {
-      primary = Math.min(left - 1, children.length - 1);
-      while (primary >= 0 && !children[primary].dataset.chatAnchor) primary--;
-    }
+    const children = transcript.children, primary = chatAnchorIndex(viewport, transcript);
     if (primary < 0) return;
     const anchors = [];
     const record = index => {

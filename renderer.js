@@ -2,6 +2,7 @@ const $ = id => document.getElementById(id);
 const chat = $('chat'), scroll = $('scroll'), draft = $('draft'), ask = $('ask');
 const api = window.pi, commandMenu = $('commands');
 const chatPosition = createChatPosition(scroll, chat, () => localStorage), anchorOccurrences = new Map();
+const chatScroller = createChatScroller(scroll, chat, $('chat-jump-end'));
 window.addEventListener('beforeunload', chatPosition.save);
 let displayedGeneration, latestGeneration = 0, pendingTranscript = [];
 let cwd, general = false, ready = false, busy = false, locked = false, projects = [], partial, frame, activeQuestion;
@@ -163,10 +164,6 @@ function openMarkdownLink(event, onError) {
   event.preventDefault();
   if (link.hasAttribute('href')) api.link(link.href).catch(error => onError(error.message));
 }
-function bottom() {
-  const stick = scroll.scrollHeight - scroll.clientHeight - scroll.scrollTop < 100;
-  return () => { if (stick) scroll.scrollTop = scroll.scrollHeight; };
-}
 function add(node) { chat.append(node); $('empty').hidden = true; }
 function card(type, label) {
   const article = mk('article', type);
@@ -176,9 +173,7 @@ function card(type, label) {
   return { article, text };
 }
 function notice(text, error = false) {
-  const stick = bottom();
   add(mk('article', error ? 'notice error' : 'notice', String(text)));
-  stick();
 }
 let currentStatus = 'Projekt auswählen';
 function renderStatus() {
@@ -548,6 +543,7 @@ function collapseActivity() {
   liveDetails.clear();
 }
 function resetChat() {
+  chatScroller.suspend();
   chat.replaceChildren();
   anchorOccurrences.clear();
   $('empty').hidden = false;
@@ -591,6 +587,7 @@ function apply(state) {
   showStatus(busy ? 'Pi arbeitet …' : !ready ? 'Projekt auswählen' : activeChat ? 'Bereit' : 'Kein Chat geöffnet');
   if (state.cwd) {
     chatPosition.open(state);
+    chatScroller.activate();
     const matching = pendingTranscript.filter(event => event.chatGeneration === displayedGeneration);
     pendingTranscript = pendingTranscript.filter(event => event.chatGeneration > latestGeneration);
     for (const event of matching) receiveEvent(event);
@@ -682,7 +679,7 @@ function startSubagentCard(args, live) {
     button.onclick = () => {
       setFooterPanel();
       more.open = true;
-      card.scrollIntoView({ block: 'start' });
+      chatScroller.reveal(card);
       disclosure.focus({ preventScroll: true });
     };
     listItem.append(button);
@@ -804,10 +801,8 @@ function stream(update) {
   frame = requestAnimationFrame(() => {
     frame = undefined;
     if (!partial) return;
-    const stick = bottom();
     markdown(partial.text, partial.blocks.filter(Boolean).join('\n\n'), { codeBlocks: true, streaming: true });
     if (!partial.article.isConnected) add(partial.article);
-    stick();
   });
 }
 function selectQuestionOption(req, id) {
@@ -1916,7 +1911,6 @@ function receiveEvent(event) {
     if (generation > latestGeneration && pendingTranscript.length < 512) pendingTranscript.push(event);
     return;
   }
-  const stick = bottom();
   switch (event.type) {
     case 'opening': {
       chatPosition.leave();
@@ -2031,7 +2025,6 @@ function receiveEvent(event) {
       }
       break;
   }
-  stick();
 }
 api.onEvent(receiveEvent);
 renderModels();

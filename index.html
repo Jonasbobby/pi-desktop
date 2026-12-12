@@ -19,6 +19,7 @@
   <script defer src="composer-drafts.js"></script>
   <script defer src="renderer/updates.js"></script>
   <script defer src="renderer/chat-position.js"></script>
+  <script defer src="renderer/chat-scroll.js"></script>
   <script defer src="renderer.js"></script>
 </head>
 <body>
@@ -66,15 +67,18 @@
         <button id="pi-update-install" class="primary" type="button">Aktualisieren</button>
       </div>
     </section>
-    <section id="scroll" class="scroll" aria-label="Chatverlauf" tabindex="0">
-      <div id="chat" class="chat"></div>
-      <div id="empty" class="empty">
-        <div class="logo" aria-hidden="true">π</div>
-        <div class="eyebrow">DEIN ARBEITSBEREICH</div>
-        <h2 id="empty-title">Woran arbeiten wir?</h2>
-        <p id="empty-copy">Schreib schon mal deine Nachricht. Zum Senden öffne links einen Projektordner.</p>
-      </div>
-    </section>
+    <div class="chat-viewport">
+      <section id="scroll" class="scroll" aria-label="Chatverlauf" tabindex="0">
+        <div id="chat" class="chat"></div>
+        <div id="empty" class="empty">
+          <div class="logo" aria-hidden="true">π</div>
+          <div class="eyebrow">DEIN ARBEITSBEREICH</div>
+          <h2 id="empty-title">Woran arbeiten wir?</h2>
+          <p id="empty-copy">Schreib schon mal deine Nachricht. Zum Senden öffne links einen Projektordner.</p>
+        </div>
+      </section>
+      <button id="chat-jump-end" class="secondary chat-jump" type="button" aria-controls="scroll" hidden><span aria-hidden="true">↓</span> Zum Ende</button>
+    </div>
     <footer>
       <div class="activity-bar">
         <button id="activity-toggle" class="secondary" type="button" aria-controls="activity-panel" aria-expanded="false" hidden>
