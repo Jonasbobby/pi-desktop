@@ -24,6 +24,7 @@ files:
   - main.cjs
   - main/updates.cjs
   - main/project-identity.cjs
+  - main/project-relocation.cjs
   - main/project-cwd.cjs
   - preload.cjs
   - renderer.js

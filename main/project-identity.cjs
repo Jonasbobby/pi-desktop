@@ -10,6 +10,21 @@ const pathKey = value => process.platform === 'win32' ? value.toLowerCase() : va
 
 const registryFile = userData => path.join(userData, 'project-identities.json');
 const folderIdPattern = /^\d+:\d+:\d+$/;
+const validSessionKey = key => typeof key === 'string' && /^[a-f0-9]{64}$/.test(key) && key !== generalIdentity.sessionKey;
+const absolutePath = directory => typeof directory === 'string' && path.isAbsolute(directory);
+const pathMatches = (a, b) => pathKey(a) === pathKey(b);
+
+function writeProjects(userData, entries, beforePublish) {
+  const file = registryFile(userData), temporary = `${file}.${randomUUID()}.tmp`;
+  fs.mkdirSync(userData, { recursive: true });
+  try {
+    // Older builds don't know about retired stores; prevent them from reusing one at its old path.
+    const version = entries.some(item => item.previousLocations?.length || item.legacyProjectPath === null) ? 2 : 1;
+    fs.writeFileSync(temporary, JSON.stringify({ version, projects: entries }, null, 2), { flag: 'wx', flush: true });
+    beforePublish?.();
+    fs.renameSync(temporary, file);
+  } finally { fs.rmSync(temporary, { force: true }); }
+}
 
 function readProjects(userData) {
   const file = registryFile(userData);
@@ -20,16 +35,18 @@ function readProjects(userData) {
   if (raw !== undefined) {
     try {
       const data = JSON.parse(raw);
-      if (data.version !== 1 || !Array.isArray(data.projects)) throw new Error();
+      if (![1, 2].includes(data.version) || !Array.isArray(data.projects)) throw new Error();
       entries = data.projects;
       if (entries.some(item => !item || typeof item.projectId !== 'string' || !/^[a-f0-9-]{36}$/.test(item.projectId) ||
-          typeof item.directory !== 'string' || !path.isAbsolute(item.directory) ||
-          typeof item.legacyProjectPath !== 'string' || !path.isAbsolute(item.legacyProjectPath) ||
-          typeof item.sessionKey !== 'string' || !/^[a-f0-9]{64}$/.test(item.sessionKey) || item.sessionKey === generalIdentity.sessionKey ||
-          (item.folderId !== undefined && (typeof item.folderId !== 'string' || !folderIdPattern.test(item.folderId)))) ||
+          !absolutePath(item.directory) || (item.legacyProjectPath !== null && !absolutePath(item.legacyProjectPath)) ||
+          !validSessionKey(item.sessionKey) ||
+          (item.folderId !== undefined && (typeof item.folderId !== 'string' || !folderIdPattern.test(item.folderId))) ||
+          (item.previousLocations !== undefined && (!Array.isArray(item.previousLocations) ||
+            item.previousLocations.some(previous => !previous || !absolutePath(previous.directory) || !validSessionKey(previous.sessionKey))))) ||
           new Set(entries.map(item => pathKey(item.directory))).size !== entries.length ||
-          new Set(entries.map(item => item.projectId)).size !== entries.length ||
-          new Set(entries.map(item => item.sessionKey)).size !== entries.length) throw new Error();
+          new Set(entries.map(item => item.projectId)).size !== entries.length) throw new Error();
+      const keys = entries.flatMap(item => [item.sessionKey, ...(item.previousLocations || []).map(previous => previous.sessionKey)]);
+      if (new Set(keys).size !== keys.length) throw new Error();
     } catch { throw new Error('Die gespeicherten Projektzuordnungen konnten nicht gelesen werden. Sie wurden nicht überschrieben.'); }
   }
   return entries;
@@ -82,22 +99,70 @@ function findMovedFolder(identity, recent) {
   return found;
 }
 
-function movedProjectError(destination) {
-  return new Error(destination
-    ? `Projektordner verschoben: ${destination}\nAlte Chats bleiben gesperrt, bis Pi sie sicher am neuen Pfad öffnen kann.`
-    : 'Der Projektordner fehlt oder wurde ersetzt. Alte Chats werden dort nicht geöffnet.');
+class ProjectMovedError extends Error {
+  constructor(identity, destination) {
+    super(`Projektordner verschoben: ${destination}\nÖffne das Projekt erneut, um die Übernahme am neuen Pfad zu prüfen.`);
+    this.move = { identity, destination };
+  }
+}
+function movedProjectError(identity, destination) {
+  return destination ? new ProjectMovedError(identity, destination)
+    : new Error('Der Projektordner fehlt oder wurde ersetzt. Alte Chats werden dort nicht geöffnet.');
 }
 
 function assertProjectLocation(identity, recent = []) {
   if (!identity?.directory) return;
   const current = folderAt(identity.directory);
   if (current.exists && (!identity.folderId || current.folderId === identity.folderId)) return;
-  throw movedProjectError(findMovedFolder(identity, recent));
+  throw movedProjectError(identity, findMovedFolder(identity, recent));
+}
+
+function recentProjectPaths(userData, recent) {
+  const entries = readProjects(userData);
+  const active = new Map(entries.map(item => [pathKey(item.directory), item.directory]));
+  const former = new Map();
+  for (const item of entries) {
+    for (const previous of item.previousLocations || []) {
+      const key = pathKey(previous.directory);
+      former.set(key, !former.has(key) || former.get(key) === item.directory ? item.directory : null);
+    }
+  }
+  return [...new Set(recent.map(item => active.get(pathKey(item)) ?? (former.has(pathKey(item)) ? former.get(pathKey(item)) : item)).filter(Boolean))];
 }
 
 function startupProject(userData, recent) {
   const entries = readProjects(userData);
-  return recent.find(item => item === generalPath || entries.some(entry => pathKey(entry.directory) === pathKey(item)) || fs.existsSync(item));
+  return recent.find(item => item === generalPath || entries.some(entry => pathMatches(entry.directory, item)) || fs.existsSync(item));
+}
+
+function verifiedMove(userData, { identity: expected, destination }) {
+  const entries = readProjects(userData);
+  const identity = entries.find(item => item.projectId === expected.projectId);
+  if (!identity || !expected.folderId || !pathMatches(identity.directory, expected.directory) ||
+      identity.folderId !== expected.folderId || identity.sessionKey !== expected.sessionKey) {
+    throw new Error('Die Projektzuordnung hat sich geändert. Öffne das Projekt erneut.');
+  }
+  let oldPathMissing = false;
+  try { fs.lstatSync(identity.directory); } catch (error) { oldPathMissing = error.code === 'ENOENT'; }
+  if (!oldPathMissing) throw new Error('Der alte Projektpfad ist noch belegt oder nicht prüfbar. Die Chats wurden nicht übernommen.');
+  if (pathMatches(destination, identity.directory) || entries.some(item => item !== identity && pathMatches(item.directory, destination)) ||
+      folderAt(destination).folderId !== identity.folderId || !pathMatches(fs.realpathSync(destination), destination)) {
+    throw new Error('Der neue Ordner lässt sich nicht mehr eindeutig zuordnen. Die Chats wurden nicht übernommen.');
+  }
+  return { entries, identity };
+}
+
+function commitProjectMove(userData, move, sessionKey, verifyOriginals) {
+  const { entries, identity } = verifiedMove(userData, move);
+  if (!validSessionKey(sessionKey) || entries.some(item => item.sessionKey === sessionKey ||
+      item.previousLocations?.some(previous => previous.sessionKey === sessionKey))) throw new Error('Ungültiger Sitzungsordner für den Projektumzug.');
+  const previous = { directory: identity.directory, sessionKey: identity.sessionKey };
+  const updated = { ...identity, directory: move.destination, sessionKey, previousLocations: [...(identity.previousLocations || []), previous] };
+  writeProjects(userData, entries.map(item => item === identity ? updated : item), () => {
+    verifyOriginals();
+    verifiedMove(userData, move);
+  });
+  return updated;
 }
 
 function projectIdentityFor(userData, location, { general = false, recent = [] } = {}) {
@@ -110,27 +175,22 @@ function projectIdentityFor(userData, location, { general = false, recent = [] }
   const folder = folderAt(directory);
   if (!folder.exists) throw new Error('Bitte einen Ordner auswählen.');
   const existing = atRequestedPath ?? entries.find(item => pathKey(item.directory) === pathKey(directory));
-  if (existing && pathKey(existing.directory) !== pathKey(directory)) throw movedProjectError(directory);
+  if (existing && !pathMatches(existing.directory, directory)) throw movedProjectError(existing, directory);
   if (existing) assertProjectLocation(existing, recent);
   if (existing?.folderId || (existing && !folder.folderId)) return existing;
-  if (folder.folderId && entries.some(item => item.projectId !== existing?.projectId && item.folderId === folder.folderId)) {
-    throw movedProjectError(directory);
-  }
+  const moved = folder.folderId && entries.find(item => item !== existing && item.folderId === folder.folderId);
+  if (moved) throw movedProjectError(moved, directory);
   const projectId = existing?.projectId ?? randomUUID();
   const legacySessionKey = sessionKeyFor(directory);
-  const sessionKey = existing?.sessionKey ?? (entries.some(item => item.sessionKey === legacySessionKey) ? sessionKeyFor(projectId) : legacySessionKey);
-  const legacyProjectPath = existing?.legacyProjectPath ?? recent.find(item => pathKey(item) === pathKey(directory)) ?? directory;
-  const identity = { projectId, directory, legacyProjectPath, sessionKey, folderId: folder.folderId };
-  const updated = existing ? entries.map(item => item === existing ? identity : item) : [...entries, identity];
-  const file = registryFile(userData);
-  // Only write the additional mapping; old session directories and projects.json remain readable by earlier versions.
-  const temporary = `${file}.${randomUUID()}.tmp`;
-  fs.mkdirSync(userData, { recursive: true });
-  try {
-    fs.writeFileSync(temporary, JSON.stringify({ version: 1, projects: updated }, null, 2), { flag: 'wx' });
-    fs.renameSync(temporary, file);
-  } finally { fs.rmSync(temporary, { force: true }); }
+  const archived = entries.flatMap(item => item.previousLocations || []);
+  const reusedPath = archived.some(previous => pathMatches(previous.directory, directory));
+  const keyTaken = entries.some(item => item.sessionKey === legacySessionKey) || archived.some(previous => previous.sessionKey === legacySessionKey);
+  const sessionKey = existing?.sessionKey ?? (reusedPath || keyTaken ? sessionKeyFor(projectId) : legacySessionKey);
+  const legacyProjectPath = existing ? existing.legacyProjectPath
+    : reusedPath ? null : (recent.find(item => pathMatches(item, directory)) ?? directory);
+  const identity = { ...existing, projectId, directory, legacyProjectPath, sessionKey, folderId: folder.folderId };
+  writeProjects(userData, existing ? entries.map(item => item === existing ? identity : item) : [...entries, identity]);
   return identity;
 }
 
-module.exports = { assertProjectLocation, projectIdentityFor, startupProject };
+module.exports = { assertProjectLocation, commitProjectMove, projectIdentityFor, ProjectMovedError, recentProjectPaths, startupProject, verifiedMove };

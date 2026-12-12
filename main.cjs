@@ -7,7 +7,8 @@ const { randomUUID } = require('node:crypto');
 const { pathToFileURL } = require('node:url');
 const { Rpc, managedPi } = require('./rpc.cjs');
 const { createRuntimeUpdates } = require('./main/updates.cjs');
-const { assertProjectLocation, projectIdentityFor, startupProject } = require('./main/project-identity.cjs');
+const { assertProjectLocation, projectIdentityFor, ProjectMovedError, recentProjectPaths, startupProject, verifiedMove } = require('./main/project-identity.cjs');
+const { relocateProject } = require('./main/project-relocation.cjs');
 const { builtins, commandList, parseCommand, modelInfo, findModel } = require('./commands.cjs');
 const { contextFiles, readContext, saveContext, projectContextDraft, createProjectContext } = require('./context-files.cjs');
 const { promptImages } = require('./images.cjs');
@@ -175,7 +176,11 @@ async function openProject(directory, { reload = false, sessionFile, keepExistin
     if (cwd === project && general === isGeneral && backend && !reload) return null;
     const { cli, root } = managedPi(agentDir);
     const sessions = sessionDir(identity);
-    fs.mkdirSync(sessions, { recursive: true });
+    if (identity.previousLocations?.length) {
+      if (!fs.lstatSync(sessions, { throwIfNoEntry: false })?.isDirectory()) {
+        throw new Error('Der übernommene Sitzungsordner ist nicht verfügbar. Die Originalsitzungen wurden nicht gelöscht.');
+      }
+    } else fs.mkdirSync(sessions, { recursive: true });
     const previous = backend;
     await invalidProjectStop;
     if (quitting) return null;
@@ -227,6 +232,39 @@ async function openProject(directory, { reload = false, sessionFile, keepExistin
     catch (error) { send({ type: 'notice', text: `Projektliste konnte nicht gespeichert werden: ${error.message}` }); }
     return activateTranscript(client, { ...state, projects: projects.filter(item => item !== generalProject) });
   } finally { changing = false; }
+}
+async function openSelectedProject(directory) {
+  try { return await openProject(directory); }
+  catch (error) {
+    if (!(error instanceof ProjectMovedError)) throw error;
+    const userData = app.getPath('userData'), move = error.move;
+    verifiedMove(userData, move);
+    if (changing || busy || promptPending || stopping || questions.size || quitting) throw new Error('Bitte zuerst die laufende Aktion beenden.');
+    changing = true;
+    try {
+      const confirmed = await askDesktop({ method: 'confirm', title: 'Projektumzug übernehmen?',
+        message: `Alter Ordner: ${move.identity.directory}\nNeuer Ordner: ${move.destination}\n\n` +
+          'Pi Desktop übernimmt die Chats in den neuen Ordner und behält die Originale als Sicherung. Absolute Pfade im Verlauf bleiben unverändert.',
+        confirmLabel: 'Umzug übernehmen', cancelLabel: 'Abbrechen' });
+      if (!confirmed || quitting) return null;
+      if (backend && projectIdentity?.projectId === move.identity.projectId) {
+        const previous = backend;
+        disconnectBackend(previous, 'Pi wird für den Projektumzug getrennt.');
+        await previous.stop();
+      }
+      await invalidProjectStop;
+      if (quitting) return null;
+      const manager = await chatManager(managedPi(agentDir).packageDir);
+      if (typeof manager.forkFrom !== 'function') throw new Error('Diese Pi-Version unterstützt die Übernahme von Chats nicht.');
+      await relocateProject(userData, manager, move, { cancelled: () => quitting });
+      projects = recentProjectPaths(userData, projects);
+    } finally { changing = false; }
+    if (quitting) return null;
+    try { return await openProject(move.destination); }
+    catch (error) {
+      return { projects: projects.filter(item => item !== generalProject), startupError: `Projektumzug übernommen, aber Pi konnte nicht starten. ${error.message}` };
+    }
+  }
 }
 function handle(name, handler) {
   ipcMain.handle(`pi:${name}`, (event, ...args) => {
@@ -542,19 +580,23 @@ function handlers() {
   handle('init', async () => {
     const requested = startup;
     startup = undefined;
-    try { return await openProject(requested || startupProject(app.getPath('userData'), projects) || generalProject); }
+    try {
+      const userData = app.getPath('userData');
+      projects = recentProjectPaths(userData, projects);
+      return await openProject(requested || startupProject(userData, projects) || generalProject);
+    }
     catch (error) { return { projects: projects.filter(item => item !== generalProject), startupError: error.message }; }
   });
   handle('general', () => openProject(generalProject));
   handle('choose', async () => {
     if (changing || busy || questions.size) return null;
     const result = await dialog.showOpenDialog(window, { title: 'Projektordner öffnen', properties: ['openDirectory'], defaultPath: (!general && cwd) || path.join(homedir(), 'Documents', 'Coding') });
-    if (!result.canceled) return openProject(result.filePaths[0]);
+    if (!result.canceled) return openSelectedProject(result.filePaths[0]);
     return null;
   });
   handle('recent', directory => {
     if (!projects.includes(directory) && directory !== cwd) throw new Error('Unbekanntes Projekt.');
-    return openProject(directory);
+    return openSelectedProject(directory);
   });
   handle('project-remove', directory => {
     if (typeof directory !== 'string' || !projects.includes(directory)) throw new Error('Unbekanntes Projekt.');
