@@ -27,9 +27,14 @@ function createToolOutput(host) {
   let disclosure, pendingLarge, latest, frame, revision = 0, renderedRevision = 0, displayedText = '', waiting = false;
 
   function selectionBlocksChange() {
+    // Querying Selection can force layout. A hidden output cannot contain visible selected text.
+    if (!pre.isConnected || pre.hidden) return false;
+    for (let details = pre.closest('details'); details; details = details.parentElement?.closest('details')) {
+      if (!details.open) return false;
+    }
     const selection = document.getSelection();
     const range = selection?.rangeCount && !selection.isCollapsed && selection.getRangeAt(0);
-    if (!range || !pre.isConnected || !range.intersectsNode(pre)) return false;
+    if (!range || !range.intersectsNode(pre)) return false;
     if (!waiting) document.addEventListener('selectionchange', retrySelection, { once: true });
     waiting = true;
     return true;
