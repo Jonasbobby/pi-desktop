@@ -1,6 +1,9 @@
 const $ = id => document.getElementById(id);
 const chat = $('chat'), scroll = $('scroll'), draft = $('draft'), ask = $('ask');
 const api = window.pi, commandMenu = $('commands');
+const chatPosition = createChatPosition(scroll, chat, () => localStorage), anchorOccurrences = new Map();
+window.addEventListener('beforeunload', chatPosition.save);
+let displayedGeneration, latestGeneration = 0, pendingTranscript = [];
 let cwd, general = false, ready = false, busy = false, locked = false, projects = [], partial, frame, activeQuestion;
 let models = [], currentModel, activeThinking, commands = [], suggestions = [], selectedCommand = 0, commandNavigated = false;
 const hiddenModelsKey = 'pi-desktop-hidden-models';
@@ -160,8 +163,8 @@ function openMarkdownLink(event, onError) {
   event.preventDefault();
   if (link.hasAttribute('href')) api.link(link.href).catch(error => onError(error.message));
 }
-function bottom(force = false) {
-  const stick = force || scroll.scrollHeight - scroll.clientHeight - scroll.scrollTop < 100;
+function bottom() {
+  const stick = scroll.scrollHeight - scroll.clientHeight - scroll.scrollTop < 100;
   return () => { if (stick) scroll.scrollTop = scroll.scrollHeight; };
 }
 function add(node) { chat.append(node); $('empty').hidden = true; }
@@ -401,8 +404,7 @@ async function refreshChats() {
     const state = await api.chats();
     if (!state || read !== chatRead) return;
     chatEntries = state.chats;
-    activeChat = state.activeId;
-    activeChatName = state.activeName;
+    if (state.activeId === activeChat) activeChatName = state.activeName;
     chatListError = undefined;
   } catch {
     if (read !== chatRead) return;
@@ -455,6 +457,7 @@ $('chat-delete').onclick = () => withChatActions(async id => {
   }
   renameDialog.close();
   if (result.deleted) {
+    chatPosition.remove({ cwd, general, sessionId: id });
     if (deletedScope.key === draftScope.key) {
       draft.value = '';
       attachments = [];
@@ -546,6 +549,7 @@ function collapseActivity() {
 }
 function resetChat() {
   chat.replaceChildren();
+  anchorOccurrences.clear();
   $('empty').hidden = false;
   tools.clear();
   activeSubagents.clear();
@@ -556,8 +560,13 @@ function resetChat() {
 }
 function apply(state) {
   if (!state) return;
+  const generation = state.chatGeneration;
+  if (Number.isSafeInteger(generation) && generation <= latestGeneration && generation !== displayedGeneration) return;
   projects = state.projects || projects;
   if (state.cwd) {
+    chatPosition.leave();
+    displayedGeneration = generation;
+    if (Number.isSafeInteger(generation)) latestGeneration = Math.max(latestGeneration, generation);
     cwd = state.cwd;
     general = state.general === true;
     selectChatDraft(state);
@@ -573,7 +582,6 @@ function apply(state) {
     updateCommands();
     resetChat();
     for (const message of state.messages) showMessage(message, false);
-    bottom(true)();
   }
   if (state.startupError) notice(state.startupError, true);
   displayPath();
@@ -581,6 +589,12 @@ function apply(state) {
   renderChats();
   if (state.cwd) void refreshChats();
   showStatus(busy ? 'Pi arbeitet …' : !ready ? 'Projekt auswählen' : activeChat ? 'Bereit' : 'Kein Chat geöffnet');
+  if (state.cwd) {
+    chatPosition.open(state);
+    const matching = pendingTranscript.filter(event => event.chatGeneration === displayedGeneration);
+    pendingTranscript = pendingTranscript.filter(event => event.chatGeneration > latestGeneration);
+    for (const event of matching) receiveEvent(event);
+  }
 }
 async function runChange(action, fromNavigation = false) {
   if (busy || locked || sending || stopping) return;
@@ -713,10 +727,12 @@ function showTool(id, name, args, live = busy) {
   if (tools.has(id)) return tools.get(id);
   if (name === 'desktop_subagent') {
     const agent = startSubagentCard(args, live);
+    if (typeof id === 'string') agent.card.dataset.chatAnchor = `tool:${id}`;
     tools.set(id, agent);
     return agent;
   }
   const item = mk('details');
+  if (typeof id === 'string') item.dataset.chatAnchor = `tool:${id}`;
   const heading = mk('summary', '', `Tool · ${name || 'Pi'}`);
   item.append(heading);
   if (args !== undefined) item.append(mk('pre', '', JSON.stringify(args, null, 2)));
@@ -756,12 +772,16 @@ function showMessage(message, live = busy) {
   if (role === 'assistant') {
     const view = takePartial();
     const text = textOf(content);
-    if (text) { markdown(view.text, text, { codeBlocks: true }); if (!view.article.isConnected) add(view.article); }
-    else view.article.remove();
+    if (text) {
+      view.article.dataset.chatAnchor = messageAnchor(message, anchorOccurrences);
+      markdown(view.text, text, { codeBlocks: true });
+      if (!view.article.isConnected) add(view.article);
+    } else view.article.remove();
     if (message.errorMessage && message.stopReason !== 'aborted') notice(message.errorMessage, true);
     for (const block of content || []) if (block.type === 'toolCall') showTool(block.id, block.name, block.arguments, live);
   } else if (role === 'user' || (role === 'custom' && message.display)) {
     const view = card('user', role === 'user' ? 'DU' : 'EXTENSION');
+    view.article.dataset.chatAnchor = messageAnchor(message, anchorOccurrences);
     const images = Array.isArray(content) ? content.filter(block => block.type === 'image').map(imagePreview).filter(Boolean) : [];
     view.text.textContent = textOf(content) || (images.length ? '' : '[Anhang]');
     if (images.length) { const strip = mk('div', 'attachments'); strip.append(...images); view.text.append(strip); }
@@ -1889,10 +1909,18 @@ $('compose').onsubmit = event => { event.preventDefault(); void sendPrompt(); };
 $('queue-later').onclick = () => sendPrompt('followUp');
 $('queue-next').onclick = () => sendPrompt('steer');
 $('queue-cancel').onclick = () => setFooterPanel(undefined, draft);
-api.onEvent(event => {
+function receiveEvent(event) {
+  const generation = event.chatGeneration;
+  if (Number.isSafeInteger(generation) && generation !== displayedGeneration) {
+    // RPC/IPC events may arrive before the snapshot returned by a chat-open request.
+    if (generation > latestGeneration && pendingTranscript.length < 512) pendingTranscript.push(event);
+    return;
+  }
   const stick = bottom();
   switch (event.type) {
     case 'opening': {
+      chatPosition.leave();
+      displayedGeneration = undefined;
       saveDraft();
       if (cwd !== event.cwd) chatSearch.value = '';
       cwd = event.cwd;
@@ -1914,8 +1942,10 @@ api.onEvent(event => {
       resetChat(); displayPath(); listProjects(); showStatus('Projekt wird geladen …');
       break;
     }
-    case 'snapshot': apply(event.state); break;
+    case 'snapshot': apply(event.state); return;
     case 'disconnected':
+      chatPosition.leave();
+      displayedGeneration = undefined;
       saveDraft();
       ready = busy = false;
       models = []; currentModel = activeThinking = undefined; commands = [];
@@ -2002,7 +2032,8 @@ api.onEvent(event => {
       break;
   }
   stick();
-});
+}
+api.onEvent(receiveEvent);
 renderModels();
 sync();
 runChange(() => api.init());

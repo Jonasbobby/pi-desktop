@@ -58,6 +58,15 @@ contextBridge.exposeInMainWorld('testDraftState', (project, sessionId, sessionSa
     ...state, cwd: `C:/layout-fixture/${project}`, sessionId, sessionSaved, temporary
   } });
 });
+contextBridge.exposeInMainWorld('testScrollState', (sessionId, chatGeneration, leading = 0) => {
+  fixtureSessionId = sessionId;
+  const messages = Array.from({ length: 80 + leading }, (_, index) => {
+    const number = index - leading, body = `Absatz mit unterschiedlicher Höhe. `.repeat(1 + Math.abs(number) % 7);
+    return { role: number % 2 ? 'user' : 'assistant', timestamp: 1700000000000 + number,
+      content: `${sessionId}#${number}: ${body}` };
+  });
+  onEvent({ type: 'snapshot', state: { ...state, sessionId, chatGeneration, messages } });
+});
 contextBridge.exposeInMainWorld('testComposerState', supportsImages => {
   const active = { ...model, supportsImages };
   onEvent({ type: 'snapshot', state: {

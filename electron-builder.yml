@@ -24,6 +24,7 @@ files:
   - preload.cjs
   - renderer.js
   - renderer/updates.js
+  - renderer/chat-position.js
   - index.html
   - style.css
   - special-themes.css

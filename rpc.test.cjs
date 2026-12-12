@@ -11,6 +11,7 @@ const { AuthFlow } = require('./provider-auth.cjs');
 const { usageHeaders, codexUsageEvent } = require('./usage-headers.cjs');
 const { windowIconPixels } = require('./app-icon.cjs');
 const { markdownEnter, markdownTokens } = require('./markdown-editor.js');
+const { messageAnchor } = require('./renderer/chat-position.js');
 
 test('continues indentation and Markdown lists, but not inside fenced code', () => {
   const enter = value => {
@@ -274,6 +275,16 @@ test('context edits preserve BOM/CRLF and reject external modifications', () => 
     assert.throws(() => saveContext(file, revision, 'Outdated edit'), /außerhalb/);
     assert.throws(() => readContext(undefined), /Datei hat sich geändert/);
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('derives distinct message anchors across duplicates without storing the message text', () => {
+  const first = { role: 'user', timestamp: 100, content: [{ type: 'text', text: 'Fixture body' }] };
+  const second = { ...first, content: [{ type: 'text', text: 'Another fixture body' }] };
+  const replay = messages => { const seen = new Map(); return messages.map(message => messageAnchor(message, seen)); };
+  const keys = replay([first, second, first]);
+  assert.equal(new Set(keys).size, 3);
+  assert.deepEqual(replay([{ ...second, timestamp: 99 }, first, second, first]).slice(1), keys);
+  assert.ok(keys.every(key => !key.includes('Fixture')));
 });
 
 test('merges Pi resources with desktop commands and recognizes slash input', () => {

@@ -22,7 +22,8 @@ const icon = path.join(__dirname, 'pi.ico');
 const agentDir = app.isPackaged ? path.join(app.getPath('home'), '.pi', 'agent') : path.resolve(__dirname, '..');
 app.setName('Pi Desktop');
 app.setAppUserModelId(appId);
-let window, backend, cwd, general = false, busy = false, changing = false, quitting = false, readyToQuit = false;
+let window, backend, cwd, general = false, busy = false, changing = false, quitting = false, readyToQuit = false, chatGeneration = 0;
+const isTranscriptEvent = type => type === 'queue_update' || /^(message_|tool_execution_|agent_|compaction_|auto_retry_)/.test(type);
 const generalProject = 'pi-desktop:general';
 const currentProject = () => general ? generalProject : cwd;
 let projects = [], startup = projectArg(process.argv), promptPending = false, stopping = false;
@@ -119,6 +120,12 @@ function eventFrom(client, event) {
     questions.set(event.id, request);
     if (event.timeout) setTimeout(() => { if (questions.get(event.id) === request) questions.delete(event.id); }, event.timeout).unref();
   }
+  const chatEditorEvent = event.type === 'extension_ui_request' && event.method === 'set_editor_text';
+  if (isTranscriptEvent(event.type) || chatEditorEvent) {
+    // An idle session change can emit events during its hooks. The snapshot owns this transition interval.
+    if (!client.switchingTranscript && client.chatGeneration) send({ ...event, chatGeneration: client.chatGeneration });
+    return;
+  }
   send(event);
 }
 async function availableModels(client) {
@@ -146,7 +153,7 @@ async function snapshot(client = backend, project = cwd, isGeneral = general) {
   ]);
   client.extensionCommands = new Set(commands.filter(command => command.source === 'extension').map(command => command.name));
   const sessionSaved = Boolean(state.sessionFile && fs.existsSync(state.sessionFile));
-  return { cwd: project, general: isGeneral, messages, projects: projects.filter(item => item !== generalProject), sessionId: state.sessionId, sessionName: state.sessionName, sessionSaved, model: modelInfo(state.model), thinking, models, commands: commandList(commands.filter(command => !internal(command.name))), busy };
+  return { cwd: project, general: isGeneral, messages, projects: projects.filter(item => item !== generalProject), sessionId: state.sessionId, sessionName: state.sessionName, sessionSaved, chatGeneration: client.chatGeneration, model: modelInfo(state.model), thinking, models, commands: commandList(commands.filter(command => !internal(command.name))), busy };
 }
 function sessionDir(project, isGeneral = general) {
   const key = createHash('sha256').update((isGeneral ? generalProject : project).toLowerCase()).digest('hex');
@@ -181,13 +188,7 @@ async function openProject(directory, { reload = false, sessionFile, keepExistin
     ] : [];
     const client = new Rpc(nodeExecutable(), [cli, '--mode', 'rpc', ...generalArgs, '--extension', bridge, '--session-dir', sessions, ...sessionArgs], {
       cwd: project, env: { ...process.env, PI_MANAGED_INSTALL_ROOT: root, PI_DESKTOP_GENERAL_WORKSPACE: isGeneral ? '1' : '', PI_DESKTOP_SUBAGENT_POLICY_FILE: isGeneral ? '' : subagentPolicyFile() },
-    }, event => eventFrom(client, event), reason => {
-      if (backend !== client) return;
-      backend = undefined;
-      busy = false;
-      clearQuestions();
-      send({ type: 'disconnected', reason });
-    });
+    }, event => eventFrom(client, event), reason => disconnectBackend(client, reason));
     if (!keepExisting) backend = client;
     let state;
     try {
@@ -213,7 +214,7 @@ async function openProject(directory, { reload = false, sessionFile, keepExistin
     projects = [selected, ...projects.filter(item => item.toLowerCase() !== selected.toLowerCase())].slice(0, 12);
     try { fs.writeFileSync(projectFile(), JSON.stringify(projects, null, 2)); }
     catch (error) { send({ type: 'notice', text: `Projektliste konnte nicht gespeichert werden: ${error.message}` }); }
-    return { ...state, projects: projects.filter(item => item !== generalProject) };
+    return activateTranscript(client, { ...state, projects: projects.filter(item => item !== generalProject) });
   } finally { changing = false; }
 }
 function handle(name, handler) {
@@ -224,9 +225,45 @@ function handle(name, handler) {
     return handler(...args);
   });
 }
+function disconnectBackend(client, reason) {
+  if (backend !== client) return;
+  backend = undefined;
+  busy = false;
+  clearQuestions();
+  send({ type: 'disconnected', reason, chatGeneration: client.chatGeneration });
+}
+function activateTranscript(client, state) {
+  client.chatGeneration = ++chatGeneration;
+  client.chatSessionId = state.sessionId;
+  return { ...state, chatGeneration: client.chatGeneration };
+}
+async function switchTranscript(client, action) {
+  client.switchingTranscript = true;
+  let switched = false;
+  try {
+    const result = await action();
+    if (result?.cancelled) return { result, state: null };
+    switched = true;
+    const state = await snapshot(client);
+    if (client !== backend || client.ended) throw new Error('Der neue Chat ist nicht verfügbar.');
+    return { result, state: activateTranscript(client, state) };
+  } catch (error) {
+    if (client === backend) {
+      if (!switched) {
+        try { switched = (await client.request('get_state', {}, 3000)).sessionId !== client.chatSessionId; }
+        catch { switched = true; }
+      }
+      if (switched) {
+        disconnectBackend(client, 'Der Chatwechsel konnte nicht bestätigt werden. Öffne den gewünschten Chat erneut.');
+        await client.stop();
+      }
+    }
+    throw error;
+  } finally { client.switchingTranscript = false; }
+}
 async function newChat(client) {
-  const result = await client.request('new_session', {}, 900000);
-  return result?.cancelled ? null : snapshot();
+  const { state } = await switchTranscript(client, () => client.request('new_session', {}, 900000));
+  return state;
 }
 function askDesktop(question) {
   const id = randomUUID();
@@ -280,12 +317,12 @@ async function runBuiltin(client, name, args) {
         const selected = await askDesktop({ method: 'select', title: 'Chat abzweigen',
           message: 'Wähle die Nachricht, vor der ein neuer Chat beginnen soll.', options, confirmLabel: 'Abzweigen' });
         if (!selected || backend !== client || quitting) return {};
-        const result = await request('fork', { entryId: messages[options.indexOf(selected)].entryId });
-        return result.cancelled ? {} : { state: await snapshot(), draft: result.text };
+        const { result, state } = await switchTranscript(client, () => request('fork', { entryId: messages[options.indexOf(selected)].entryId }));
+        return state ? { state, draft: result.text } : {};
       }
       case 'clone': {
-        const result = await request('clone');
-        return result.cancelled ? {} : { state: await snapshot(), text: 'Chat wurde dupliziert.' };
+        const { state } = await switchTranscript(client, () => request('clone'));
+        return state ? { state, text: 'Chat wurde dupliziert.' } : {};
       }
       case 'compact': {
         const result = await request('compact', args ? { customInstructions: args } : {});
@@ -554,8 +591,8 @@ function handlers() {
       const manager = await chatManager(managedPi(agentDir).packageDir);
       sessionPath = resolveDesktopChat(manager, cwd, sessionDir(cwd), id);
       if (client) {
-        const result = await client.request('switch_session', { sessionPath }, 900000);
-        return result.cancelled ? null : await snapshot();
+        const { state } = await switchTranscript(client, () => client.request('switch_session', { sessionPath }, 900000));
+        return state;
       }
     } finally { changing = false; }
     return openProject(currentProject(), { reload: true, sessionFile: sessionPath });
@@ -595,7 +632,7 @@ function handlers() {
         // Stop Pi before trashing its current file so shutdown hooks cannot recreate it.
         backend = undefined;
         await client.stop();
-        state = { cwd, general, projects: projects.filter(item => item !== generalProject), messages: [], models: [], commands: [], busy: false };
+        state = { cwd, general, projects: projects.filter(item => item !== generalProject), chatGeneration: ++chatGeneration, messages: [], models: [], commands: [], busy: false };
       }
       try {
         if (saved) await shell.trashItem(resolveDesktopChat(manager, cwd, dir, id));
