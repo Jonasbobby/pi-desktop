@@ -91,6 +91,14 @@
           <button id="queue-next" type="button" class="secondary">Als Nächstes bearbeiten</button>
           <button id="queue-cancel" type="button">Abbrechen</button>
         </div>
+        <div id="stop-choice" class="footer-panel" role="group" aria-label="Auftrag stoppen" aria-describedby="stop-choice-help" hidden>
+          <p id="stop-choice-help">Was soll mit den wartenden Nachrichten passieren?</p>
+          <div class="actions">
+            <button id="stop-current" type="button" class="secondary">Auftrag stoppen, Warteschlange fortsetzen</button>
+            <button id="stop-all" type="button" class="danger">Alles stoppen und Warteschlange leeren</button>
+            <button id="stop-cancel" type="button">Abbrechen</button>
+          </div>
+        </div>
       </div>
       <form id="compose" class="compose">
         <ul id="commands" class="commands" role="listbox" aria-label="Pi-Befehle" hidden></ul>
@@ -99,7 +107,7 @@
         <div id="attachments" class="attachments" aria-label="Anhänge" hidden></div>
         <input id="image-files" type="file" accept="image/png,image/jpeg,image/webp" multiple hidden>
         <div id="drop-hint" class="drop-hint" hidden>Screenshot hier ablegen</div>
-        <div class="compose-bottom"><button id="attach" type="button" class="secondary" aria-label="Screenshot anhängen" title="Screenshot anhängen (auch mit Strg+V)">+</button><button id="stop" type="button" class="secondary" hidden>Stoppen</button><button id="send" class="primary" aria-controls="queue-choice" aria-expanded="false" disabled>Senden <span aria-hidden="true">↑</span></button></div>
+        <div class="compose-bottom"><button id="attach" type="button" class="secondary" aria-label="Screenshot anhängen" title="Screenshot anhängen (auch mit Strg+V)">+</button><button id="stop" type="button" class="secondary" aria-controls="stop-choice" aria-expanded="false" hidden>Stoppen</button><button id="send" class="primary" aria-controls="queue-choice" aria-expanded="false" disabled>Senden <span aria-hidden="true">↑</span></button></div>
       </form>
       <div class="footer-row"><span id="status" role="status">Projekt auswählen</span><div class="footer-tools"><span id="quota-used" class="quota-used" title="Kein Kontingent gemeldet" aria-label="Kein Kontingent gemeldet">– %</span><button id="usage-open" type="button" class="secondary" aria-haspopup="dialog" disabled>Nutzung</button><div id="thinking" class="picker picker-up"></div><div id="model" class="picker picker-up"></div></div></div>
     </footer>

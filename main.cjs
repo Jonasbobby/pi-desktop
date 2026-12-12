@@ -498,6 +498,7 @@ function handlers() {
     if (!backend || changing || promptPending || stopping || quitting || (!queueMode && (busy || questions.size))) throw new Error('Pi ist noch nicht bereit.');
     if (typeof message !== 'string' || !message.trim() || message.length > 200000) throw new Error('Ungültige oder zu lange Nachricht.');
     if (queueMode !== undefined && !['steer', 'followUp'].includes(queueMode)) throw new Error('Unbekannter Warteschlangenmodus.');
+    if (queueMode && !busy) throw new Error('Der laufende Auftrag ist beendet. Prüfe deinen Entwurf und sende ihn bei Bedarf erneut.');
     const client = backend;
     const command = parseCommand(message);
     if (internal(command?.name)) throw new Error('Dieser Befehl ist für Pi Desktop reserviert.');
@@ -533,12 +534,13 @@ function handlers() {
     try { return await changeThinking(client, level); }
     finally { changing = false; }
   });
-  handle('abort', async () => {
+  handle('abort', async mode => {
+    if (mode !== 'current' && mode !== 'all') throw new Error('Unbekannter Stopp-Modus.');
     const client = backend;
-    if (!client || stopping) return;
+    if (!client || !busy || stopping) return;
     stopping = true;
     try {
-      await client.request('clear_queue');
+      if (mode === 'all') await client.request('clear_queue');
       const abort = client.request('abort');
       clearQuestions(client);
       await abort;

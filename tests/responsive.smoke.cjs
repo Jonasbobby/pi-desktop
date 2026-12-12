@@ -125,6 +125,43 @@ app.whenReady().then(async () => {
     assert.ok(metrics.chat >= 120 && metrics.model >= 60 && metrics.controls && metrics.stop && metrics.queueChoice,
       `${theme} at 125% zoom: ${JSON.stringify(metrics)}`);
   }
+  assert.deepEqual(await inPage(`
+    const before = $('draft').value;
+    emitTestEvent({ type: 'agent_settled', aborted: false });
+    $('queue-later').click();
+    return [$('queue-choice').hidden, document.activeElement.id, $('draft').value === before, !$('send').disabled];
+  `), [true, 'draft', true, true], 'settling closes the send menu without consuming the draft');
+  assert.deepEqual(await inPage(`
+    emitTestEvent({ type: 'agent_start' });
+    emitTestEvent({ type: 'tool_execution_start', toolCallId: 'live-tool', toolName: 'Fixture' });
+    const details = $('chat').lastElementChild;
+    const initiallyOpen = details.open;
+    details.querySelector('summary').click();
+    return [initiallyOpen, details.open];
+  `), [true, false], 'running tool details can be collapsed');
+  const beforeStopMenu = await layout();
+  assert.deepEqual(await inPage(`
+    $('stop').click();
+    return [$('stop-choice').hidden, document.activeElement.id, testStops()];
+  `), [false, 'stop-current', []], 'opening the stop menu does not abort anything');
+  assert.equal((await layout()).chat, beforeStopMenu.chat);
+  assert.deepEqual(await inPage(`
+    escape('stop-current');
+    return [$('stop-choice').hidden, document.activeElement.id, testStops()];
+  `), [true, 'stop', []]);
+  assert.deepEqual(await inPage(`
+    $('stop').click(); $('stop-current').click();
+    return testStops();
+  `), ['current']);
+  assert.deepEqual(await inPage(`
+    $('stop').click(); $('stop-all').click();
+    return testStops();
+  `), ['current', 'all']);
+  assert.deepEqual(await inPage(`
+    emitTestEvent({ type: 'queue_update' });
+    $('stop').click();
+    return [$('stop-choice').hidden, testStops()];
+  `), [true, ['current', 'all', 'current']], 'stop without a queue stays one click');
   assert.deepEqual(pageErrors, []);
   console.log('Responsive layout smoke test passed');
   app.exit(0);

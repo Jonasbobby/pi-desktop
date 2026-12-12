@@ -8,11 +8,14 @@ const state = {
   sessionId: chats[0].id, models: [model], model, thinking: { level: 'low', levels: ['off', 'low', 'high'] }, commands: []
 };
 let onEvent;
+const stops = [];
 contextBridge.exposeInMainWorld('pi', {
   init: async () => state,
   chats: async () => ({ chats, activeId: chats[0].id }),
   'window-icon': async () => {},
   'pi-update-check': async () => null,
+  abort: async mode => { stops.push(mode); },
   onEvent: listener => { onEvent = listener; }
 });
 contextBridge.exposeInMainWorld('emitTestEvent', event => onEvent(event));
+contextBridge.exposeInMainWorld('testStops', () => stops.slice());

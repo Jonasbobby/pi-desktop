@@ -18,7 +18,9 @@ const chatSearch = $('chat-search'), renameDialog = $('chat-rename');
 let chatEntries = [], activeChat, activeChatName, chatRead = 0, chatLoaded = false, chatListError, renameTarget, draftKey;
 const tools = new Map(), liveDetails = new Set(), choices = new Map(), questions = [], drafts = new Map();
 const navigation = $('navigation'), navigationToggle = $('navigation-toggle'), narrowWindow = matchMedia('(width <= 820px)');
-const activityToggle = $('activity-toggle'), activityPanel = $('activity-panel'), queueChoice = $('queue-choice'), sendButton = $('send');
+const activityToggle = $('activity-toggle'), activityPanel = $('activity-panel');
+const queueChoice = $('queue-choice'), sendButton = $('send'), stopChoice = $('stop-choice'), stopButton = $('stop');
+const footerPanels = [[activityPanel, activityToggle], [queueChoice, sendButton], [stopChoice, stopButton]];
 const contextDialog = $('context'), contextSelect = $('context-file'), contextText = $('context-content');
 let contextEntries = [], contextFile, contextDraft, contextLoading = false;
 const contextTemplate = '# Projektanweisungen\n\n## Projektregeln\n<!-- Welche Konventionen und Grenzen gelten für Änderungen? -->\n\n## Tests und Prüfungen\n<!-- Welche Befehle sollen nach Änderungen ausgeführt werden? -->\n';
@@ -186,7 +188,7 @@ navigationToggle.onclick = () => {
   setNavigation(open, narrowWindow.matches);
 };
 function setFooterPanel(panel, focusTarget) {
-  for (const [view, trigger] of [[activityPanel, activityToggle], [queueChoice, sendButton]]) {
+  for (const [view, trigger] of footerPanels) {
     view.hidden = view !== panel;
     trigger.setAttribute('aria-expanded', String(view === panel));
   }
@@ -198,14 +200,14 @@ activityToggle.onclick = () => {
 };
 document.addEventListener('pointerdown', event => {
   if (narrowWindow.matches && !navigation.hidden && !navigation.contains(event.target) && !navigationToggle.contains(event.target)) setNavigation(false);
-  if ((!activityPanel.hidden && !activityPanel.contains(event.target) && !activityToggle.contains(event.target))
-      || (!queueChoice.hidden && !queueChoice.contains(event.target) && !sendButton.contains(event.target))) setFooterPanel();
+  if (footerPanels.some(([panel, button]) => !panel.hidden && !panel.contains(event.target) && !button.contains(event.target))) setFooterPanel();
 });
 document.addEventListener('keydown', event => {
   if (event.key !== 'Escape' || event.defaultPrevented || document.querySelector('dialog[open]')) return;
-  if (!activityPanel.hidden) {
+  const open = footerPanels.find(([panel]) => !panel.hidden);
+  if (open) {
     event.preventDefault();
-    setFooterPanel(undefined, activityToggle);
+    setFooterPanel(undefined, open[0] === queueChoice ? draft : open[1]);
   } else if (narrowWindow.matches && !navigation.hidden) {
     event.preventDefault();
     setNavigation(false, true);
@@ -228,9 +230,13 @@ function sync() {
   draft.disabled = ready && !activeChat;
   $('attach').disabled = draft.disabled || locked || sending || loadingImages || attachments.length >= 4;
   sendButton.disabled = !ready || !activeChat || locked || sending || stopping || loadingImages || (!draft.value.trim() && !attachments.length);
-  $('stop').hidden = !busy;
-  $('stop').disabled = stopping;
-  if (sendButton.disabled && !queueChoice.hidden) setFooterPanel();
+  const stopFocused = document.activeElement === stopButton;
+  stopButton.hidden = !busy;
+  stopButton.disabled = stopping;
+  if ((!queueChoice.hidden && (!busy || sendButton.disabled)) || (!stopChoice.hidden && (!busy || stopping))) {
+    const hadFocus = queueChoice.contains(document.activeElement) || stopChoice.contains(document.activeElement);
+    setFooterPanel(undefined, hadFocus ? (draft.disabled ? scroll : draft) : undefined);
+  } else if (stopFocused && !busy) (draft.disabled ? scroll : draft).focus({ preventScroll: true });
 }
 function renderModels() {
   const index = models.findIndex(item => item.provider === currentModel?.provider && item.id === currentModel?.id);
@@ -663,7 +669,6 @@ function showTool(id, name, args, live = busy) {
   if (live) {
     item.open = true;
     liveDetails.add(item);
-    heading.onclick = event => { if (liveDetails.has(item)) event.preventDefault(); };
   }
   add(item);
   const tool = { heading, output, name };
@@ -862,12 +867,23 @@ function clearQuestionCards() {
 ask.addEventListener('cancel', event => { event.preventDefault(); finishQuestion(null); });
 $('open').onclick = () => runChange(() => api.choose(), true);
 $('new').onclick = () => runChange(() => api.new(), true);
-$('stop').onclick = async () => {
+async function stopRequest(mode) {
+  if (!busy || stopping) return;
+  setFooterPanel(undefined, draft.disabled ? scroll : draft);
   stopping = true;
   sync();
-  try { await api.abort(); } catch (error) { notice(error.message, true); }
+  try { await api.abort(mode); } catch (error) { notice(error.message, true); }
   finally { stopping = false; sync(); }
+}
+stopButton.onclick = () => {
+  if ($('pending-list').childElementCount) {
+    hideCommands();
+    setFooterPanel(stopChoice, $('stop-current'));
+  } else void stopRequest('current');
 };
+$('stop-current').onclick = () => stopRequest('current');
+$('stop-all').onclick = () => stopRequest('all');
+$('stop-cancel').onclick = () => setFooterPanel(undefined, stopButton);
 function contextDirty() { return contextFile && (contextFile.isNew || contextText.value !== contextFile.original); }
 function projectPrefix() { return `${cwd.replace(/[\\/]+$/, '')}\\`; }
 function renderContextSelect(selected) {
@@ -1656,7 +1672,7 @@ for (const [theme, name] of themes) {
 }
 try { applyTheme(localStorage.getItem('pi-desktop-theme')); } catch { applyTheme('purple'); }
 async function sendPrompt(queueMode) {
-  if (sendButton.disabled) return;
+  if (sendButton.disabled || (queueMode && !busy)) return;
   const text = draft.value, images = attachments;
   const message = text.trim() ? text : 'Schau dir den angehängten Screenshot an.';
   const name = /^\/([\w.:-]+)(?=\s|$)/.exec(message.trim())?.[1];
@@ -1726,9 +1742,6 @@ $('compose').onsubmit = event => { event.preventDefault(); void sendPrompt(); };
 $('queue-later').onclick = () => sendPrompt('followUp');
 $('queue-next').onclick = () => sendPrompt('steer');
 $('queue-cancel').onclick = () => setFooterPanel(undefined, draft);
-queueChoice.onkeydown = event => {
-  if (event.key === 'Escape') { event.preventDefault(); setFooterPanel(undefined, draft); }
-};
 api.onEvent(event => {
   const stick = bottom();
   switch (event.type) {
