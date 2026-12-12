@@ -1,5 +1,5 @@
 /* Special appearance presets for Pi Desktop. Keep colors paired for light-dark(). */
-:is(:root, .theme-card)[data-theme="handheld"] {
+:is(:root, .theme-card)[data-design="handheld"] {
   --hue: 83; --chroma: .72;
   --base: light-dark(#e8ebcf, #151a11); --panel: light-dark(#f5f7df, #20271a); --sidebar: light-dark(#d5dcb4, #1a2115);
   --input: light-dark(#f8f9e6, #182013); --button: var(--panel); --hover: var(--tint);
@@ -17,10 +17,10 @@
   --workspace-pattern-size: 6px 6px;
   --scrollbar-radius: 0px;
 }
-:root[data-theme="handheld"] .logo { outline: 1px solid var(--accent); outline-offset: 3px; }
-:root[data-theme="handheld"] .top { min-height: 60px; }
+:root[data-design="handheld"] .logo { outline: 1px solid var(--accent); outline-offset: 3px; }
+:root[data-design="handheld"] .top { min-height: 60px; }
 
-:is(:root, .theme-card)[data-theme="editorial"] {
+:is(:root, .theme-card)[data-design="editorial"] {
   --hue: 27; --chroma: .82;
   --base: light-dark(#f5f0e7, #211d1a); --panel: light-dark(#fffdf8, #2b2521); --sidebar: light-dark(#e9e1d5, #26211e);
   --input: var(--panel); --button: var(--panel); --hover: var(--tint);
@@ -37,15 +37,15 @@
   --workspace-pattern: none;
 }
 
-:root[data-theme="editorial"] .empty h2 { font-size: clamp(24px, 5vw, 42px); }
-:root[data-theme="editorial"] .top { border-bottom: 3px double var(--line); }
-:root[data-theme="editorial"] article:not(.notice) {
+:root[data-design="editorial"] .empty h2 { font-size: clamp(24px, 5vw, 42px); }
+:root[data-design="editorial"] .top { border-bottom: 3px double var(--line); }
+:root[data-design="editorial"] article:not(.notice) {
   border-inline: 0;
   border-block-start: 1px solid var(--line);
   border-block-end: 1px solid var(--line);
 }
 
-:is(:root, .theme-card)[data-theme="orbital"] {
+:is(:root, .theme-card)[data-design="orbital"] {
   --hue: 199; --chroma: .88;
   --base: light-dark(#edf2f2, #10171b); --panel: light-dark(#fbfdfb, #192329); --sidebar: light-dark(#dce6e6, #141e24);
   --input: var(--panel); --button: var(--panel); --hover: var(--tint);
@@ -63,17 +63,17 @@
   --workspace-pattern-size: 16px 16px;
   --scrollbar-radius: 3px;
 }
-:root[data-theme="orbital"] article:not(.notice),
-.theme-card[data-theme="orbital"] .theme-preview {
+:root[data-design="orbital"] article:not(.notice),
+.theme-card[data-design="orbital"] .theme-preview {
   clip-path: polygon(0 0, calc(100% - 9px) 0, 100% 9px, 100% 100%, 9px 100%, 0 calc(100% - 9px));
 }
 /* The composer uses painted corners so its command menu stays unclipped. */
-:root[data-theme="orbital"] .compose {
+:root[data-design="orbital"] .compose {
   background-image: linear-gradient(225deg, var(--base) 6px, var(--line) 6px 7px, transparent 7px), linear-gradient(45deg, var(--base) 6px, var(--line) 6px 7px, transparent 7px);
   background-position: top right, bottom left;
   background-size: 12px 12px;
   background-repeat: no-repeat;
 }
-:root[data-theme="orbital"] .text blockquote {
+:root[data-design="orbital"] .text blockquote {
   border-left-color: var(--accent);
 }

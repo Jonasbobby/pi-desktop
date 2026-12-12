@@ -1880,34 +1880,53 @@ appearanceOptions.onchange = event => {
   applyAppearance(event.target.value);
   try { localStorage.setItem('pi-desktop-appearance', appearance); } catch { /* Appearance still applies in this window. */ }
 };
-const presetThemes = new Map([
+const designThemes = new Map([
+  ['standard', 'Standard'], ['rund', 'Rund'], ['terminal', 'Terminal'], ['blueprint', 'Blueprint'],
   ['handheld', 'Taschenkonsole'], ['editorial', 'Redaktion'], ['orbital', 'Raumstation'],
-  ['terminal', 'Terminal'], ['studio', 'Studio'], ['blueprint', 'Blueprint'],
   ['nordlicht', 'Nordlicht'], ['espresso', 'Espresso'], ['paper', 'Papier & Tinte'], ['arcade', 'Arcade'], ['graphite', 'Graphit'],
 ]);
-const themes = new Map([
-  ...presetThemes,
-  ['purple', 'Lila'], ['blue', 'Blau'], ['teal', 'Türkis'], ['green', 'Grün'], ['gold', 'Gold'],
+const accentThemes = new Map([
+  ['design', 'Designfarbe'], ['purple', 'Lila'], ['blue', 'Blau'], ['teal', 'Türkis'], ['green', 'Grün'], ['gold', 'Gold'],
   ['orange', 'Orange'], ['red', 'Rot'], ['pink', 'Rosa'], ['white', 'Weiß'],
 ]);
-const themeInputs = new Map();
-function applyTheme(value) {
-  const theme = themes.has(value) ? value : 'purple';
-  themeInputs.get(theme).checked = true;
-  $('theme-current').textContent = themes.get(theme);
-  document.documentElement.dataset.theme = theme;
+const designInputs = new Map(), accentInputs = new Map(), themeCards = [];
+let selectedDesign = 'standard', selectedAccent = 'purple';
+function syncThemePreviews() {
+  for (const card of themeCards) {
+    card.label.dataset.design = card.kind === 'design' ? card.value : selectedDesign;
+    card.label.dataset.accent = card.kind === 'accent' ? card.value : selectedAccent;
+  }
+}
+function applyThemeSelection(design, accent) {
+  const selection = normalizeThemeSelection(design, accent);
+  selectedDesign = selection.design;
+  selectedAccent = selection.accent;
+  designInputs.get(selectedDesign).checked = true;
+  accentInputs.get(selectedAccent).checked = true;
+  document.documentElement.dataset.design = selectedDesign;
+  document.documentElement.dataset.accent = selectedAccent;
+  $('theme-current').textContent = selectedAccent === 'design'
+    ? designThemes.get(selectedDesign)
+    : `${designThemes.get(selectedDesign)} · ${accentThemes.get(selectedAccent)}`;
+  syncThemePreviews();
   updateWindowIcon();
 }
-for (const [theme, name] of themes) {
+function saveThemeSelection() {
+  try {
+    localStorage.setItem('pi-desktop-design', selectedDesign);
+    localStorage.setItem('pi-desktop-accent', selectedAccent);
+  } catch { /* The selection still applies for this window. */ }
+}
+function addThemeCard(kind, value, name, containerId, inputName, inputs) {
   const label = mk('label', 'theme-card'), radio = mk('input', 'theme-option');
-  label.dataset.theme = theme;
   radio.type = 'radio';
-  radio.name = 'desktop-theme';
-  radio.value = theme;
+  radio.name = inputName;
+  radio.value = value;
   radio.onchange = () => {
     if (!radio.checked) return;
-    applyTheme(theme);
-    try { localStorage.setItem('pi-desktop-theme', theme); } catch { /* Theme still applies for this window. */ }
+    if (kind === 'design') applyThemeSelection(value, selectedAccent);
+    else applyThemeSelection(selectedDesign, value);
+    saveThemeSelection();
   };
   const preview = mk('span', 'theme-preview');
   preview.setAttribute('aria-hidden', 'true');
@@ -1915,10 +1934,20 @@ for (const [theme, name] of themes) {
   previewChat.append(mk('span', 'theme-preview-code'));
   preview.append(mk('span', 'theme-preview-sidebar'), previewChat);
   label.append(radio, preview, mk('span', 'theme-name', name));
-  $(presetThemes.has(theme) ? 'theme-presets' : 'theme-options').append(label);
-  themeInputs.set(theme, radio);
+  $(containerId).append(label);
+  inputs.set(value, radio);
+  themeCards.push({ label, kind, value });
 }
-try { applyTheme(localStorage.getItem('pi-desktop-theme')); } catch { applyTheme('purple'); }
+for (const [design, name] of designThemes) addThemeCard('design', design, name, 'design-options', 'desktop-design', designInputs);
+for (const [accent, name] of accentThemes) addThemeCard('accent', accent, name, 'accent-options', 'desktop-accent', accentInputs);
+let storedDesign, storedAccent, legacyTheme;
+try {
+  storedDesign = localStorage.getItem('pi-desktop-design');
+  storedAccent = localStorage.getItem('pi-desktop-accent');
+  legacyTheme = localStorage.getItem('pi-desktop-theme');
+} catch { /* Use the default standard design with the purple accent. */ }
+applyThemeSelection(...Object.values(normalizeThemeSelection(storedDesign, storedAccent, legacyTheme)));
+saveThemeSelection();
 async function sendPrompt(queueMode) {
   if (sendButton.disabled || (queueMode && !busy)) return;
   const text = draft.value, images = attachments;

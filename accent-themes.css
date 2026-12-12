@@ -1,0 +1,37 @@
+/* Accent colors intentionally load after every design so they can override only the accent variables. */
+:is(:root, .theme-card)[data-accent="purple"] {
+  --hue: 262; --accent-source: light-dark(#5c399b, #b6a1ff); --accent-hover-source: light-dark(#482782, #d3c4ff);
+  --on-accent: light-dark(#fff, #190e36); --brand-background: linear-gradient(140deg, var(--accent-hover), var(--accent));
+}
+:is(:root, .theme-card)[data-accent="blue"] {
+  --hue: 250; --accent-source: light-dark(#5c399b, #b6a1ff); --accent-hover-source: light-dark(#482782, #d3c4ff);
+  --on-accent: light-dark(#fff, #190e36); --brand-background: linear-gradient(140deg, var(--accent-hover), var(--accent));
+}
+:is(:root, .theme-card)[data-accent="teal"] {
+  --hue: 188; --accent-source: light-dark(#5c399b, #b6a1ff); --accent-hover-source: light-dark(#482782, #d3c4ff);
+  --on-accent: light-dark(#fff, #190e36); --brand-background: linear-gradient(140deg, var(--accent-hover), var(--accent));
+}
+:is(:root, .theme-card)[data-accent="green"] {
+  --hue: 150; --accent-source: light-dark(#5c399b, #b6a1ff); --accent-hover-source: light-dark(#482782, #d3c4ff);
+  --on-accent: light-dark(#fff, #190e36); --brand-background: linear-gradient(140deg, var(--accent-hover), var(--accent));
+}
+:is(:root, .theme-card)[data-accent="gold"] {
+  --hue: 91; --accent-source: light-dark(#5c399b, #b6a1ff); --accent-hover-source: light-dark(#482782, #d3c4ff);
+  --on-accent: light-dark(#fff, #190e36); --brand-background: linear-gradient(140deg, var(--accent-hover), var(--accent));
+}
+:is(:root, .theme-card)[data-accent="orange"] {
+  --hue: 51; --accent-source: light-dark(#5c399b, #b6a1ff); --accent-hover-source: light-dark(#482782, #d3c4ff);
+  --on-accent: light-dark(#fff, #190e36); --brand-background: linear-gradient(140deg, var(--accent-hover), var(--accent));
+}
+:is(:root, .theme-card)[data-accent="red"] {
+  --hue: 24; --accent-source: light-dark(#5c399b, #b6a1ff); --accent-hover-source: light-dark(#482782, #d3c4ff);
+  --on-accent: light-dark(#fff, #190e36); --brand-background: linear-gradient(140deg, var(--accent-hover), var(--accent));
+}
+:is(:root, .theme-card)[data-accent="pink"] {
+  --hue: 340; --accent-source: light-dark(#5c399b, #b6a1ff); --accent-hover-source: light-dark(#482782, #d3c4ff);
+  --on-accent: light-dark(#fff, #190e36); --brand-background: linear-gradient(140deg, var(--accent-hover), var(--accent));
+}
+:is(:root, .theme-card)[data-accent="white"] {
+  --chroma: 0; --accent-source: light-dark(#5c399b, #b6a1ff); --accent-hover-source: light-dark(#482782, #d3c4ff);
+  --on-accent: light-dark(#fff, #190e36); --brand-background: linear-gradient(140deg, var(--accent-hover), var(--accent));
+}

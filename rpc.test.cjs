@@ -12,6 +12,7 @@ const { usageHeaders, codexUsageEvent } = require('./usage-headers.cjs');
 const { windowIconPixels } = require('./app-icon.cjs');
 const { markdownEnter, markdownTokens } = require('./markdown-editor.js');
 const { messageAnchor } = require('./renderer/chat-position.js');
+const { normalizeThemeSelection } = require('./renderer/theme-selection.js');
 
 test('continues indentation and Markdown lists, but not inside fenced code', () => {
   const enter = value => {
@@ -285,6 +286,16 @@ test('derives distinct message anchors across duplicates without storing the mes
   assert.equal(new Set(keys).size, 3);
   assert.deepEqual(replay([{ ...second, timestamp: 99 }, first, second, first]).slice(1), keys);
   assert.ok(keys.every(key => !key.includes('Fixture')));
+});
+
+test('migrates legacy themes into independent design and accent selections', () => {
+  assert.deepEqual(normalizeThemeSelection(null, null, 'studio'), { design: 'rund', accent: 'design' });
+  assert.deepEqual(normalizeThemeSelection(null, null, 'terminal'), { design: 'terminal', accent: 'design' });
+  assert.deepEqual(normalizeThemeSelection(null, null, 'nordlicht'), { design: 'nordlicht', accent: 'design' });
+  assert.deepEqual(normalizeThemeSelection(null, null, 'blue'), { design: 'standard', accent: 'blue' });
+  assert.deepEqual(normalizeThemeSelection('rund', 'orange', 'terminal'), { design: 'rund', accent: 'orange' });
+  assert.deepEqual(normalizeThemeSelection('invalid', 'pink', 'terminal'), { design: 'standard', accent: 'pink' });
+  assert.deepEqual(normalizeThemeSelection(null, null, 'unknown'), { design: 'standard', accent: 'purple' });
 });
 
 test('merges Pi resources with desktop commands and recognizes slash input', () => {

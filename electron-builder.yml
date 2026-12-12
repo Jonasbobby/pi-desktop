@@ -28,9 +28,11 @@ files:
   - renderer/chat-scroll.js
   - renderer/markdown-stream.js
   - renderer/tool-output.js
+  - renderer/theme-selection.js
   - index.html
   - style.css
   - special-themes.css
+  - accent-themes.css
   - pi.ico
   - app-icon.cjs
   - picker.js

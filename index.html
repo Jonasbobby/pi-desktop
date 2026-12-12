@@ -8,6 +8,7 @@
   <link rel="stylesheet" href="node_modules/@fontsource-variable/manrope/index.css">
   <link rel="stylesheet" href="style.css">
   <link rel="stylesheet" href="special-themes.css">
+  <link rel="stylesheet" href="accent-themes.css">
   <script defer src="node_modules/marked/lib/marked.umd.js"></script>
   <script defer src="node_modules/dompurify/dist/purify.min.js"></script>
   <script defer src="node_modules/@highlightjs/cdn-assets/highlight.min.js"></script>
@@ -22,6 +23,7 @@
   <script defer src="renderer/chat-scroll.js"></script>
   <script defer src="renderer/markdown-stream.js"></script>
   <script defer src="renderer/tool-output.js"></script>
+  <script defer src="renderer/theme-selection.js"></script>
   <script defer src="renderer.js"></script>
 </head>
 <body>
@@ -170,11 +172,13 @@
                 <label><input type="radio" name="appearance" value="system"> Systemstandard</label>
               </div>
             </fieldset>
-            <div role="radiogroup" aria-label="Theme">
-              <h4 class="theme-section-title">Design-Themes</h4>
-              <div id="theme-presets" class="theme-grid"></div>
-              <h4 class="theme-section-title theme-accents-title">Akzentfarben</h4>
-              <div id="theme-options" class="theme-grid"></div>
+            <div role="radiogroup" aria-label="Design">
+              <h4 class="theme-section-title">Design</h4>
+              <div id="design-options" class="theme-grid"></div>
+            </div>
+            <div role="radiogroup" aria-label="Akzentfarbe" class="theme-accent-group">
+              <h4 class="theme-section-title theme-accents-title">Akzentfarbe</h4>
+              <div id="accent-options" class="theme-grid"></div>
             </div>
           </section>
           <section id="provider-panel" class="settings-panel" data-settings-panel="providers" aria-labelledby="provider-title" tabindex="-1" hidden>

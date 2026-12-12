@@ -119,12 +119,24 @@ app.whenReady().then(async () => {
   `), true, 'long draft scrolls internally');
   webContents.setZoomFactor(1.25);
   await waitForViewport(520, 400);
-  for (const theme of ['purple', 'terminal', 'handheld', 'studio', 'orbital', 'editorial']) {
-    await inPage(`document.querySelector('.theme-option[value=${theme}]').click(); $('send').click();`);
+  for (const design of ['standard', 'terminal', 'handheld', 'rund', 'orbital', 'editorial']) {
+    await inPage(`document.querySelector('input[name="desktop-design"][value="${design}"]').click(); $('send').click();`);
     const metrics = await layout();
     assert.ok(metrics.chat >= 120 && metrics.model >= 60 && metrics.controls && metrics.stop && metrics.queueChoice,
-      `${theme} at 125% zoom: ${JSON.stringify(metrics)}`);
+      `${design} at 125% zoom: ${JSON.stringify(metrics)}`);
   }
+  assert.deepEqual(await inPage(`
+    const root = document.documentElement;
+    const click = (name, value) => document.querySelector('input[name="' + name + '"][value="' + value + '"]').click();
+    click('desktop-design', 'terminal'); click('desktop-accent', 'orange');
+    const terminal = [getComputedStyle(root).getPropertyValue('--panel-radius').trim(),
+      getComputedStyle(root).getPropertyValue('--hue').trim()];
+    click('desktop-design', 'rund'); click('desktop-accent', 'blue');
+    return [...terminal, getComputedStyle(root).getPropertyValue('--panel-radius').trim(),
+      getComputedStyle(root).getPropertyValue('--hue').trim(), root.dataset.design, root.dataset.accent,
+      localStorage.getItem('pi-desktop-design'), localStorage.getItem('pi-desktop-accent'), $('theme-current').textContent];
+  `), ['0px', '51', '25px', '250', 'rund', 'blue', 'rund', 'blue', 'Rund · Blau'],
+  'accent changes keep the selected design geometry');
   assert.deepEqual(await inPage(`
     const before = $('draft').value;
     emitTestEvent({ type: 'agent_settled', aborted: false });
@@ -355,6 +367,17 @@ app.whenReady().then(async () => {
     return [box.left >= 0, box.top >= 0, box.right <= innerWidth, box.bottom <= innerHeight,
       !$('runtime-panel').hidden, document.querySelector('.settings-content').scrollHeight >= document.querySelector('.settings-content').clientHeight];
   `), [true, true, true, true, true, true], 'the large settings window fits a small, zoomed viewport');
+  window.reload();
+  let lastThemeState;
+  for (let attempt = 0; attempt < 120; attempt++) {
+    try {
+      lastThemeState = await run(`(() => [document.documentElement.dataset.design, document.documentElement.dataset.accent,
+        document.getElementById('status')?.textContent, localStorage.getItem('pi-desktop-design'), localStorage.getItem('pi-desktop-accent')])()`);
+      if (lastThemeState[0] === 'rund' && lastThemeState[1] === 'blue' && lastThemeState[2] === 'Bereit') break;
+    } catch { /* The renderer is still loading. */ }
+    await new Promise(resolve => setTimeout(resolve, 25));
+    assert.ok(attempt < 119, `design and accent did not survive reload: ${JSON.stringify(lastThemeState)}`);
+  }
   assert.deepEqual(pageErrors, []);
   console.log('Responsive layout, model availability, composer and settings smoke test passed');
   app.exit(0);
