@@ -355,7 +355,7 @@ textarea, input, select { font: inherit; color: inherit; border: 1px solid var(-
 .picker { position: relative; min-width: 0; font-size: 14px; }
 .footer-tools { display: flex; align-items: center; gap: 7px; min-width: 0; }
 #model, #thinking { font-size: 12px; color: var(--text); }
-#model { flex: 1 1 auto; min-width: 88px; max-width: 280px; }
+#model { flex: 0 1 auto; width: max-content; min-width: 88px; max-width: min(240px, 40vw); }
 #thinking { flex: none; width: max-content; }
 #usage-open, #model-connect { flex: none; padding: 5px 8px; }
 .quota-used { display: flex; flex: none; flex-wrap: wrap; column-gap: 8px; color: var(--accent); font-variant-numeric: tabular-nums; }
