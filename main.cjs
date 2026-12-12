@@ -122,7 +122,7 @@ function eventFrom(client, event) {
   send(event);
 }
 async function availableModels(client) {
-  return (await client.request('get_available_models')).models.map(modelInfo);
+  return (await client.request('get_available_models')).models.map(modelInfo).filter(Boolean);
 }
 async function thinkingProfile(client, state) {
   const [current, { levels }] = await Promise.all([state ?? client.request('get_state'), client.request('get_available_thinking_levels')]);

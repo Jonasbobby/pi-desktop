@@ -267,6 +267,13 @@ test('merges Pi resources with desktop commands and recognizes slash input', () 
   assert.equal(parseCommand('/src/app.js'), null);
 });
 
+test('ignores a missing model or Pi’s unknown placeholder without hiding other models', () => {
+  assert.equal(modelInfo(null), undefined);
+  assert.equal(modelInfo({ id: 'unknown', provider: 'unknown', name: 'unknown' }), undefined);
+  assert.equal(modelInfo({ id: 'test' }), undefined);
+  assert.deepEqual(modelInfo({ id: 'unknown', provider: 'custom' }), { id: 'unknown', provider: 'custom', name: 'unknown' });
+});
+
 test('model lookup prefers a qualified id and leaves ambiguous ids unresolved', () => {
   const first = modelInfo({ id: 'my/model', provider: 'one', baseUrl: 'not sent' });
   const second = modelInfo({ id: 'my/model', provider: 'two', name: 'Other' });

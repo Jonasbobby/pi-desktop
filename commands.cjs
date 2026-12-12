@@ -41,11 +41,14 @@ function parseCommand(message) {
   return match && { name: match[1], args: match[2] };
 }
 
-const modelInfo = model => model && {
-  id: model.id, provider: model.provider, name: model.name || model.id,
-  ...(Array.isArray(model.input) && { supportsImages: model.input.includes('image') }),
-  ...(model.api === 'pi-virtual' && { virtual: true }),
-};
+function modelInfo(model) {
+  if (!model?.id || !model.provider || (model.id === 'unknown' && model.provider === 'unknown')) return;
+  return {
+    id: model.id, provider: model.provider, name: model.name || model.id,
+    ...(Array.isArray(model.input) && { supportsImages: model.input.includes('image') }),
+    ...(model.api === 'pi-virtual' && { virtual: true }),
+  };
+}
 function findModel(models, query) {
   const key = query.toLowerCase();
   const exact = models.filter(model => `${model.provider}/${model.id}`.toLowerCase() === key);

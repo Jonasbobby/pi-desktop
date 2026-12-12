@@ -169,7 +169,20 @@ function notice(text, error = false) {
   add(mk('article', error ? 'notice error' : 'notice', String(text)));
   stick();
 }
-function showStatus(text) { $('status').textContent = text; }
+let currentStatus = 'Projekt auswählen';
+function renderStatus() {
+  const text = ready && !currentModel && !busy
+    ? (models.length ? 'Kein Modell ausgewählt' : 'Kein Modell verfügbar')
+    : currentStatus;
+  const status = $('status');
+  if (status.textContent !== text) status.textContent = text;
+  status.title = text;
+}
+function showStatus(text) { currentStatus = text; renderStatus(); }
+function promptCommand(text) {
+  const name = /^\/([\w.:-]+)(?=\s|$)/.exec(text.trim())?.[1];
+  return commands.find(command => command.name === name);
+}
 function setNavigation(open, focus = false) {
   const hadFocus = navigation.contains(document.activeElement);
   navigation.hidden = !open;
@@ -225,11 +238,18 @@ function sync() {
   $('context-open').disabled = general || !ready || !activeChat || unavailable;
   $('provider-open').disabled = unavailable;
   $('usage-open').disabled = !ready || !activeChat || locked;
+  const connectModel = ready && !models.length;
+  $('model').hidden = connectModel;
+  $('model-connect').hidden = !connectModel;
+  $('model-connect').disabled = unavailable;
+  $('thinking').hidden = ready && !currentModel;
   modelPicker.disable(!ready || unavailable || !models.length);
   thinkingPicker.disable(!ready || unavailable || !currentModel || (activeThinking?.levels.length ?? 0) <= 1);
   draft.disabled = ready && !activeChat;
   $('attach').disabled = draft.disabled || locked || sending || loadingImages || attachments.length >= 4;
-  sendButton.disabled = !ready || !activeChat || locked || sending || stopping || loadingImages || (!draft.value.trim() && !attachments.length);
+  const canSend = currentModel || (!busy && !attachments.length && isLocalCommand(promptCommand(draft.value)));
+  sendButton.disabled = !ready || !activeChat || !canSend || locked || sending || stopping || loadingImages || (!draft.value.trim() && !attachments.length);
+  renderStatus();
   const stopFocused = document.activeElement === stopButton;
   stopButton.hidden = !busy;
   stopButton.disabled = stopping;
@@ -238,11 +258,25 @@ function sync() {
     setFooterPanel(undefined, hadFocus ? (draft.disabled ? scroll : draft) : undefined);
   } else if (stopFocused && !busy) (draft.disabled ? scroll : draft).focus({ preventScroll: true });
 }
+// Local commands such as /login and /export do not need an active model. /compact does.
+function isLocalCommand(command) {
+  return command?.source === 'desktop' && !command.unavailable && command.name !== 'compact';
+}
 function renderModels() {
   const index = models.findIndex(item => item.provider === currentModel?.provider && item.id === currentModel?.id);
-  const row = model => ({ label: model.name, keywords: `${model.provider}/${model.id}`, searchOnly: !modelVisible(model) });
-  const fallback = currentModel ? row(currentModel) : { label: models.length ? 'Modell auswählen' : 'Kein Modell verfügbar' };
-  modelPicker.set(models.map((model, id) => ({ id, ...row(model) })), index, fallback);
+  if (index < 0) currentModel = undefined;
+  const names = new Map(), providerNames = new Map();
+  for (const { name, provider } of models) {
+    names.set(name, (names.get(name) || 0) + 1);
+    const key = JSON.stringify([provider, name]);
+    providerNames.set(key, (providerNames.get(key) || 0) + 1);
+  }
+  modelPicker.set(models.map((model, id) => {
+    const keywords = `${model.provider}/${model.id}`;
+    const sharedProvider = providerNames.get(JSON.stringify([model.provider, model.name])) > 1;
+    const detail = names.get(model.name) > 1 ? (sharedProvider ? keywords : model.provider) : undefined;
+    return { id, label: model.name, keywords, detail, searchOnly: !modelVisible(model) };
+  }), index, { label: models.length ? 'Modell auswählen' : 'Kein Modell verfügbar' });
   if ($('models-dialog').open) renderModelVisibility();
   if ($('subagents-dialog').open && subagentDraft) renderSubagentPolicy();
   renderThinking();
@@ -1457,7 +1491,7 @@ $('settings-open').onclick = () => settingsDialog.showModal();
 $('settings-close').onclick = () => settingsDialog.close();
 $('theme-open').onclick = () => $('theme-dialog').showModal();
 $('theme-back').onclick = () => $('theme-dialog').close();
-$('provider-open').onclick = () => openProviderDialog();
+$('provider-open').onclick = $('model-connect').onclick = () => openProviderDialog();
 $('provider-close').onclick = closeProviderDialog;
 providerDialog.oncancel = event => { event.preventDefault(); closeProviderDialog(); };
 async function switchModel(index) {
@@ -1675,8 +1709,7 @@ async function sendPrompt(queueMode) {
   if (sendButton.disabled || (queueMode && !busy)) return;
   const text = draft.value, images = attachments;
   const message = text.trim() ? text : 'Schau dir den angehängten Screenshot an.';
-  const name = /^\/([\w.:-]+)(?=\s|$)/.exec(message.trim())?.[1];
-  const source = commands.find(command => command.name === name)?.source;
+  const source = promptCommand(message)?.source;
   if (images.length && ['desktop', 'extension'].includes(source)) return notice('Befehle können nicht zusammen mit Screenshots ausgeführt werden.', true);
   if (images.length && currentModel?.supportsImages === false) return notice('Das aktive Modell unterstützt keine Bilder. Wähle ein bildfähiges Modell.', true);
   if ((busy || queueMode) && ['desktop', 'extension'].includes(source)) {

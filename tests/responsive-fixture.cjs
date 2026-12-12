@@ -8,14 +8,30 @@ const state = {
   sessionId: chats[0].id, models: [model], model, thinking: { level: 'low', levels: ['off', 'low', 'high'] }, commands: []
 };
 let onEvent;
-const stops = [];
+const stops = [], prompts = [];
+const availableModels = [model, { ...model, provider: 'alternative' }, { ...model, id: 'second-test' }];
 contextBridge.exposeInMainWorld('pi', {
   init: async () => state,
   chats: async () => ({ chats, activeId: chats[0].id }),
   'window-icon': async () => {},
   'pi-update-check': async () => null,
   abort: async mode => { stops.push(mode); },
+  providers: async () => [{ id: 'offline', name: 'Testanbieter', methods: [] }],
+  'set-model': async (provider, id) => ({
+    model: availableModels.find(item => item.provider === provider && item.id === id), thinking: state.thinking
+  }),
+  prompt: async text => {
+    prompts.push(text);
+    return { disposition: text === '/session' ? 'handled' : 'started' };
+  },
   onEvent: listener => { onEvent = listener; }
 });
 contextBridge.exposeInMainWorld('emitTestEvent', event => onEvent(event));
 contextBridge.exposeInMainWorld('testStops', () => stops.slice());
+contextBridge.exposeInMainWorld('testPrompts', () => prompts.slice());
+contextBridge.exposeInMainWorld('testModelState', (providerAvailable) => onEvent({ type: 'snapshot', state: {
+  ...state,
+  model: providerAvailable ? { ...model, provider: 'disconnected' } : { id: 'unknown', provider: 'unknown', name: 'unknown' },
+  models: providerAvailable ? availableModels : [],
+  commands: ['session', 'compact'].map(name => ({ name, source: 'desktop' }))
+} }));

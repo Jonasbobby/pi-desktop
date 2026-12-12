@@ -162,8 +162,49 @@ app.whenReady().then(async () => {
     $('stop').click();
     return [$('stop-choice').hidden, testStops()];
   `), [true, ['current', 'all', 'current']], 'stop without a queue stays one click');
+  assert.deepEqual(await inPage(`
+    const before = $('draft').value;
+    testModelState(false);
+    $('draft').focus();
+    $('draft').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+    return [$('status').textContent, $('send').disabled, $('model').hidden, $('model-connect').hidden,
+      $('draft').value === before, testPrompts()];
+  `), ['Kein Modell verfügbar', true, true, false, true, []], 'missing model blocks sending without dropping the draft');
+  assert.equal(await inPage(`
+    $('model-connect').click();
+    return $('provider-dialog').open;
+  `), true, 'the recovery button opens provider settings');
+  assert.deepEqual(await inPage(`
+    $('provider-close').click();
+    $('draft').value = 'Testentwurf erhalten';
+    testModelState(true);
+    const picker = $('model').querySelector('.picker-trigger');
+    picker.click();
+    return [$('status').textContent, $('send').disabled, picker.textContent,
+      Array.from($('model-options').querySelectorAll('.picker-detail'), node => node.textContent)];
+  `), ['Kein Modell ausgewählt', true, 'Modell auswählen', ['offline/test', 'alternative', 'offline/second-test']],
+  'unavailable selection and duplicate names have clear labels');
+  await inPage(`$('model-options').children[1].click();`);
+  assert.deepEqual(await inPage(`
+    return [$('status').textContent, $('send').disabled, $('draft').value,
+      $('model').querySelector('.picker-trigger').getAttribute('aria-label').endsWith(' · alternative')];
+  `), ['Bereit', false, 'Testentwurf erhalten', true], 'selecting a model restores the ready state and keeps the draft');
+  await inPage(`$('send').click();`);
+  assert.deepEqual(await inPage('return testPrompts();'), ['Testentwurf erhalten']);
+  assert.deepEqual(await inPage(`
+    const enter = text => {
+      $('draft').value = text;
+      $('draft').dispatchEvent(new Event('input'));
+      $('draft').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+    };
+    testModelState(false);
+    enter('/compact');
+    const blocked = $('send').disabled;
+    enter('/session');
+    return [blocked, testPrompts()];
+  `), [true, ['Testentwurf erhalten', '/session']], 'only model-independent local commands remain usable');
   assert.deepEqual(pageErrors, []);
-  console.log('Responsive layout smoke test passed');
+  console.log('Responsive layout and model availability smoke test passed');
   app.exit(0);
 }).catch(error => {
   console.error(error);
