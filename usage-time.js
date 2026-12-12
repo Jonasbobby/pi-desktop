@@ -19,6 +19,22 @@ const usageTiming = (() => {
     for (const [, value, unit] of reset.matchAll(/(\d+(?:\.\d+)?)(ms|s|m|h|d)/g)) duration += Number(value) * scale[unit];
     if (Number.isFinite(duration)) return observedAt + duration;
   }
+  const durationNumber = new Intl.NumberFormat('de-DE', { maximumFractionDigits: 2 });
+  function quotaWindowLabels(windows) {
+    const labels = windows.map(({ label, minutes }, index) => {
+      const title = label || `Kontingent ${index + 1}`;
+      const ordinal = /^Kontingent (\d+)$/.exec(title)?.[1] ?? index + 1;
+      const id = `K${ordinal}`;
+      if (!Number.isFinite(minutes) || minutes <= 0) return { id, short: id, full: `${title} (Dauer nicht gemeldet)` };
+      const [divisor, suffix, singular, plural] = minutes % 1440 === 0 ? [1440, 'T', 'Tag', 'Tage']
+        : minutes % 60 === 0 ? [60, 'h', 'Stunde', 'Stunden'] : [1, 'min', 'Minute', 'Minuten'];
+      const count = minutes / divisor, text = durationNumber.format(count);
+      return { id, short: `${text} ${suffix}`, full: `${title} (${text} ${count === 1 ? singular : plural})` };
+    });
+    const counts = new Map();
+    for (const { short } of labels) counts.set(short, (counts.get(short) || 0) + 1);
+    return labels.map(({ id, short, full }) => ({ short: counts.get(short) > 1 ? `${id} ${short}` : short, full }));
+  }
   function countdown(deadline, now) {
     const remaining = Math.ceil((deadline - now) / 1000);
     if (remaining <= 0) return stale;
@@ -27,6 +43,6 @@ const usageTiming = (() => {
     if (remaining >= 60) return `Reset in ${Math.floor(remaining / 60)} Min. ${remaining % 60} Sek.`;
     return `Reset in ${remaining} Sek.`;
   }
-  return { quotaDeadline, counterDeadline, countdown, stale };
+  return { quotaDeadline, counterDeadline, quotaWindowLabels, countdown, stale };
 })();
 if (typeof module !== 'undefined') module.exports = usageTiming;

@@ -25,28 +25,38 @@ test('reports a validated newer version using the fixed HTTPS endpoint and safe 
     fetchImpl: async (...args) => { request = args; return response(latestPayload); },
   });
 
-  assert.deepEqual(result, { current: installed, latest: '1.9.0' });
+  assert.deepEqual(result, { status: 'available', current: installed, latest: '1.9.0' });
   assert.equal(request[0], 'https://pi.dev/api/latest-version');
   assert.equal(request[1].redirect, 'error');
   assert.equal(request[1].method, 'GET');
   assert.ok(request[1].signal);
 });
 
-test('skips the request for offline and skip-check environment flags', async () => {
-  for (const env of [{ PI_OFFLINE: '1' }, { PI_SKIP_VERSION_CHECK: '1' }]) {
+test('does not request the endpoint when offline or disabled and reports the reason', async () => {
+  for (const [options, status] of [
+    [{ env: { PI_OFFLINE: '1' } }, 'offline'],
+    [{ env: { PI_SKIP_VERSION_CHECK: '1' } }, 'disabled'],
+    [{ env: {}, online: false }, 'offline'],
+  ]) {
     let called = false;
-    assert.equal(await checkPiUpdate(installed, {
-      env,
+    assert.deepEqual(await checkPiUpdate(installed, {
+      ...options,
       fetchImpl: async () => { called = true; return response(latestPayload); },
-    }), null);
+    }), { status, current: installed });
     assert.equal(called, false);
   }
 });
 
-test('returns null for same, older, malformed, prerelease, or unrelated package versions', async () => {
+test('reports that no update is needed only for a valid current or older stable version', async () => {
+  for (const version of ['1.8.0', '1.7.99']) {
+    assert.deepEqual(await checkPiUpdate(installed, {
+      env: {}, fetchImpl: async () => response({ version }),
+    }), { status: 'current', current: installed });
+  }
+});
+
+test('reports malformed, prerelease, and unrelated package versions as a failed check', async () => {
   const payloads = [
-    { version: '1.8.0' },
-    { version: '1.7.99' },
     { version: '1.9' },
     { version: '01.9.0' },
     { version: '1.9.0-beta.1' },
@@ -56,30 +66,28 @@ test('returns null for same, older, malformed, prerelease, or unrelated package 
     [],
   ];
   for (const payload of payloads) {
-    assert.equal(await checkPiUpdate(installed, {
+    assert.deepEqual(await checkPiUpdate(installed, {
       env: {},
       fetchImpl: async () => response(payload),
-    }), null);
+    }), { status: 'error', current: installed });
   }
 });
 
-test('returns null silently for HTTP, fetch, and JSON failures', async () => {
-  assert.equal(await checkPiUpdate(installed, {
-    env: {}, fetchImpl: async () => response({}, { ok: false }),
-  }), null);
-  assert.equal(await checkPiUpdate(installed, {
-    env: {}, fetchImpl: async () => { throw new Error('network failure'); },
-  }), null);
-  assert.equal(await checkPiUpdate(installed, {
-    env: {}, fetchImpl: async () => ({ ok: true, async json() { throw new Error('invalid JSON'); } }),
-  }), null);
+test('reports HTTP, network, and JSON failures without exposing low-level errors', async () => {
+  for (const fetchImpl of [
+    async () => response({}, { ok: false }),
+    async () => { throw new Error('network failure'); },
+    async () => ({ ok: true, async json() { throw new Error('invalid JSON'); } }),
+  ]) {
+    assert.deepEqual(await checkPiUpdate(installed, { env: {}, fetchImpl }), { status: 'error', current: installed });
+  }
 });
 
 test('rejects invalid installed versions without fetching', async () => {
   let called = false;
-  assert.equal(await checkPiUpdate('1.8.0-rc.1', {
+  assert.deepEqual(await checkPiUpdate('1.8.0-rc.1', {
     env: {}, fetchImpl: async () => { called = true; return response(latestPayload); },
-  }), null);
+  }), { status: 'error', current: undefined });
   assert.equal(called, false);
 });
 

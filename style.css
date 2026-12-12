@@ -312,8 +312,9 @@ textarea, input, select { font: inherit; color: inherit; border: 1px solid var(-
 #model { min-width: 100px; }
 #thinking { flex: none; }
 #usage-open, #model-connect { flex: none; padding: 5px 8px; }
-.quota-used { flex: none; color: var(--accent); font-variant-numeric: tabular-nums; white-space: nowrap; }
-.quota-used[data-unavailable] { color: var(--muted); }
+.quota-used { display: flex; flex: none; flex-wrap: wrap; column-gap: 8px; color: var(--accent); font-variant-numeric: tabular-nums; }
+.quota-used span { max-width: 100%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.quota-used[data-unavailable], .quota-used span[data-unavailable] { color: var(--muted); }
 .picker-trigger { display: flex; width: 100%; align-items: center; justify-content: space-between; gap: 12px; text-align: left; border: 1px solid var(--tint-line); border-radius: var(--control-radius, 12px); background: var(--base); }
 .picker-value, .picker-label, .picker-detail { display: block; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .picker-chevron { flex: 0 0 7px; height: 7px; border-right: 1.5px solid var(--accent); border-bottom: 1.5px solid var(--accent); transform: translateY(-2px) rotate(45deg); }
@@ -468,6 +469,7 @@ body:has(.settings-subpage[open]) #settings-dialog::backdrop { visibility: hidde
 }
 @media (width <= 560px) {
   .footer-tools { gap: 5px; }
+  .quota-used { display: grid; line-height: 1.2; }
   .footer-tools .picker-trigger { gap: 7px; padding-inline: 7px; }
 }
 @media (width <= 480px) {

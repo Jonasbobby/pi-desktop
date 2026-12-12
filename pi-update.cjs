@@ -28,10 +28,13 @@ function isNewerPiVersion(candidate, installed) {
   return false;
 }
 
-async function checkPiUpdate(installed, { fetchImpl = globalThis.fetch, env = process.env } = {}) {
-  if (env?.PI_OFFLINE || env?.PI_SKIP_VERSION_CHECK) return null;
-  const currentParts = parseStableVersion(installed);
-  if (!currentParts || typeof fetchImpl !== 'function') return null;
+async function checkPiUpdate(installed, { fetchImpl = globalThis.fetch, env = process.env, online = true } = {}) {
+  const current = parseStableVersion(installed) ? installed : undefined;
+  if (env?.PI_OFFLINE) return { status: 'offline', current };
+  if (env?.PI_SKIP_VERSION_CHECK) return { status: 'disabled', current };
+  if (!online) return { status: 'offline', current };
+  const failure = { status: 'error', current };
+  if (!current || typeof fetchImpl !== 'function') return failure;
 
   try {
     const response = await fetchImpl(LATEST_VERSION_URL, {
@@ -40,16 +43,16 @@ async function checkPiUpdate(installed, { fetchImpl = globalThis.fetch, env = pr
       redirect: 'error',
       signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
     });
-    if (!response?.ok) return null;
+    if (!response?.ok) return failure;
 
     const payload = await response.json();
-    if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return null;
-    if (payload.packageName !== undefined && payload.packageName !== EXPECTED_PACKAGE) return null;
-    if (!isNewerPiVersion(payload.version, installed)) return null;
-
-    return { current: installed, latest: payload.version };
+    if (!payload || typeof payload !== 'object' || Array.isArray(payload) || !parseStableVersion(payload.version)) return failure;
+    if (payload.packageName !== undefined && payload.packageName !== EXPECTED_PACKAGE) return failure;
+    return isNewerPiVersion(payload.version, current)
+      ? { status: 'available', current, latest: payload.version }
+      : { status: 'current', current };
   } catch {
-    return null;
+    return failure;
   }
 }
 

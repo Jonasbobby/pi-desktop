@@ -13,6 +13,7 @@ try {
 const modelVisible = model => !hiddenModels.has(modelKey(model));
 const thinkingLabels = { off: 'Aus', minimal: 'Minimal', low: 'Niedrig', medium: 'Mittel', high: 'Hoch', xhigh: 'Sehr hoch', max: 'Maximum' };
 let sending = false, stopping = false, attachments = [], loadingImages = false;
+let runtimeResult, runtimeNotice, runtimeChecking = false, runtimeInstalling = false, dismissedRelease;
 const imageTypes = ['image/png', 'image/jpeg', 'image/webp'];
 const chatSearch = $('chat-search'), renameDialog = $('chat-rename');
 let chatEntries = [], activeChat, activeChatName, chatRead = 0, chatLoaded = false, chatListError, renameTarget;
@@ -237,7 +238,10 @@ document.addEventListener('keydown', event => {
 function sync() {
   const unavailable = locked || busy || sending || stopping;
   $('open').disabled = unavailable;
-  $('pi-update-install').disabled = unavailable || loadingImages;
+  const cannotInstall = unavailable || loadingImages || runtimeChecking || runtimeInstalling || runtimeResult?.status !== 'available';
+  $('pi-update-install').disabled = $('runtime-install').disabled = cannotInstall;
+  $('runtime-check').disabled = runtimeChecking || runtimeInstalling;
+  $('runtime-back').disabled = runtimeInstalling;
   for (const button of $('projects').querySelectorAll('button')) button.disabled = unavailable;
   for (const button of $('chat-list').querySelectorAll('button')) button.disabled = unavailable || !ready;
   chatSearch.disabled = !ready;
@@ -595,33 +599,75 @@ async function runChange(action, fromNavigation = false) {
   finally { locked = false; if (!ready) showStatus('Projekt auswählen'); sync(); }
 }
 const updateBanner = $('pi-update'), updateStatus = $('pi-update-status');
-const updateInstall = $('pi-update-install'), updateLater = $('pi-update-later');
-async function showRuntimeUpdate() {
-  const update = await api['pi-update-check']().catch(() => null);
-  if (!update) return;
-  updateStatus.textContent = `Pi ${update.current} → ${update.latest}`;
-  updateBanner.hidden = false;
+const updateInstall = $('pi-update-install'), updateLater = $('pi-update-later'), runtimeDialog = $('runtime-dialog');
+const runtimeMessages = {
+  current: 'Die Pi-Laufzeit ist aktuell.',
+  offline: 'Offline: Die Updateprüfung wurde übersprungen.',
+  disabled: 'Die Updateprüfung ist in der Pi-Konfiguration deaktiviert.',
+  error: 'Updateprüfung fehlgeschlagen. Prüfe die Verbindung und versuche es erneut.',
+};
+function renderRuntimeSettings() {
+  const { current, latest, status } = runtimeResult || {};
+  const version = $('runtime-version');
+  version.hidden = !current;
+  version.textContent = current ? `Installierte Version: Pi ${current}` : '';
+  $('runtime-status').textContent = runtimeChecking ? 'Prüfe auf Updates …' : runtimeNotice || (status === 'available'
+    ? `Pi ${latest} ist verfügbar.` : runtimeMessages[status] || 'Noch nicht geprüft.');
+  $('runtime-install').hidden = status !== 'available';
 }
-updateLater.onclick = () => { updateBanner.hidden = true; };
-updateInstall.onclick = async () => {
+async function showRuntimeUpdate() {
+  if (runtimeChecking || runtimeInstalling) return;
+  runtimeChecking = true;
+  runtimeNotice = undefined;
+  renderRuntimeSettings();
+  sync();
+  try {
+    const failure = { status: 'error', current: runtimeResult?.current };
+    runtimeResult = await api['pi-update-check']().catch(() => failure) || failure;
+    const available = runtimeResult.status === 'available';
+    updateBanner.hidden = !available || runtimeResult.latest === dismissedRelease;
+    if (available) {
+      $('pi-update-title').textContent = 'Pi-Update verfügbar';
+      updateStatus.textContent = `Pi ${runtimeResult.current} → ${runtimeResult.latest}`;
+      updateInstall.hidden = false;
+      updateLater.textContent = 'Später';
+    }
+  } finally {
+    runtimeChecking = false;
+    renderRuntimeSettings();
+    sync();
+  }
+}
+$('runtime-open').onclick = () => { renderRuntimeSettings(); runtimeDialog.showModal(); };
+$('runtime-back').onclick = () => runtimeDialog.close();
+$('runtime-check').onclick = showRuntimeUpdate;
+runtimeDialog.oncancel = event => { if (runtimeInstalling) event.preventDefault(); };
+updateLater.onclick = () => {
+  if (runtimeResult?.status === 'available') dismissedRelease = runtimeResult.latest;
+  updateBanner.hidden = true;
+};
+updateInstall.onclick = $('runtime-install').onclick = async () => {
   if (updateInstall.disabled) return;
-  locked = true;
+  locked = runtimeInstalling = true;
   updateLater.disabled = true;
-  updateStatus.textContent = 'Pi wird aktualisiert …';
+  runtimeNotice = updateStatus.textContent = 'Pi wird aktualisiert …';
+  renderRuntimeSettings();
   sync();
   try {
     const { state, version, warning } = await api['pi-update-install']();
     apply(state);
+    runtimeResult = { status: 'current', current: version };
     $('pi-update-title').textContent = 'Pi aktualisiert';
-    updateStatus.textContent = warning || `Pi ${version} ist installiert.`;
+    runtimeNotice = updateStatus.textContent = warning || `Pi ${version} ist installiert.`;
     updateInstall.hidden = true;
     updateLater.textContent = 'Schließen';
     updateLater.disabled = false;
-    updateLater.focus();
-  } catch (error) { updateStatus.textContent = error.message; }
+    if (!updateBanner.hidden && !runtimeDialog.open) updateLater.focus();
+  } catch (error) { runtimeNotice = updateStatus.textContent = error.message; }
   finally {
     updateLater.disabled = false;
-    locked = false;
+    locked = runtimeInstalling = false;
+    renderRuntimeSettings();
     sync();
   }
 };
@@ -1233,17 +1279,25 @@ function renderQuota(now = Date.now()) {
   const chip = $('quota-used');
   const report = quotaReports.get(currentModel?.provider);
   const windows = report?.windows || [];
-  const items = windows.map(period => {
+  const labels = usageTiming.quotaWindowLabels(windows);
+  const items = windows.map((period, index) => {
     const deadline = usageTiming.quotaDeadline(period, period.observedAt ?? report.timestamp);
     const expired = Number.isFinite(deadline) && deadline <= now;
-    return { label: period.label, value: expired ? '– %' : `${formatCount(period.used)} %`, expired, deadline };
+    return { ...labels[index], value: expired ? '– %' : `${formatCount(period.used)} %`, expired, deadline };
   });
-  const text = items.map(item => item.value).join(' · ') || '– %';
+  const text = items.map(item => `${item.short}: ${item.value}`).join(' · ') || '– %';
   const detail = items.map(item => {
     const reset = Number.isFinite(item.deadline) ? ` · Reset: ${new Date(item.deadline).toLocaleString('de-DE')}` : '';
-    return `${item.label}: ${item.expired ? usageTiming.stale : `${item.value} genutzt${reset}`}`;
+    return `${item.full}: ${item.expired ? usageTiming.stale : `${item.value} genutzt${reset}`}`;
   }).join(' · ') || 'Kein Kontingent gemeldet';
-  if (chip.textContent !== text) chip.textContent = text;
+  if (chip.dataset.summary !== text) {
+    chip.dataset.summary = text;
+    chip.replaceChildren(...(items.length ? items.map(item => {
+      const period = mk('span', '', `${item.short}: ${item.value}`);
+      period.toggleAttribute('data-unavailable', item.expired);
+      return period;
+    }) : [text]));
+  }
   if (chip.title !== detail) {
     chip.title = detail;
     chip.setAttribute('aria-label', detail);
@@ -1299,12 +1353,12 @@ function showUsage(info) {
   if (report) {
     limitStats.append(mk('p', 'usage-note', `Zuletzt vom Anbieter gemeldet: ${new Date(report.timestamp).toLocaleTimeString('de-DE')}.`));
     const summary = mk('dl');
-    for (const window of report.windows || []) {
-      const period = Number.isFinite(window.minutes) && window.minutes > 0 ? ` (${formatCount(window.minutes)} Min.)` : '';
+    const windows = report.windows || [], labels = usageTiming.quotaWindowLabels(windows);
+    for (const [index, window] of windows.entries()) {
       const deadline = usageTiming.quotaDeadline(window, window.observedAt ?? report.timestamp);
       const remaining = Math.max(0, 100 - window.used);
       const value = `${formatCount(window.used)} % genutzt · ${formatCount(remaining)} % übrig`;
-      timedUsage(summary, window.label + period, Number.isFinite(deadline) ? value : `${value} · Resetzeit nicht gemeldet`, deadline);
+      timedUsage(summary, labels[index].full, Number.isFinite(deadline) ? value : `${value} · Resetzeit nicht gemeldet`, deadline);
     }
     for (const item of report.counters || []) {
       const value = Number.isFinite(item.remaining) ? `${formatCount(item.remaining)}${Number.isFinite(item.limit) ? ` / ${formatCount(item.limit)}` : ''} übrig` : `Limit: ${formatCount(item.limit)}`;

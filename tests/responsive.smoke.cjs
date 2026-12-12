@@ -274,8 +274,47 @@ app.whenReady().then(async () => {
       return [cleared, rejection, retained, !$('attachment-error').textContent, testPrompts().length === before];
     })();
   `), [true, 'Das aktive Modell unterstützt keine Bilder. Wähle ein bildfähiges Modell.', 1, true, true]);
+  assert.deepEqual(await inPage(`
+    const now = Date.now();
+    emitTestEvent({ type: 'limits_updated', provider: 'offline', report: { timestamp: now, windows: [
+      { label: 'Kontingent 1', minutes: 300, used: 12, resetAfter: 60 },
+      { label: 'Kontingent 2', minutes: 10080, used: 50, resetsAt: now / 1000 - 60 }
+    ] } });
+    const quota = $('quota-used');
+    return [Array.from(quota.children, item => item.textContent), quota.title.includes('5 Stunden'), quota.title.includes('aktualisierte Anbieterdaten')];
+  `), [['5 h: 12 %', '7 T: – %'], true, true], 'labels reflect reported durations and a stale window does not look refilled');
+  const withQuota = await layout();
+  assert.ok(withQuota.controls && withQuota.model >= 60, 'quota labels leave room for the composer controls at 125% zoom');
+  assert.equal(await inPage("return Array.from($('quota-used').children).every(period => period.scrollWidth <= period.clientWidth + 1);"), true,
+    'both quota labels and values remain visible');
+  assert.deepEqual(await inPage(`
+    $('settings-open').click(); $('runtime-open').click();
+    return [$('runtime-version').textContent, $('runtime-status').textContent, $('pi-update').hidden, testRuntime.counts()];
+  `), ['Installierte Version: Pi 1.10.0', 'Updateprüfung fehlgeschlagen. Prüfe die Verbindung und versuche es erneut.', true, { checks: 1, installs: 0 }]);
+  assert.deepEqual(await inPage(`
+    testRuntime.prepare({ status: 'offline', current: '1.10.0' }, true);
+    $('runtime-check').click(); $('runtime-check').click();
+    return [$('runtime-check').disabled, $('runtime-status').textContent, testRuntime.counts()];
+  `), [true, 'Prüfe auf Updates …', { checks: 2, installs: 0 }], 'a repeated click does not start a parallel check');
+  await inPage('testRuntime.finish();');
+  assert.equal(await inPage("return $('runtime-status').textContent;"), 'Offline: Die Updateprüfung wurde übersprungen.');
+  await inPage(`testRuntime.prepare({ status: 'current', current: '1.10.0' }); $('runtime-check').click();`);
+  assert.equal(await inPage("return $('runtime-status').textContent;"), 'Die Pi-Laufzeit ist aktuell.');
+  await inPage(`testRuntime.prepare({ status: 'available', current: '1.10.0', latest: '1.11.0' }); $('runtime-check').click();`);
+  assert.deepEqual(await inPage(`
+    return [$('runtime-install').hidden, $('pi-update').hidden, testRuntime.counts()];
+  `), [false, false, { checks: 4, installs: 0 }], 'checking does not auto-install an update');
+  assert.deepEqual(await inPage(`
+    $('runtime-back').click(); $('settings-close').click(); $('pi-update-later').click();
+    $('settings-open').click(); $('runtime-open').click();
+    return [$('runtime-install').hidden, $('pi-update').hidden];
+  `), [false, true], 'a dismissed offer remains accessible in settings');
+  await inPage(`$('runtime-install').click();`);
+  assert.deepEqual(await inPage(`
+    return [$('runtime-status').textContent, $('runtime-version').textContent, $('runtime-install').hidden, testRuntime.counts()];
+  `), ['Pi 1.11.0 ist installiert.', 'Installierte Version: Pi 1.11.0', true, { checks: 4, installs: 1 }]);
   assert.deepEqual(pageErrors, []);
-  console.log('Responsive layout, model availability and composer smoke test passed');
+  console.log('Responsive layout, model availability, composer and settings smoke test passed');
   app.exit(0);
 }).catch(error => {
   console.error(error);

@@ -73,7 +73,7 @@ test('reads Codex account windows from stream events without forwarding unrelate
   assert.equal(codexUsageEvent({ ...data, type: 'response.completed' }), null);
   assert.equal(codexUsageEvent({ ...data, rate_limits: { primary: { used_percent: '40' } } }), null);
 });
-const { quotaDeadline, counterDeadline, countdown, stale } = require('./usage-time.js');
+const { quotaDeadline, counterDeadline, quotaWindowLabels, countdown, stale } = require('./usage-time.js');
 const { chatManager, listDesktopChats, resolveDesktopChat, normalizedChatName } = require('./chat-sessions.cjs');
 
 test('lists saved Desktop chats for one project and renames a chat without changing its messages', async () => {
@@ -114,6 +114,17 @@ test('calculates quota deadlines from the actual response time and never assumes
   assert.equal(counterDeadline('invalid', observed), undefined);
   assert.equal(countdown(observed + 5000, observed + 4000), 'Reset in 1 Sek.');
   assert.equal(countdown(observed + 5000, observed + 5000), stale);
+});
+
+test('labels quota windows from their reported duration, without guessing missing windows', () => {
+  const labels = quotaWindowLabels([
+    { label: 'Kontingent 1', minutes: 300 }, { label: 'Kontingent 2', minutes: 10080 }
+  ]);
+  assert.deepEqual(labels, [
+    { short: '5 h', full: 'Kontingent 1 (5 Stunden)' }, { short: '7 T', full: 'Kontingent 2 (7 Tage)' }
+  ]);
+  assert.deepEqual(quotaWindowLabels([{ label: 'Kontingent 2' }]), [{ short: 'K2', full: 'Kontingent 2 (Dauer nicht gemeldet)' }]);
+  assert.deepEqual(quotaWindowLabels([{ minutes: 90 }, { minutes: 90 }]).map(item => item.short), ['K1 90 min', 'K2 90 min']);
 });
 
 test('reports only published usage limits and keeps unknown quotas unknown', () => {

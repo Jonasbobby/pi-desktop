@@ -1,4 +1,4 @@
-const { app, BrowserWindow, clipboard, dialog, ipcMain, shell, Menu, nativeImage } = require('electron');
+const { app, BrowserWindow, clipboard, dialog, ipcMain, shell, Menu, nativeImage, net } = require('electron');
 const fs = require('node:fs');
 const path = require('node:path');
 const { homedir } = require('node:os');
@@ -401,12 +401,17 @@ function startProviderAction(...args) {
   return providerWork;
 }
 function checkRuntimeUpdate() {
+  if (updateWork) throw new Error('Ein Pi-Update wird gerade installiert.');
   return updateCheck ??= (async () => {
-    try { return (updateOffer = await checkPiUpdate(managedPi(agentDir).version)); }
-    catch { return null; }
-  })();
+    let result;
+    try { result = await checkPiUpdate(managedPi(agentDir).version, { online: net.isOnline() }); }
+    catch { result = { status: 'error' }; }
+    updateOffer = result.status === 'available' ? result : null;
+    return result;
+  })().finally(() => { updateCheck = undefined; });
 }
 async function installRuntimeUpdate() {
+  if (updateCheck) throw new Error('Warte, bis die Updateprüfung fertig ist.');
   if (!updateOffer) throw new Error('Es liegt kein bestätigtes Pi-Update vor.');
   if (busy || changing || promptPending || stopping || questions.size || quitting) throw new Error('Warte, bis Pi fertig ist.');
   const expected = updateOffer.latest, project = currentProject() || generalProject;

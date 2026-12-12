@@ -144,8 +144,20 @@
       <button id="models-open" class="settings-row secondary" type="button" aria-haspopup="dialog"><span>Modelle im Chat</span><span aria-hidden="true">›</span></button>
       <button id="subagents-open" class="settings-row secondary" type="button" aria-haspopup="dialog"><span>Subagenten</span><span aria-hidden="true">›</span></button>
       <button id="theme-open" class="settings-row secondary" type="button" aria-haspopup="dialog"><span>Darstellung</span><span id="theme-current">Lila</span><span aria-hidden="true">›</span></button>
+      <button id="runtime-open" class="settings-row secondary" type="button" aria-haspopup="dialog"><span>Pi-Laufzeit</span><span aria-hidden="true">›</span></button>
     </div>
     <div class="actions"><button id="settings-close" class="secondary" type="button">Schließen</button></div>
+  </dialog>
+  <dialog id="runtime-dialog" class="settings-subpage" aria-labelledby="runtime-title">
+    <h2 id="runtime-title">Pi-Laufzeit</h2>
+    <p id="runtime-version" class="usage-note" hidden></p>
+    <p id="runtime-status" role="status">Noch nicht geprüft.</p>
+    <p class="usage-note">Die Prüfung betrifft nur die Pi-Laufzeit, nicht Pi Desktop. Installiert wird erst nach Klick auf „Aktualisieren“.</p>
+    <div class="actions">
+      <button id="runtime-back" class="secondary" type="button">Zurück</button>
+      <button id="runtime-check" class="secondary" type="button">Erneut prüfen</button>
+      <button id="runtime-install" class="primary" type="button" hidden>Aktualisieren</button>
+    </div>
   </dialog>
   <dialog id="theme-dialog" class="settings-subpage" aria-labelledby="theme-title">
     <h2 id="theme-title">Darstellung</h2>
@@ -167,7 +179,7 @@
   </dialog>
   <dialog id="models-dialog" class="settings-subpage" aria-labelledby="models-title">
     <h2 id="models-title">Modelle im Chat</h2>
-    <p class="usage-note">Wähle die Modelle, die in der Chat-Auswahl erscheinen sollen. Dein aktives Modell bleibt unverändert.</p>
+    <p class="usage-note">Wähle die Modelle, die standardmäßig im Chat-Menü stehen. Die Suche findet auch ausgeblendete Modelle. Dein aktives Modell und die Freigaben unter „Subagenten“ bleiben unverändert.</p>
     <input id="models-search" type="search" aria-label="Modelle suchen" placeholder="Modelle suchen …" autocomplete="off">
     <div class="model-filter-actions">
       <button id="models-all" class="secondary" type="button">Alle auswählen</button>
@@ -182,7 +194,7 @@
   </dialog>
   <dialog id="subagents-dialog" class="settings-subpage" aria-labelledby="subagents-title">
     <h2 id="subagents-title">Subagenten</h2>
-    <p class="usage-note">Pi wählt für jede delegierte Aufgabe ein Modell aus der erlaubten Auswahl. Andere Anbieter können separate Kosten verursachen.</p>
+    <p class="usage-note">Pi wählt aus den hier freigegebenen Modellen, auch wenn sie im Chat-Menü ausgeblendet sind. Andere Anbieter können separate Kosten verursachen.</p>
     <fieldset id="subagent-policy" class="subagent-policy">
       <legend>Erlaubte Modelle</legend>
       <label class="model-filter-item"><input type="radio" name="subagent-policy" value="provider"> Nur der Anbieter des Hauptmodells</label>

@@ -7,14 +7,20 @@ const state = {
   messages: Array.from({ length: 24 }, (_, index) => ({ role: 'assistant', content: `Testantwort ${index}` })),
   sessionId: chats[0].id, sessionSaved: true, models: [model], model, thinking: { level: 'low', levels: ['off', 'low', 'high'] }, commands: []
 };
-let onEvent, fixtureSessionId = state.sessionId, pendingPrompt;
+let onEvent, fixtureSessionId = state.sessionId, pendingPrompt, releaseRuntimeCheck, checks = 0, installs = 0;
+let runtimeReply = { status: 'error', current: '1.10.0' }, holdRuntimeCheck = false;
 const stops = [], prompts = [], replies = [];
 const availableModels = [model, { ...model, provider: 'alternative' }, { ...model, id: 'second-test' }];
 contextBridge.exposeInMainWorld('pi', {
   init: async () => state,
   chats: async () => ({ chats, activeId: fixtureSessionId }),
   'window-icon': async () => {},
-  'pi-update-check': async () => null,
+  'pi-update-check': async () => {
+    checks++;
+    if (holdRuntimeCheck) await new Promise(resolve => { releaseRuntimeCheck = resolve; });
+    return runtimeReply;
+  },
+  'pi-update-install': async () => { installs++; return { version: runtimeReply.latest }; },
   abort: async mode => { stops.push(mode); },
   reply: async (id, answer) => { replies.push({ id, answer }); },
   providers: async () => [{ id: 'offline', name: 'Testanbieter', methods: [] }],
@@ -36,6 +42,11 @@ contextBridge.exposeInMainWorld('emitTestEvent', event => onEvent(event));
 contextBridge.exposeInMainWorld('testStops', () => stops.slice());
 contextBridge.exposeInMainWorld('testPrompts', () => prompts.slice());
 contextBridge.exposeInMainWorld('testReplies', () => replies.slice());
+contextBridge.exposeInMainWorld('testRuntime', {
+  prepare(result, hold = false) { runtimeReply = result; holdRuntimeCheck = hold; },
+  finish() { holdRuntimeCheck = false; releaseRuntimeCheck(); },
+  counts() { return { checks, installs }; },
+});
 contextBridge.exposeInMainWorld('finishTestPrompt', success => {
   const complete = pendingPrompt;
   pendingPrompt = undefined;
