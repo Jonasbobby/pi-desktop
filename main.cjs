@@ -5,7 +5,7 @@ const { homedir } = require('node:os');
 const { createHash, randomUUID } = require('node:crypto');
 const { pathToFileURL } = require('node:url');
 const { Rpc, managedPi } = require('./rpc.cjs');
-const { checkPiUpdate, isNewerPiVersion, runManagedPiUpdate } = require('./pi-update.cjs');
+const { createRuntimeUpdates } = require('./main/updates.cjs');
 const { builtins, commandList, parseCommand, modelInfo, findModel } = require('./commands.cjs');
 const { contextFiles, readContext, saveContext, projectContextDraft, createProjectContext } = require('./context-files.cjs');
 const { promptImages } = require('./images.cjs');
@@ -27,7 +27,7 @@ const generalProject = 'pi-desktop:general';
 const currentProject = () => general ? generalProject : cwd;
 let projects = [], startup = projectArg(process.argv), promptPending = false, stopping = false;
 const questions = new Map();
-let authFlow, providerWork, updateCheck, updateOffer, updateWork, updateAbort;
+let authFlow, providerWork;
 const isSetup = process.argv.includes('--create-shortcuts');
 const json = (file, fallback) => {
   try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return fallback; }
@@ -400,53 +400,27 @@ function startProviderAction(...args) {
   providerWork = doProviderAction(...args).finally(() => { providerWork = undefined; });
   return providerWork;
 }
-function checkRuntimeUpdate() {
-  if (updateWork) throw new Error('Ein Pi-Update wird gerade installiert.');
-  return updateCheck ??= (async () => {
-    let result;
-    try { result = await checkPiUpdate(managedPi(agentDir).version, { online: net.isOnline() }); }
-    catch { result = { status: 'error' }; }
-    updateOffer = result.status === 'available' ? result : null;
-    return result;
-  })().finally(() => { updateCheck = undefined; });
-}
-async function installRuntimeUpdate() {
-  if (updateCheck) throw new Error('Warte, bis die Updateprüfung fertig ist.');
-  if (!updateOffer) throw new Error('Es liegt kein bestätigtes Pi-Update vor.');
-  if (busy || changing || promptPending || stopping || questions.size || quitting) throw new Error('Warte, bis Pi fertig ist.');
-  const expected = updateOffer.latest, project = currentProject() || generalProject;
-  changing = true;
-  let previous, installedVersion;
-  try {
-    previous = await backend?.request('get_state');
-    if (quitting) throw new Error('Pi Desktop wird beendet.');
-    const installed = managedPi(agentDir);
-    if (isNewerPiVersion(expected, installed.version)) await runManagedPiUpdate(nodeExecutable(), installed, updateAbort.signal);
-    installedVersion = managedPi(agentDir).version;
-    if (installedVersion !== expected && !isNewerPiVersion(installedVersion, expected)) {
-      throw new Error('Die neue Pi-Version konnte nicht bestätigt werden. Versuche es erneut oder nutze „pi update“ im Terminal.');
-    }
-    updateOffer = null;
-  } finally { changing = false; }
-  if (quitting) return { version: installedVersion };
-  try {
-    const state = await openProject(project, { reload: true, sessionFile: previous?.sessionFile, keepExisting: true });
-    return { version: installedVersion, state };
-  } catch {
-    return { version: installedVersion, warning: backend && !backend.ended
-      ? 'Pi wurde aktualisiert. Der aktuelle Chat läuft weiter mit der alten Version. Starte Pi Desktop später neu.'
-      : 'Pi wurde aktualisiert, aber der Chat konnte nicht neu geladen werden. Öffne das Projekt erneut.' };
-  }
-}
+const runtimeUpdates = createRuntimeUpdates({
+  findRuntime: () => managedPi(agentDir),
+  isOnline: () => net.isOnline(),
+  nodeExecutable,
+  isQuitting: () => quitting,
+  hasLiveBackend: () => Boolean(backend && !backend.ended),
+  reserveInstallation() {
+    if (busy || changing || promptPending || stopping || questions.size || quitting) throw new Error('Warte, bis Pi fertig ist.');
+    const project = currentProject() || generalProject;
+    changing = true;
+    return {
+      readPreviousState: () => backend?.request('get_state'),
+      release: () => { changing = false; },
+      reconnect: sessionFile => openProject(project, { reload: true, sessionFile, keepExisting: true }),
+    };
+  },
+});
 function handlers() {
   handle('close-window', () => { if (window && !window.isDestroyed()) window.close(); });
-  handle('pi-update-check', checkRuntimeUpdate);
-  handle('pi-update-install', () => {
-    if (updateWork) throw new Error('Pi wird bereits aktualisiert.');
-    updateAbort = new AbortController();
-    updateWork = installRuntimeUpdate().finally(() => { updateWork = updateAbort = undefined; });
-    return updateWork;
-  });
+  handle('pi-update-check', runtimeUpdates.check);
+  handle('pi-update-install', runtimeUpdates.install);
   handle('copy-code', text => {
     if (typeof text !== 'string' || text.length > 2_000_000) throw new Error('Der Codeblock ist zu groß oder ungültig.');
     clipboard.writeText(text);
@@ -763,10 +737,10 @@ if (isSetup) {
       return;
     }
     quitting = true;
-    if (updateWork) {
+    const pendingUpdate = runtimeUpdates.cancelInstallation();
+    if (pendingUpdate) {
       event.preventDefault();
-      updateAbort.abort();
-      updateWork.then(() => app.quit(), () => app.quit());
+      pendingUpdate.then(() => app.quit(), () => app.quit());
       return;
     }
     if (providerWork) {

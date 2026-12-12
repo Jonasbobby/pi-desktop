@@ -20,8 +20,10 @@ files:
   - package.json
   - LICENSE
   - main.cjs
+  - main/updates.cjs
   - preload.cjs
   - renderer.js
+  - renderer/updates.js
   - index.html
   - style.css
   - special-themes.css

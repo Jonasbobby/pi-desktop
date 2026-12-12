@@ -13,7 +13,6 @@ try {
 const modelVisible = model => !hiddenModels.has(modelKey(model));
 const thinkingLabels = { off: 'Aus', minimal: 'Minimal', low: 'Niedrig', medium: 'Mittel', high: 'Hoch', xhigh: 'Sehr hoch', max: 'Maximum' };
 let sending = false, stopping = false, attachments = [], loadingImages = false;
-let runtimeResult, runtimeNotice, runtimeChecking = false, runtimeInstalling = false, dismissedRelease;
 const imageTypes = ['image/png', 'image/jpeg', 'image/webp'];
 const chatSearch = $('chat-search'), renameDialog = $('chat-rename');
 let chatEntries = [], activeChat, activeChatName, chatRead = 0, chatLoaded = false, chatListError, renameTarget;
@@ -238,10 +237,7 @@ document.addEventListener('keydown', event => {
 function sync() {
   const unavailable = locked || busy || sending || stopping;
   $('open').disabled = unavailable;
-  const cannotInstall = unavailable || loadingImages || runtimeChecking || runtimeInstalling || runtimeResult?.status !== 'available';
-  $('pi-update-install').disabled = $('runtime-install').disabled = cannotInstall;
-  $('runtime-check').disabled = runtimeChecking || runtimeInstalling;
-  $('runtime-back').disabled = runtimeInstalling;
+  runtimeUpdateView.syncControls(unavailable || loadingImages);
   for (const button of $('projects').querySelectorAll('button')) button.disabled = unavailable;
   for (const button of $('chat-list').querySelectorAll('button')) button.disabled = unavailable || !ready;
   chatSearch.disabled = !ready;
@@ -598,79 +594,10 @@ async function runChange(action, fromNavigation = false) {
   catch (error) { notice(error.message, true); }
   finally { locked = false; if (!ready) showStatus('Projekt auswählen'); sync(); }
 }
-const updateBanner = $('pi-update'), updateStatus = $('pi-update-status');
-const updateInstall = $('pi-update-install'), updateLater = $('pi-update-later'), runtimeDialog = $('runtime-dialog');
-const runtimeMessages = {
-  current: 'Die Pi-Laufzeit ist aktuell.',
-  offline: 'Offline: Die Updateprüfung wurde übersprungen.',
-  disabled: 'Die Updateprüfung ist in der Pi-Konfiguration deaktiviert.',
-  error: 'Updateprüfung fehlgeschlagen. Prüfe die Verbindung und versuche es erneut.',
-};
-function renderRuntimeSettings() {
-  const { current, latest, status } = runtimeResult || {};
-  const version = $('runtime-version');
-  version.hidden = !current;
-  version.textContent = current ? `Installierte Version: Pi ${current}` : '';
-  $('runtime-status').textContent = runtimeChecking ? 'Prüfe auf Updates …' : runtimeNotice || (status === 'available'
-    ? `Pi ${latest} ist verfügbar.` : runtimeMessages[status] || 'Noch nicht geprüft.');
-  $('runtime-install').hidden = status !== 'available';
-}
-async function showRuntimeUpdate() {
-  if (runtimeChecking || runtimeInstalling) return;
-  runtimeChecking = true;
-  runtimeNotice = undefined;
-  renderRuntimeSettings();
-  sync();
-  try {
-    const failure = { status: 'error', current: runtimeResult?.current };
-    runtimeResult = await api['pi-update-check']().catch(() => failure) || failure;
-    const available = runtimeResult.status === 'available';
-    updateBanner.hidden = !available || runtimeResult.latest === dismissedRelease;
-    if (available) {
-      $('pi-update-title').textContent = 'Pi-Update verfügbar';
-      updateStatus.textContent = `Pi ${runtimeResult.current} → ${runtimeResult.latest}`;
-      updateInstall.hidden = false;
-      updateLater.textContent = 'Später';
-    }
-  } finally {
-    runtimeChecking = false;
-    renderRuntimeSettings();
-    sync();
-  }
-}
-$('runtime-open').onclick = () => { renderRuntimeSettings(); runtimeDialog.showModal(); };
-$('runtime-back').onclick = () => runtimeDialog.close();
-$('runtime-check').onclick = showRuntimeUpdate;
-runtimeDialog.oncancel = event => { if (runtimeInstalling) event.preventDefault(); };
-updateLater.onclick = () => {
-  if (runtimeResult?.status === 'available') dismissedRelease = runtimeResult.latest;
-  updateBanner.hidden = true;
-};
-updateInstall.onclick = $('runtime-install').onclick = async () => {
-  if (updateInstall.disabled) return;
-  locked = runtimeInstalling = true;
-  updateLater.disabled = true;
-  runtimeNotice = updateStatus.textContent = 'Pi wird aktualisiert …';
-  renderRuntimeSettings();
-  sync();
-  try {
-    const { state, version, warning } = await api['pi-update-install']();
-    apply(state);
-    runtimeResult = { status: 'current', current: version };
-    $('pi-update-title').textContent = 'Pi aktualisiert';
-    runtimeNotice = updateStatus.textContent = warning || `Pi ${version} ist installiert.`;
-    updateInstall.hidden = true;
-    updateLater.textContent = 'Schließen';
-    updateLater.disabled = false;
-    if (!updateBanner.hidden && !runtimeDialog.open) updateLater.focus();
-  } catch (error) { runtimeNotice = updateStatus.textContent = error.message; }
-  finally {
-    updateLater.disabled = false;
-    locked = runtimeInstalling = false;
-    renderRuntimeSettings();
-    sync();
-  }
-};
+const runtimeUpdateView = createRuntimeUpdateView({
+  api, apply, onChange: sync,
+  setLocked(value) { locked = value; },
+});
 const subagentList = $('active-subagent-list');
 const activeSubagents = new Set();
 const subagentPhase = new Map([
@@ -2079,4 +2006,4 @@ api.onEvent(event => {
 renderModels();
 sync();
 runChange(() => api.init());
-void showRuntimeUpdate();
+void runtimeUpdateView.check();
