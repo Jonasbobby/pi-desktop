@@ -16,6 +16,7 @@
   <script defer src="markdown-editor.js"></script>
   <script defer src="artifact-chart.js"></script>
   <script defer src="artifact-preview.js"></script>
+  <script defer src="composer-drafts.js"></script>
   <script defer src="renderer.js"></script>
 </head>
 <body>
@@ -106,6 +107,7 @@
         <textarea id="draft" aria-label="Nachricht" aria-keyshortcuts="Enter Control+Enter" aria-autocomplete="list" aria-controls="commands" placeholder="Nachricht an Pi …" rows="2" maxlength="200000"></textarea>
         <div id="attachments" class="attachments" aria-label="Anhänge" hidden></div>
         <p id="attachment-error" class="attachment-error" role="alert"></p>
+        <p id="draft-warning" class="attachment-error" role="status"></p>
         <input id="image-files" type="file" accept="image/png,image/jpeg,image/webp" multiple hidden>
         <div id="drop-hint" class="drop-hint" hidden>Screenshot hier ablegen</div>
         <div class="compose-bottom"><button id="attach" type="button" class="secondary" aria-label="Screenshot anhängen" aria-describedby="attachment-error" title="Screenshot anhängen (auch mit Strg+V)">+</button><button id="stop" type="button" class="secondary" aria-controls="stop-choice" aria-expanded="false" hidden>Stoppen</button><button id="send" class="primary" aria-controls="queue-choice" aria-expanded="false" disabled>Senden <span aria-hidden="true">↑</span></button></div>

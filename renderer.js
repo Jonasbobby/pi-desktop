@@ -15,8 +15,12 @@ const thinkingLabels = { off: 'Aus', minimal: 'Minimal', low: 'Niedrig', medium:
 let sending = false, stopping = false, attachments = [], loadingImages = false;
 const imageTypes = ['image/png', 'image/jpeg', 'image/webp'];
 const chatSearch = $('chat-search'), renameDialog = $('chat-rename');
-let chatEntries = [], activeChat, activeChatName, chatRead = 0, chatLoaded = false, chatListError, renameTarget, draftKey;
-const tools = new Map(), liveDetails = new Set(), choices = new Map(), questions = [], drafts = new Map();
+let chatEntries = [], activeChat, activeChatName, chatRead = 0, chatLoaded = false, chatListError, renameTarget;
+const tools = new Map(), liveDetails = new Set(), choices = new Map(), questions = [];
+const composerDrafts = createComposerDrafts(() => localStorage), detachedDraft = composerDraftScope();
+let draftScope = { ...detachedDraft }, draftSaveTimer;
+draft.value = composerDrafts.read(draftScope).text;
+window.addEventListener('beforeunload', saveDraft);
 const navigation = $('navigation'), navigationToggle = $('navigation-toggle'), narrowWindow = matchMedia('(width <= 820px)');
 const activityToggle = $('activity-toggle'), activityPanel = $('activity-panel');
 const queueChoice = $('queue-choice'), sendButton = $('send'), stopChoice = $('stop-choice'), stopButton = $('stop');
@@ -245,8 +249,9 @@ function sync() {
   $('thinking').hidden = ready && !currentModel;
   modelPicker.disable(!ready || unavailable || !models.length);
   thinkingPicker.disable(!ready || unavailable || !currentModel || (activeThinking?.levels.length ?? 0) <= 1);
-  draft.disabled = ready && !activeChat;
+  draft.readOnly = sending;
   $('attach').disabled = !canReadScreenshots() || attachments.length >= 4;
+  for (const button of $('attachments').querySelectorAll('button')) button.disabled = sending;
   const canSend = currentModel || (!busy && !attachments.length && isLocalCommand(promptCommand(draft.value)));
   sendButton.disabled = !ready || !activeChat || !canSend || locked || sending || stopping || loadingImages || (!draft.value.trim() && !attachments.length);
   renderStatus();
@@ -306,6 +311,7 @@ function acceptCommand(index) {
   const command = suggestions[index];
   if (!command) return;
   draft.value = `/${command.name} `;
+  queueDraftSave();
   draft.focus();
   draft.setSelectionRange(draft.value.length, draft.value.length);
   hideCommands();
@@ -437,31 +443,76 @@ $('chat-rename-form').onsubmit = event => {
   });
 };
 $('chat-delete').onclick = () => withChatActions(async id => {
-  const project = cwd;
+  const deletedScope = id === activeChat ? draftScope : projectDraftScope(cwd, id);
   const result = await api['chat-delete'](id);
   if (!result.deleted && !result.state) {
     if (result.warning) throw new Error(result.warning);
     return;
   }
   renameDialog.close();
+  if (result.deleted) {
+    if (deletedScope.key === draftScope.key) {
+      draft.value = '';
+      attachments = [];
+      renderAttachments();
+      setAttachmentError();
+      saveDraft();
+    } else writeDraft(deletedScope, '', []);
+  }
   if (result.state) apply(result.state);
   else void refreshChats();
-  if (result.deleted) drafts.delete(JSON.stringify([project, id]));
   if (result.warning) notice(result.warning, true);
 });
-function selectChatDraft(project, sessionId) {
-  const next = sessionId ? JSON.stringify([project, sessionId]) : undefined;
-  if (next === draftKey) return;
+function projectDraftScope(project, sessionId, temporary = false) {
+  return composerDraftScope(general ? 'pi-desktop:general' : project, sessionId, temporary);
+}
+function writeDraft(scope, text, images) {
+  const saved = composerDrafts.write(scope, text, images);
+  $('draft-warning').textContent = saved ? '' : 'Entwurf konnte nicht auf dem Gerät gespeichert werden. Er bleibt nur in diesem Fenster erhalten.';
+  return saved;
+}
+function saveDraft() {
+  clearTimeout(draftSaveTimer);
+  return writeDraft(draftScope, draft.value, attachments);
+}
+function queueDraftSave() {
+  clearTimeout(draftSaveTimer);
+  draftSaveTimer = setTimeout(saveDraft, 250);
+}
+function selectChatDraft(state) {
+  const temporary = state.temporary === true;
+  const next = projectDraftScope(state.cwd, state.sessionSaved || temporary ? state.sessionId : null, temporary);
+  if (next.key === draftScope.key) return;
+  saveDraft();
+  const previous = draftScope, saved = composerDrafts.read(next);
+  draftScope = next;
   setAttachmentError();
-  if (draftKey) {
-    if (draft.value || attachments.length) drafts.set(draftKey, { text: draft.value, attachments });
-    else drafts.delete(draftKey);
-    const saved = drafts.get(next);
-    draft.value = saved?.text || '';
-    attachments = saved?.attachments || [];
-    renderAttachments();
+  if (previous.key === detachedDraft.key && !temporary && !saved.text && !saved.attachments.length && (draft.value || attachments.length)) {
+    if (saveDraft()) writeDraft(previous, '', []);
+  } else {
+    draft.value = saved.text;
+    attachments = saved.attachments;
   }
-  draftKey = next;
+  renderAttachments();
+}
+function promoteChatDraft() {
+  if (!ready || !activeChat || draftScope.key !== projectDraftScope(cwd, null).key) return;
+  const next = projectDraftScope(cwd, activeChat);
+  const previous = { ...draftScope };
+  // In-flight submissions keep their original scope object even when the first message creates the chat file.
+  Object.assign(draftScope, next);
+  if (saveDraft()) writeDraft(previous, '', []);
+}
+function clearSubmittedDraft(scope, text, images) {
+  if (scope === draftScope) {
+    if (draft.value === text) draft.value = '';
+    if (attachments === images) attachments = [];
+    renderAttachments();
+    saveDraft();
+  } else {
+    const saved = composerDrafts.read(scope);
+    writeDraft(scope, saved.text === text ? '' : saved.text, saved.attachments === images ? [] : saved.attachments);
+  }
 }
 function displayPath() {
   $('title').textContent = general ? 'Allgemein' : cwd ? nameOf(cwd) : 'Arbeitsbereich';
@@ -469,7 +520,7 @@ function displayPath() {
   $('path').textContent = general ? 'Ohne Projektordner · keine Datei- oder Shell-Werkzeuge' : cwd || 'Kein Projekt geöffnet';
   $('path').title = general ? '' : cwd || '';
   $('empty-title').textContent = ready && !activeChat ? 'Kein Chat geöffnet' : 'Woran arbeiten wir?';
-  $('empty-copy').textContent = ready && !activeChat ? 'Öffne links einen vorhandenen Chat oder starte einen neuen mit +.'
+  $('empty-copy').textContent = ready && !activeChat ? 'Du kannst bereits einen Entwurf schreiben. Öffne zum Senden einen Chat oder starte einen neuen mit +.'
     : general ? 'Stelle eine Frage oder lass dir etwas erklären – ohne Projektordner.'
     : cwd ? 'Beschreibe deine Aufgabe oder stelle eine Frage zum Projekt.' : 'Schreib schon mal deine Nachricht. Zum Senden wähle links Allgemein oder einen Projektordner.';
 }
@@ -505,7 +556,7 @@ function apply(state) {
   if (state.cwd) {
     cwd = state.cwd;
     general = state.general === true;
-    selectChatDraft(state.cwd, state.sessionId);
+    selectChatDraft(state);
     activeChat = state.sessionId;
     activeChatName = state.sessionName;
     ready = true;
@@ -556,14 +607,7 @@ updateInstall.onclick = async () => {
   sync();
   try {
     const { state, version, warning } = await api['pi-update-install']();
-    const currentDraft = { text: draft.value, images: attachments };
     apply(state);
-    // An empty chat can get a new ID when the runtime restarts.
-    if (!draft.value && !attachments.length && (currentDraft.text || currentDraft.images.length)) {
-      draft.value = currentDraft.text;
-      attachments = currentDraft.images;
-      renderAttachments();
-    }
     $('pi-update-title').textContent = 'Pi aktualisiert';
     updateStatus.textContent = warning || `Pi ${version} ist installiert.`;
     updateInstall.hidden = true;
@@ -1516,7 +1560,7 @@ async function switchThinking(level) {
   catch (error) { notice(error.message, true); }
   finally { locked = false; renderThinking(); sync(); }
 }
-draft.oninput = () => { updateCommands(); sync(); };
+draft.oninput = () => { queueDraftSave(); updateCommands(); sync(); };
 draft.onfocus = () => { updateCommands(); sync(); };
 draft.onblur = () => { hideCommands(); sync(); };
 draft.onkeydown = event => {
@@ -1542,7 +1586,9 @@ draft.onkeydown = event => {
   if (event.ctrlKey || event.metaKey) {
     event.preventDefault();
     if (draft.value.length - (draft.selectionEnd - draft.selectionStart) < draft.maxLength) {
+      if (draft.readOnly) return;
       draft.setRangeText('\n', draft.selectionStart, draft.selectionEnd, 'end');
+      queueDraftSave();
       updateCommands();
       sync();
     }
@@ -1578,8 +1624,8 @@ function renderAttachments() {
 }
 async function addScreenshots(files) {
   if (!files.length || !canReadScreenshots()) return;
-  const project = cwd, startingDraft = draftKey;
-  const sameDraft = () => project === cwd && startingDraft === draftKey;
+  const project = cwd, startingDraft = draftScope;
+  const sameDraft = () => project === cwd && startingDraft === draftScope;
   let error;
   setAttachmentError();
   loadingImages = true;
@@ -1739,10 +1785,10 @@ async function sendPrompt(queueMode) {
   }
   setFooterPanel();
   setAttachmentError();
-  draft.value = '';
-  attachments = [];
-  renderAttachments();
+  const submittedScope = draftScope;
+  saveDraft();
   if (message.trim() === '/model' && models.length) {
+    clearSubmittedDraft(submittedScope, text, images);
     sync();
     modelPicker.open();
     return;
@@ -1757,10 +1803,14 @@ async function sendPrompt(queueMode) {
   sync();
   try {
     const response = await api.prompt(message, queueMode, images.map(({ mimeType, data }) => ({ mimeType, data })));
+    clearSubmittedDraft(submittedScope, text, images);
     if (response?.disposition === 'handled') {
       if (response.state) apply(response.state);
       if (!ready) return;
-      if (typeof response.draft === 'string' && !draft.value) draft.value = response.draft;
+      if (typeof response.draft === 'string' && !draft.value) {
+        draft.value = response.draft;
+        queueDraftSave();
+      }
       if (response.models) models = response.models;
       if (Object.hasOwn(response, 'model')) currentModel = response.model;
       if (response.thinking) activeThinking = response.thinking;
@@ -1779,11 +1829,12 @@ async function sendPrompt(queueMode) {
     }
   } catch (error) {
     if (!wasBusy) { busy = false; collapseActivity(); }
-    attachments = images;
-    renderAttachments();
-    const recovered = text && draft.value ? `${text}\n\n${draft.value}` : text || draft.value;
-    if (recovered.length <= draft.maxLength) draft.value = recovered;
-    else notice(`Nicht gesendet: ${message}`, true);
+    if (submittedScope === draftScope && draft.value !== text && text) {
+      const recovered = draft.value ? `${text}\n\n${draft.value}` : text;
+      if (recovered.length <= draft.maxLength) draft.value = recovered;
+      else notice(`Nicht gesendet: ${text}`, true);
+      saveDraft();
+    }
     showStatus(busy ? 'Pi arbeitet …' : ready ? 'Bereit' : 'Verbindung getrennt');
     if (images.length) setAttachmentError(error.message);
     else notice(error.message, true);
@@ -1796,10 +1847,15 @@ $('queue-cancel').onclick = () => setFooterPanel(undefined, draft);
 api.onEvent(event => {
   const stick = bottom();
   switch (event.type) {
-    case 'opening':
+    case 'opening': {
+      saveDraft();
       if (cwd !== event.cwd) chatSearch.value = '';
       cwd = event.cwd;
       general = event.general === true;
+      const openingScope = projectDraftScope(cwd, null, event.temporary === true);
+      if (draftScope.project !== null && (draftScope.project !== openingScope.project || draftScope.temporary !== openingScope.temporary)) {
+        selectChatDraft(event);
+      }
       ready = false;
       chatRead++;
       chatEntries = [];
@@ -1812,8 +1868,10 @@ api.onEvent(event => {
       renderModels(); hideCommands();
       resetChat(); displayPath(); listProjects(); showStatus('Projekt wird geladen …');
       break;
+    }
     case 'snapshot': apply(event.state); break;
     case 'disconnected':
+      saveDraft();
       ready = busy = false;
       models = []; currentModel = activeThinking = undefined; commands = [];
       quotaReports.clear();
@@ -1866,7 +1924,10 @@ api.onEvent(event => {
     case 'auto_retry_start': showStatus(`Pi versucht es erneut (${event.attempt}/${event.maxAttempts}) …`); break;
     case 'auto_retry_end': if (busy) showStatus('Pi arbeitet …'); break;
     case 'message_update': stream(event.assistantMessageEvent); break;
-    case 'message_end': showMessage(event.message); break;
+    case 'message_end':
+      if (event.message?.role === 'user' || event.message?.role === 'assistant') promoteChatDraft();
+      showMessage(event.message);
+      break;
     case 'tool_execution_start': {
       const tool = showTool(event.toolCallId, event.toolName, event.args);
       if (!tool.subagent) tool.heading.textContent = `Tool · ${event.toolName} · läuft`;
@@ -1887,7 +1948,12 @@ api.onEvent(event => {
         questions.push({ ...event, deadline: event.timeout ? Date.now() + event.timeout : Infinity });
         showQuestion();
       } else if (event.method === 'notify') notice(event.message, event.notifyType === 'error');
-      else if (event.method === 'set_editor_text') { draft.value = event.text || ''; updateCommands(); sync(); }
+      else if (event.method === 'set_editor_text') {
+        draft.value = event.text || '';
+        queueDraftSave();
+        updateCommands();
+        sync();
+      }
       break;
   }
   stick();

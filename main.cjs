@@ -145,7 +145,8 @@ async function snapshot(client = backend, project = cwd, isGeneral = general) {
     stateRequest, client.request('get_messages'), availableModels(client), client.request('get_commands'), thinkingProfile(client, stateRequest),
   ]);
   client.extensionCommands = new Set(commands.filter(command => command.source === 'extension').map(command => command.name));
-  return { cwd: project, general: isGeneral, messages, projects: projects.filter(item => item !== generalProject), sessionId: state.sessionId, sessionName: state.sessionName, model: modelInfo(state.model), thinking, models, commands: commandList(commands.filter(command => !internal(command.name))), busy };
+  const sessionSaved = Boolean(state.sessionFile && fs.existsSync(state.sessionFile));
+  return { cwd: project, general: isGeneral, messages, projects: projects.filter(item => item !== generalProject), sessionId: state.sessionId, sessionName: state.sessionName, sessionSaved, model: modelInfo(state.model), thinking, models, commands: commandList(commands.filter(command => !internal(command.name))), busy };
 }
 function sessionDir(project, isGeneral = general) {
   const key = createHash('sha256').update((isGeneral ? generalProject : project).toLowerCase()).digest('hex');

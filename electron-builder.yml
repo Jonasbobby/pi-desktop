@@ -29,6 +29,7 @@ files:
   - app-icon.cjs
   - picker.js
   - markdown-editor.js
+  - composer-drafts.js
   - artifact-chart.js
   - artifact-preview.js
   - usage-time.js
