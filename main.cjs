@@ -3,10 +3,11 @@ const { execFile } = require('node:child_process');
 const fs = require('node:fs');
 const path = require('node:path');
 const { homedir } = require('node:os');
-const { createHash, randomUUID } = require('node:crypto');
+const { randomUUID } = require('node:crypto');
 const { pathToFileURL } = require('node:url');
 const { Rpc, managedPi } = require('./rpc.cjs');
 const { createRuntimeUpdates } = require('./main/updates.cjs');
+const { projectIdentityFor } = require('./main/project-identity.cjs');
 const { builtins, commandList, parseCommand, modelInfo, findModel } = require('./commands.cjs');
 const { contextFiles, readContext, saveContext, projectContextDraft, createProjectContext } = require('./context-files.cjs');
 const { promptImages } = require('./images.cjs');
@@ -23,7 +24,7 @@ const icon = path.join(__dirname, 'pi.ico');
 const agentDir = app.isPackaged ? path.join(app.getPath('home'), '.pi', 'agent') : path.resolve(__dirname, '..');
 app.setName('Pi Desktop');
 app.setAppUserModelId(appId);
-let window, backend, cwd, general = false, busy = false, changing = false, quitting = false, readyToQuit = false, chatGeneration = 0;
+let window, backend, cwd, projectIdentity, general = false, busy = false, changing = false, quitting = false, readyToQuit = false, chatGeneration = 0;
 const isTranscriptEvent = type => type === 'queue_update' || /^(message_|tool_execution_|agent_|compaction_|auto_retry_)/.test(type);
 const generalProject = 'pi-desktop:general';
 const currentProject = () => general ? generalProject : cwd;
@@ -146,7 +147,8 @@ async function switchModelAndReadThinking(client, provider, id) {
   const model = modelInfo(await client.request('set_model', { provider, modelId: id }, 900000));
   return { model, thinking: await thinkingProfile(client) };
 }
-async function snapshot(client = backend, project = cwd, isGeneral = general) {
+function projectReference({ projectId, legacyProjectPath }) { return { projectId, legacyProjectPath }; }
+async function snapshot(client = backend, project = cwd, isGeneral = general, identity = projectIdentity) {
   if (!client) throw new Error('Bitte zuerst ein Projekt öffnen.');
   const stateRequest = client.request('get_state');
   const [state, { messages }, models, { commands }, thinking] = await Promise.all([
@@ -154,11 +156,10 @@ async function snapshot(client = backend, project = cwd, isGeneral = general) {
   ]);
   client.extensionCommands = new Set(commands.filter(command => command.source === 'extension').map(command => command.name));
   const sessionSaved = Boolean(state.sessionFile && fs.existsSync(state.sessionFile));
-  return { cwd: project, general: isGeneral, messages, projects: projects.filter(item => item !== generalProject), sessionId: state.sessionId, sessionName: state.sessionName, sessionSaved, chatGeneration: client.chatGeneration, model: modelInfo(state.model), thinking, models, commands: commandList(commands.filter(command => !internal(command.name))), busy };
+  return { cwd: project, general: isGeneral, ...projectReference(identity), messages, projects: projects.filter(item => item !== generalProject), sessionId: state.sessionId, sessionName: state.sessionName, sessionSaved, chatGeneration: client.chatGeneration, model: modelInfo(state.model), thinking, models, commands: commandList(commands.filter(command => !internal(command.name))), busy };
 }
-function sessionDir(project, isGeneral = general) {
-  const key = createHash('sha256').update((isGeneral ? generalProject : project).toLowerCase()).digest('hex');
-  return path.join(app.getPath('userData'), 'sessions', key);
+function sessionDir(identity = projectIdentity) {
+  return path.join(app.getPath('userData'), 'sessions', identity.sessionKey);
 }
 async function openProject(directory, { reload = false, sessionFile, keepExisting = false } = {}) {
   if (changing || busy || promptPending || stopping || questions.size || quitting) throw new Error('Bitte zuerst die laufende Aktion beenden.');
@@ -171,7 +172,8 @@ async function openProject(directory, { reload = false, sessionFile, keepExistin
     if (!fs.statSync(project).isDirectory()) throw new Error('Bitte einen Ordner auswählen.');
     if (cwd === project && general === isGeneral && backend && !reload) return null;
     const { cli, root } = managedPi(agentDir);
-    const sessions = sessionDir(project, isGeneral);
+    const identity = projectIdentityFor(app.getPath('userData'), project, { general: isGeneral, recent: projects });
+    const sessions = sessionDir(identity);
     fs.mkdirSync(sessions, { recursive: true });
     const previous = backend;
     if (!keepExisting) {
@@ -179,8 +181,9 @@ async function openProject(directory, { reload = false, sessionFile, keepExistin
       await previous?.stop();
       if (quitting) return null;
       cwd = project;
+      projectIdentity = identity;
       general = isGeneral;
-      send({ type: 'opening', cwd, general });
+      send({ type: 'opening', cwd, general, ...projectReference(identity) });
     }
     const sessionArgs = reload ? (sessionFile && fs.existsSync(sessionFile) ? ['--session', sessionFile] : []) : ['--continue'];
     const generalArgs = isGeneral ? [
@@ -193,7 +196,7 @@ async function openProject(directory, { reload = false, sessionFile, keepExistin
     if (!keepExisting) backend = client;
     let state;
     try {
-      state = await snapshot(client, project, isGeneral);
+      state = await snapshot(client, project, isGeneral, identity);
       if (client.ended) throw new Error('Pi wurde beim Start beendet.');
     } catch (error) {
       if (backend === client) {
@@ -208,6 +211,7 @@ async function openProject(directory, { reload = false, sessionFile, keepExistin
       if (quitting) { await client.stop(); return null; }
       backend = client;
       cwd = project;
+      projectIdentity = identity;
       general = isGeneral;
       await previous?.stop();
     }
@@ -596,11 +600,11 @@ function handlers() {
     finally { changing = false; }
   });
   handle('chats', async () => {
-    const project = cwd, client = backend;
+    const project = cwd, client = backend, identity = projectIdentity;
     if (!project) return null;
     const manager = await chatManager(managedPi(agentDir).packageDir);
-    const [state, chats] = await Promise.all([client?.request('get_state'), listDesktopChats(manager, project, sessionDir(project))]);
-    if (client !== backend || project !== cwd) return null;
+    const [state, chats] = await Promise.all([client?.request('get_state'), listDesktopChats(manager, project, sessionDir(identity))]);
+    if (client !== backend || project !== cwd || identity !== projectIdentity) return null;
     return { chats, activeId: state?.sessionId, activeName: state?.sessionName };
   });
   handle('chat-open', async id => {
@@ -611,7 +615,7 @@ function handlers() {
       const state = await client?.request('get_state');
       if (state?.sessionId === id) return null;
       const manager = await chatManager(managedPi(agentDir).packageDir);
-      sessionPath = resolveDesktopChat(manager, cwd, sessionDir(cwd), id);
+      sessionPath = resolveDesktopChat(manager, cwd, sessionDir(), id);
       if (client) {
         const { state } = await switchTranscript(client, () => client.request('switch_session', { sessionPath }, 900000));
         return state;
@@ -627,7 +631,7 @@ function handlers() {
       if (state && state.sessionId === id) await client.request('set_session_name', { name });
       else {
         const manager = await chatManager(managedPi(agentDir).packageDir);
-        const dir = sessionDir(cwd);
+        const dir = sessionDir();
         manager.open(resolveDesktopChat(manager, cwd, dir, id), dir).appendSessionInfo(name);
       }
       return name;
@@ -639,7 +643,7 @@ function handlers() {
     try {
       const current = await client?.request('get_state');
       const isActive = Boolean(current && current.sessionId === id);
-      const dir = sessionDir(cwd);
+      const dir = sessionDir();
       const manager = await chatManager(managedPi(agentDir).packageDir);
       const saved = !isActive || Boolean(current.sessionFile && fs.existsSync(current.sessionFile));
       if (saved) resolveDesktopChat(manager, cwd, dir, id);
@@ -654,7 +658,7 @@ function handlers() {
         // Stop Pi before trashing its current file so shutdown hooks cannot recreate it.
         backend = undefined;
         await client.stop();
-        state = { cwd, general, projects: projects.filter(item => item !== generalProject), chatGeneration: ++chatGeneration, messages: [], models: [], commands: [], busy: false };
+        state = { cwd, general, ...projectReference(projectIdentity), projects: projects.filter(item => item !== generalProject), chatGeneration: ++chatGeneration, messages: [], models: [], commands: [], busy: false };
       }
       try {
         if (saved) await shell.trashItem(resolveDesktopChat(manager, cwd, dir, id));

@@ -72,19 +72,28 @@ function runElectron() {
         const restoredB = Math.abs(offset('B#17') + 11) <= 2;
         testScrollState('A', 5, 8);
         move('A#31', -9); // Close immediately, before the scroll debounce can run.
+        const stable = 'pi-desktop-chat-position:' + JSON.stringify([1, 'fixture-main', 'B', false]);
+        const legacy = 'pi-desktop-chat-position:' + JSON.stringify(['C:/layout-fixture/main', 'B', false]);
+        localStorage.setItem(legacy, localStorage.getItem(stable)); // Simulate a position saved by an earlier release.
+        localStorage.removeItem(stable);
         return [firstA, firstB, stayedInB, buffered, restored, differentPixel, deliveredOnce, restoredB];
       `), [true, true, true, true, true, true, true, true]);
     } else if (phase === 'reopen') {
-      const [errorA, errorB, noMessageText] = await run(`
-        testScrollState('A', 1, 8);
+      const [errorA, errorB, noMessageText, removed] = await run(`
+        testScrollState('A', 1, 8, 'renamed');
         const errorA = Math.abs(offset('A#31') + 9);
-        testScrollState('B', 2);
+        testScrollState('B', 2, 0, 'renamed');
         const errorB = Math.abs(offset('B#17') + 11);
+        testScrollState('A', 3, 8, 'renamed'); // Save the restored B position under the stable key.
         const positions = Object.entries(localStorage).filter(([key]) => key.startsWith('pi-desktop-chat-position:'));
-        return [errorA, errorB, positions.length >= 2 && positions.every(([, value]) => !value.includes('Absatz'))];
+        const scope = { projectId: 'fixture-main', legacyProjectPath: 'C:/layout-fixture/main', sessionId: 'B' };
+        chatPosition.remove(scope);
+        testScrollState('B', 4, 0, 'renamed');
+        return [errorA, errorB, positions.length >= 3 && positions.every(([, value]) => !value.includes('Absatz')), atEnd()];
       `);
       assert.ok(errorA <= 2 && errorB <= 2, `restored positions drifted by ${errorA} and ${errorB} px`);
       assert.equal(noMessageText, true);
+      assert.equal(removed, true);
       console.log(`Restored positions after restart: ${errorA} px, ${errorB} px deviation`);
     } else await require('./live-scroll.cjs').verifyLiveScroll(window, run);
     const closed = new Promise(resolve => window.once('closed', resolve));

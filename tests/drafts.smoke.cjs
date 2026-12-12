@@ -101,11 +101,23 @@ function runElectron() {
         const chatDraft = switchTo('third', 'first-turn');
         return [projectDraft, chatDraft];
       `), [['', 0], ['Nach dem ersten Senden', 0]], 'the first real message promotes only its own chat');
+      assert.deepEqual(await run(`
+        const legacyKey = 'pi-desktop-draft:' + JSON.stringify(['C:/layout-fixture/main', 'legacy', false]);
+        const stableKey = 'pi-desktop-draft:' + JSON.stringify([1, 'fixture-main', 'legacy', false]);
+        localStorage.setItem(legacyKey, 'Alter Entwurf');
+        const readLegacy = switchTo('main', 'legacy', true, false, 'renamed');
+        const inOtherProject = switchTo('other', 'legacy');
+        const migrated = localStorage.getItem(stableKey);
+        switchTo('main', 'legacy', true, false, 'renamed');
+        input('');
+        switchTo('main', 'a');
+        return [readLegacy, inOtherProject, migrated, localStorage.getItem(legacyKey), localStorage.getItem(stableKey)];
+      `), [['Alter Entwurf', 0], ['', 0], 'Alter Entwurf', null, null]);
       // Make an edit without switching chats: normal window close must flush the current draft.
-      await run(`switchTo('main', 'a'); input('A: direkt vor dem Schließen');`);
+      await run(`input('A: direkt vor dem Schließen');`);
     } else {
       assert.deepEqual(await run(`
-        return [switchTo('main', 'a'), switchTo('main', 'b'), switchTo('other', 'a'),
+        return [switchTo('main', 'a', true, false, 'renamed'), switchTo('main', 'b'), switchTo('other', 'a'),
           switchTo('main', 'different-empty-session', false), switchTo('main', 'private', false, true),
           switchTo('third', 'first-turn')];
       `), [['A: direkt vor dem Schließen', 0], ['', 0], ['Anderes Projekt', 0], ['Projektentwurf', 0], ['', 0], ['Nach dem ersten Senden', 0]]);

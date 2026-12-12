@@ -4,6 +4,7 @@ const model = { provider: 'offline', id: 'test', name: 'Testmodell mit sehr lang
 const chats = Array.from({ length: 10 }, (_, index) => ({ id: `chat-${index}`, name: `Testchat ${index}`, preview: 'Beispieltext', updated: 1700000000000 }));
 const state = {
   cwd: 'C:/layout-fixture/main', projects: ['C:/layout-fixture/main', ...Array.from({ length: 10 }, (_, index) => `C:/layout-fixture/project-${index}`)],
+  projectId: 'fixture-main', legacyProjectPath: 'C:/layout-fixture/main',
   messages: Array.from({ length: 24 }, (_, index) => ({ role: 'assistant', content: `Testantwort ${index}` })),
   sessionId: chats[0].id, sessionSaved: true, models: [model], model, thinking: { level: 'low', levels: ['off', 'low', 'high'] }, commands: []
 };
@@ -61,20 +62,21 @@ contextBridge.exposeInMainWorld('finishTestPrompt', success => {
   pendingPrompt = undefined;
   complete(success);
 });
-contextBridge.exposeInMainWorld('testDraftState', (project, sessionId, sessionSaved = true, temporary = false) => {
+contextBridge.exposeInMainWorld('testDraftState', (project, sessionId, sessionSaved = true, temporary = false, directory = project) => {
   fixtureSessionId = sessionId;
   onEvent({ type: 'snapshot', state: {
-    ...state, cwd: `C:/layout-fixture/${project}`, sessionId, sessionSaved, temporary
+    ...state, cwd: `C:/layout-fixture/${directory}`, projectId: `fixture-${project}`,
+    legacyProjectPath: `C:/layout-fixture/${project}`, sessionId, sessionSaved, temporary
   } });
 });
-contextBridge.exposeInMainWorld('testScrollState', (sessionId, chatGeneration, leading = 0) => {
+contextBridge.exposeInMainWorld('testScrollState', (sessionId, chatGeneration, leading = 0, directory = 'main') => {
   fixtureSessionId = sessionId;
   const messages = Array.from({ length: 80 + leading }, (_, index) => {
     const number = index - leading, body = `Absatz mit unterschiedlicher Höhe. `.repeat(1 + Math.abs(number) % 7);
     return { role: number % 2 ? 'user' : 'assistant', timestamp: 1700000000000 + number,
       content: `${sessionId}#${number}: ${body}` };
   });
-  onEvent({ type: 'snapshot', state: { ...state, sessionId, chatGeneration, messages } });
+  onEvent({ type: 'snapshot', state: { ...state, cwd: `C:/layout-fixture/${directory}`, sessionId, chatGeneration, messages } });
 });
 contextBridge.exposeInMainWorld('testComposerState', supportsImages => {
   const active = { ...model, supportsImages };

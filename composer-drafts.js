@@ -1,16 +1,15 @@
-function composerDraftScope(project = null, sessionId = null, temporary = false) {
-  return { key: JSON.stringify([project, sessionId, temporary]), project, temporary };
-}
-
 function createComposerDrafts(getStorage) {
   const memory = new Map();
-  const storageKey = scope => `pi-desktop-draft:${scope.key}`;
+  const storageKey = key => `pi-desktop-draft:${key}`;
   return {
     read(scope) {
       if (memory.has(scope.key)) return memory.get(scope.key);
       let text = '';
       if (!scope.temporary) {
-        try { text = getStorage().getItem(storageKey(scope)) ?? ''; } catch { /* Storage is optional. */ }
+        try {
+          const storage = getStorage();
+          text = storage.getItem(storageKey(scope.key)) ?? (scope.legacyKey && storage.getItem(storageKey(scope.legacyKey))) ?? '';
+        } catch { /* Storage is optional. */ }
       }
       return { text, attachments: [] };
     },
@@ -19,9 +18,12 @@ function createComposerDrafts(getStorage) {
       else memory.delete(scope.key);
       if (scope.temporary) return true;
       try {
-        const storage = getStorage(), key = storageKey(scope);
-        if (!text) storage.removeItem(key);
-        else if (storage.getItem(key) !== text) storage.setItem(key, text);
+        const storage = getStorage(), key = storageKey(scope.key);
+        if (!text) {
+          // Clear the fallback too, so a sent or deleted draft cannot come back after restart.
+          if (scope.legacyKey) storage.removeItem(storageKey(scope.legacyKey));
+          storage.removeItem(key);
+        } else if (storage.getItem(key) !== text) storage.setItem(key, text);
         return true;
       } catch {
         memory.set(scope.key, { text, attachments });
@@ -31,4 +33,4 @@ function createComposerDrafts(getStorage) {
   };
 }
 
-if (typeof module !== 'undefined') module.exports = { createComposerDrafts, composerDraftScope };
+if (typeof module !== 'undefined') module.exports = { createComposerDrafts };

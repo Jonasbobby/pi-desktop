@@ -21,7 +21,8 @@ const imageTypes = ['image/png', 'image/jpeg', 'image/webp'];
 const chatSearch = $('chat-search'), renameDialog = $('chat-rename');
 let chatEntries = [], activeChat, activeChatName, chatRead = 0, chatLoaded = false, chatListError, renameTarget;
 const tools = new Map(), liveDetails = new Set(), choices = new Map(), questions = [];
-const composerDrafts = createComposerDrafts(() => localStorage), detachedDraft = composerDraftScope();
+const composerDrafts = createComposerDrafts(() => localStorage), detachedDraft = chatStorageScope();
+let chatProject;
 let draftScope = { ...detachedDraft }, draftSaveTimer;
 draft.value = composerDrafts.read(draftScope).text;
 window.addEventListener('beforeunload', saveDraft);
@@ -733,7 +734,7 @@ $('chat-rename-form').onsubmit = event => {
   });
 };
 $('chat-delete').onclick = () => withChatActions(async id => {
-  const deletedScope = id === activeChat ? draftScope : projectDraftScope(cwd, id);
+  const deletedScope = id === activeChat ? draftScope : chatStorageScope({ ...chatProject, sessionId: id });
   const result = await api['chat-delete'](id);
   if (!result.deleted && !result.state) {
     if (result.warning) throw new Error(result.warning);
@@ -741,7 +742,7 @@ $('chat-delete').onclick = () => withChatActions(async id => {
   }
   renameDialog.close();
   if (result.deleted) {
-    chatPosition.remove({ cwd, general, sessionId: id });
+    chatPosition.remove({ ...chatProject, sessionId: id });
     if (deletedScope.key === draftScope.key) {
       draft.value = '';
       attachments = [];
@@ -754,8 +755,8 @@ $('chat-delete').onclick = () => withChatActions(async id => {
   else void refreshChats();
   if (result.warning) notice(result.warning, true);
 });
-function projectDraftScope(project, sessionId, temporary = false) {
-  return composerDraftScope(general ? 'pi-desktop:general' : project, sessionId, temporary);
+function setChatProject({ projectId, legacyProjectPath }) {
+  chatProject = { cwd, general, projectId, legacyProjectPath };
 }
 function writeDraft(scope, text, images) {
   const saved = composerDrafts.write(scope, text, images);
@@ -772,7 +773,7 @@ function queueDraftSave() {
 }
 function selectChatDraft(state) {
   const temporary = state.temporary === true;
-  const next = projectDraftScope(state.cwd, state.sessionSaved || temporary ? state.sessionId : null, temporary);
+  const next = chatStorageScope({ ...chatProject, sessionId: state.sessionSaved || temporary ? state.sessionId : null, temporary });
   if (next.key === draftScope.key) return;
   saveDraft();
   const previous = draftScope, saved = composerDrafts.read(next);
@@ -787,8 +788,8 @@ function selectChatDraft(state) {
   renderAttachments();
 }
 function promoteChatDraft() {
-  if (!ready || !activeChat || draftScope.key !== projectDraftScope(cwd, null).key) return;
-  const next = projectDraftScope(cwd, activeChat);
+  if (!ready || !activeChat || draftScope.key !== chatStorageScope(chatProject).key) return;
+  const next = chatStorageScope({ ...chatProject, sessionId: activeChat });
   const previous = { ...draftScope };
   // In-flight submissions keep their original scope object even when the first message creates the chat file.
   Object.assign(draftScope, next);
@@ -975,6 +976,7 @@ function apply(state) {
     if (Number.isSafeInteger(generation)) latestGeneration = Math.max(latestGeneration, generation);
     cwd = state.cwd;
     general = state.general === true;
+    setChatProject(state);
     selectChatDraft(state);
     activeChat = state.sessionId;
     activeChatName = state.sessionName;
@@ -2438,7 +2440,8 @@ function receiveEvent(event) {
       if (cwd !== event.cwd) chatSearch.value = '';
       cwd = event.cwd;
       general = event.general === true;
-      const openingScope = projectDraftScope(cwd, null, event.temporary === true);
+      setChatProject(event);
+      const openingScope = chatStorageScope({ ...chatProject, temporary: event.temporary });
       if (draftScope.project !== null && (draftScope.project !== openingScope.project || draftScope.temporary !== openingScope.temporary)) {
         selectChatDraft(event);
       }

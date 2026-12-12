@@ -1,3 +1,5 @@
+const positionScope = typeof module === 'undefined' ? chatStorageScope : require('./chat-reference.js').chatStorageScope;
+
 // Pi's live message events do not include persisted entry IDs. Use the same
 // message-derived anchor for the live transcript and its later RPC snapshot.
 function messageAnchor(message, seen) {
@@ -69,12 +71,14 @@ function createChatPosition(viewport, transcript, getStorage) {
     if (!scope) return;
     if (memory.has(scope.key)) return memory.get(scope.key);
     if (scope.temporary) return;
-    try { return JSON.parse(getStorage().getItem(storageKey(scope.key))); } catch { /* No saved position. */ }
+    try {
+      const storage = getStorage();
+      return JSON.parse(storage.getItem(storageKey(scope.key)) ?? (scope.legacyKey ? storage.getItem(storageKey(scope.legacyKey)) : null));
+    } catch { /* No saved position. */ }
   }
   function leave() { save(); scope = undefined; }
   function open(state) {
-    const panel = state.general ? 'pi-desktop:general' : state.cwd;
-    scope = state.sessionId ? { key: JSON.stringify([panel, state.sessionId, state.temporary === true]), temporary: state.temporary === true } : undefined;
+    scope = state.sessionId ? positionScope(state) : undefined;
     const position = read();
     if (!position) { viewport.scrollTop = viewport.scrollHeight; return; }
     const anchors = Array.isArray(position.anchors) ? position.anchors : [];
@@ -89,13 +93,16 @@ function createChatPosition(viewport, transcript, getStorage) {
     viewport.scrollTop = Number.isFinite(position.top) ? position.top : 0;
   }
   function remove(state) {
-    const panel = state.general ? 'pi-desktop:general' : state.cwd;
     if (!state.sessionId) return;
-    const key = JSON.stringify([panel, state.sessionId, state.temporary === true]);
+    const { key, legacyKey, temporary } = positionScope(state);
     if (scope?.key === key) { clearTimeout(timer); scope = undefined; }
     memory.delete(key);
-    if (!state.temporary) {
-      try { getStorage().removeItem(storageKey(key)); } catch { /* Storage is optional. */ }
+    if (!temporary) {
+      try {
+        const storage = getStorage();
+        if (legacyKey) storage.removeItem(storageKey(legacyKey));
+        storage.removeItem(storageKey(key));
+      } catch { /* Storage is optional. */ }
     }
   }
   viewport.addEventListener('scroll', () => {

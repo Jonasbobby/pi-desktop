@@ -1,4 +1,5 @@
 const { test } = require('node:test');
+const { createHash } = require('node:crypto');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
@@ -77,12 +78,39 @@ test('reads Codex account windows from stream events without forwarding unrelate
 });
 const { quotaDeadline, counterDeadline, quotaWindowLabels, countdown, stale } = require('./usage-time.js');
 const { chatManager, listDesktopChats, resolveDesktopChat, normalizedChatName } = require('./chat-sessions.cjs');
+const { projectIdentityFor } = require('./main/project-identity.cjs');
+
+const legacySessionKey = project => createHash('sha256').update(project.toLowerCase()).digest('hex');
+
+test('adds stable project identities without overwriting recents or a damaged registry', () => {
+  const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'pi-desktop-project-id-'));
+  try {
+    const first = path.join(profile, 'project-one'), second = path.join(profile, 'project-two');
+    const recent = process.platform === 'win32' ? first.toUpperCase() : first;
+    const recentsFile = path.join(profile, 'projects.json');
+    fs.writeFileSync(recentsFile, JSON.stringify([recent]));
+    const a = projectIdentityFor(profile, first, { recent: [recent] });
+    const b = projectIdentityFor(profile, second);
+    const general = projectIdentityFor(profile, profile, { general: true });
+    assert.equal(a.legacyProjectPath, recent);
+    assert.equal(a.sessionKey, legacySessionKey(first));
+    assert.equal(general.sessionKey, legacySessionKey('pi-desktop:general'));
+    assert.deepEqual(projectIdentityFor(profile, first), a);
+    assert.equal(new Set([a.projectId, b.projectId, general.projectId]).size, 3);
+    assert.equal(fs.readFileSync(recentsFile, 'utf8'), JSON.stringify([recent]));
+    const file = path.join(profile, 'project-identities.json');
+    fs.writeFileSync(file, '{invalid');
+    assert.throws(() => projectIdentityFor(profile, first), /nicht überschrieben/);
+    assert.equal(fs.readFileSync(file, 'utf8'), '{invalid');
+  } finally { fs.rmSync(profile, { recursive: true, force: true }); }
+});
 
 test('lists saved Desktop chats for one project and renames a chat without changing its messages', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pi-desktop-chats-'));
   try {
     const project = fs.realpathSync(dir);
-    const sessions = path.join(project, 'sessions'), other = path.join(project, 'other');
+    const profile = path.join(project, 'profile');
+    const sessions = path.join(profile, 'sessions', legacySessionKey(project)), other = path.join(project, 'other');
     fs.mkdirSync(other);
     const { packageDir } = managedPi(path.resolve(__dirname, '..'));
     const manager = await chatManager(packageDir);
@@ -94,7 +122,12 @@ test('lists saved Desktop chats for one project and renames a chat without chang
     }
     const own = save(project, 'First\nmessage'), foreign = save(other, 'Other project');
     const id = own.getSessionId(), otherId = foreign.getSessionId();
-    const rows = await listDesktopChats(manager, project, sessions);
+    const original = own.getSessionFile(), backup = path.join(profile, 'legacy-session-backup.jsonl');
+    fs.copyFileSync(original, backup);
+    const identity = projectIdentityFor(profile, project);
+    const registeredSessions = path.join(profile, 'sessions', identity.sessionKey);
+    const rows = await listDesktopChats(manager, project, registeredSessions);
+    assert.deepEqual(fs.readFileSync(original), fs.readFileSync(backup));
     assert.deepEqual(rows.map(({ id, preview }) => ({ id, preview })), [{ id, preview: 'First message' }]);
     const file = resolveDesktopChat(manager, project, sessions, id);
     assert.equal(file, fs.realpathSync(own.getSessionFile()));
@@ -102,6 +135,7 @@ test('lists saved Desktop chats for one project and renames a chat without chang
     manager.open(file, sessions).appendSessionInfo(normalizedChatName(' Renamed\nchat '));
     const renamed = manager.open(file, sessions);
     assert.equal(renamed.getSessionName(), 'Renamed chat');
+    assert.equal(renamed.getSessionId(), id);
     assert.deepEqual(renamed.getEntries().filter(entry => entry.type === 'message'), own.getEntries().filter(entry => entry.type === 'message'));
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });

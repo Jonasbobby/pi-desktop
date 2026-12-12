@@ -21,9 +21,11 @@ files:
   - LICENSE
   - main.cjs
   - main/updates.cjs
+  - main/project-identity.cjs
   - preload.cjs
   - renderer.js
   - renderer/updates.js
+  - renderer/chat-reference.js
   - renderer/chat-position.js
   - renderer/chat-scroll.js
   - renderer/markdown-stream.js
