@@ -48,7 +48,11 @@ const askPicker = createPicker(askPickerRoot, {
   onSelect: id => { if (activeQuestion?.method === 'select') selectQuestionOption(activeQuestion, id); },
 });
 const md = new marked.Marked({ gfm: true });
-md.use({ renderer: { html: () => '', image: ({ text }) => `[Bild: ${String(text).replace(/[&<>"']/g, '')}]` } });
+md.use({ renderer: {
+  html: () => '', image: ({ text }) => `[Bild: ${String(text).replace(/[&<>"']/g, '')}]`,
+  // Read-only markers without widening the sanitizer to input elements.
+  checkbox: ({ checked }) => checked ? '☑ ' : '☐ ',
+} });
 function markdown(node, text, { codeBlocks = false, streaming = false } = {}) {
   const fragment = DOMPurify.sanitize(md.parse(text), {
     RETURN_DOM_FRAGMENT: true,
@@ -968,23 +972,35 @@ $('stop-current').onclick = () => stopRequest('current');
 $('stop-all').onclick = () => stopRequest('all');
 $('stop-cancel').onclick = () => setFooterPanel(undefined, stopButton);
 function contextDirty() { return contextFile && (contextFile.isNew || contextText.value !== contextFile.original); }
-function projectPrefix() { return `${cwd.replace(/[\\/]+$/, '')}\\`; }
-function renderContextSelect(selected) {
-  const prefix = projectPrefix();
-  contextSelect.replaceChildren();
+const contextScopes = {
+  project: ['Projekt', 'Anweisungen im Projektordner'],
+  parent: ['Übergeordnet', 'Anweisungen aus einem übergeordneten Ordner'],
+  global: ['Global', 'Globale Anweisungen · Änderungen können alle Projekte betreffen'],
+  external: ['Außerhalb', 'Anweisungsdatei mit Ziel außerhalb des Projekts'],
+};
+function showContextLocation(file) {
+  const scope = $('context-scope');
+  scope.hidden = !file;
+  scope.dataset.scope = file?.scope || '';
+  scope.textContent = file ? contextScopes[file.scope][1] : '';
+  $('context-path').textContent = file ? (file.target && file.name !== file.target ? `${file.name} → ${file.target}` : file.name) : '';
+}
+function renderContextSelect(selected = '') {
+  const placeholder = mk('option', '', contextEntries.length ? 'Datei auswählen …' : 'Keine AGENTS.md geladen');
+  placeholder.value = '';
+  contextSelect.replaceChildren(placeholder);
   for (const entry of contextEntries) {
-    const local = entry.name.toLowerCase().startsWith(prefix.toLowerCase());
-    const option = mk('option', '', local ? entry.name.slice(prefix.length) : entry.name);
+    const label = `${contextScopes[entry.scope][0]} · ${entry.scope === 'project' ? nameOf(entry.name) : entry.name}`;
+    const option = mk('option', '', label);
     option.value = entry.id;
     contextSelect.append(option);
   }
   if (contextFile?.isNew) {
-    const option = mk('option', '', 'AGENTS.md (neu)');
+    const option = mk('option', '', 'Projekt · AGENTS.md (neu)');
     option.value = contextFile.id;
     contextSelect.append(option);
   }
-  if (!contextSelect.options.length) contextSelect.append(mk('option', '', 'Keine AGENTS.md geladen'));
-  if (selected) contextSelect.value = selected;
+  contextSelect.value = selected;
 }
 const contextHighlight = $('context-highlight'), contextPreview = $('context-preview');
 const contextEditMode = $('context-edit-mode'), contextPreviewMode = $('context-preview-mode');
@@ -1046,7 +1062,7 @@ async function openContextFile(id) {
   const entry = contextEntries.find(file => file.id === id);
   contextFile = undefined;
   contextText.value = '';
-  $('context-path').textContent = entry ? (entry.name === entry.target ? entry.name : `${entry.name} → ${entry.target}`) : '';
+  showContextLocation(entry);
   if (!entry) return;
   const file = await api['context-read'](id);
   contextText.value = file.content;
@@ -1060,7 +1076,7 @@ $('context-open').onclick = async () => {
   contextEntries = [];
   contextSelect.replaceChildren();
   contextText.value = '';
-  $('context-path').textContent = '';
+  showContextLocation();
   contextLoading = true;
   syncEditor();
   editorStatus('Dateien werden geladen …');
@@ -1069,13 +1085,12 @@ $('context-open').onclick = async () => {
     const { files, draft: availableDraft } = await api['context-list']();
     contextEntries = files;
     contextDraft = availableDraft;
-    const prefix = projectPrefix().toLowerCase();
-    const projectFile = files.find(entry => ['agents.md', 'agents.override.md'].some(name => entry.name.toLowerCase() === prefix + name));
+    const projectFile = files.find(entry => entry.scope === 'project');
     renderContextSelect(projectFile?.id);
-    if (contextEntries.length) {
-      await openContextFile(contextSelect.value);
+    if (projectFile) {
+      await openContextFile(projectFile.id);
       editorStatus('');
-    } else editorStatus('Pi hat für dieses Projekt keine AGENTS.md geladen.');
+    } else editorStatus(files.length ? 'Keine Anweisungsdatei im Projektordner geladen. Wähle eine andere Datei bewusst aus oder lege eine Projektdatei an.' : 'Pi hat für dieses Projekt keine AGENTS.md geladen.');
   } catch (error) { editorStatus(error.message); }
   finally { contextLoading = false; syncEditor(); }
 };
@@ -1086,7 +1101,7 @@ $('context-create').onclick = async () => {
   if (!contextDraft || contextLoading || !await confirmDiscardContext()) return;
   contextFile = { id: contextDraft.id, isNew: true };
   contextText.value = contextTemplate;
-  $('context-path').textContent = contextDraft.name;
+  showContextLocation({ name: contextDraft.name, scope: 'project' });
   renderContextSelect(contextFile.id);
   editorStatus(contextDraft.fallback ? `Beim Anlegen ersetzt AGENTS.md für Pi die ${contextDraft.fallback} im Projektordner.` : 'Die Datei wird erst mit „Datei anlegen“ gespeichert.');
   showContextPreview = false;
@@ -1129,8 +1144,8 @@ async function closeContext() {
 }
 $('context-close').onclick = closeContext;
 contextDialog.oncancel = event => { event.preventDefault(); closeContext(); };
-$('context-save').onclick = async () => {
-  if (!contextDirty() || contextLoading) return;
+let contextSaveTask, contextExitPending = false, contextExitAllowed = false;
+async function writeEditorContext() {
   contextLoading = true;
   syncEditor();
   editorStatus('Datei wird gespeichert …');
@@ -1138,11 +1153,13 @@ $('context-save').onclick = async () => {
     const result = contextFile.isNew
       ? await api['context-create'](contextFile.id, contextText.value)
       : await api['context-save'](contextFile.id, contextFile.revision, contextText.value);
+    if (result.cancelled) { editorStatus('Speichern abgebrochen.'); return false; }
     if (result.file) {
       contextEntries.push(result.file);
       contextDraft = null;
       contextFile.isNew = false;
       renderContextSelect(result.file.id);
+      showContextLocation(result.file);
     }
     if (result.state) {
       ({ models, commands, model: currentModel, thinking: activeThinking } = result.state);
@@ -1151,9 +1168,56 @@ $('context-save').onclick = async () => {
     contextFile.original = contextText.value;
     contextFile.revision = result.revision;
     editorStatus(result.warning || (result.file ? 'AGENTS.md wurde angelegt.' : 'Gespeichert.'));
-  } catch (error) { editorStatus(error.message); }
+    return true;
+  } catch (error) { editorStatus(error.message); return false; }
   finally { contextLoading = false; syncEditor(); sync(); }
-};
+}
+function saveEditorContext() {
+  if (contextSaveTask) return contextSaveTask;
+  if (!contextDirty() || contextLoading) return false;
+  contextSaveTask = writeEditorContext().finally(() => { contextSaveTask = undefined; });
+  return contextSaveTask;
+}
+$('context-save').onclick = saveEditorContext;
+function askContextExit() {
+  const dialog = $('context-exit');
+  return new Promise(resolve => {
+    const finish = choice => {
+      dialog.onsubmit = dialog.oncancel = null;
+      dialog.close();
+      resolve(choice);
+    };
+    dialog.onsubmit = event => { event.preventDefault(); finish(event.submitter?.value); };
+    dialog.oncancel = event => { event.preventDefault(); finish('cancel'); };
+    dialog.showModal();
+  });
+}
+async function finishContextExit() {
+  try {
+    // If a write is already running, do not discard or resubmit it.
+    if (contextSaveTask && !await contextSaveTask) return;
+    if (contextDialog.open && contextDirty()) {
+      const choice = await askContextExit();
+      if (choice === 'save') {
+        if (!await saveEditorContext()) return;
+      } else if (choice !== 'discard') return;
+    }
+    contextExitAllowed = true;
+    await api['close-window']();
+  } catch (error) {
+    contextExitAllowed = false;
+    editorStatus(error.message);
+  } finally { contextExitPending = false; }
+}
+window.addEventListener('beforeunload', event => {
+  if (contextExitAllowed || !contextSaveTask && !(contextDialog.open && contextDirty())) return;
+  event.preventDefault();
+  event.returnValue = false;
+  if (!contextExitPending) {
+    contextExitPending = true;
+    setTimeout(finishContextExit, 0);
+  }
+});
 const usageDialog = $('usage-dialog');
 const usageNumber = new Intl.NumberFormat('de-DE', { maximumFractionDigits: 2 });
 const usageCost = new Intl.NumberFormat('de-DE', { style: 'currency', currency: 'USD', maximumFractionDigits: 6 });

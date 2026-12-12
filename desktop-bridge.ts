@@ -1,5 +1,5 @@
 import { Type } from '@earendil-works/pi-ai';
-import type { ExtensionAPI } from '@earendil-works/pi-coding-agent';
+import { getAgentDir, type ExtensionAPI } from '@earendil-works/pi-coding-agent';
 import { usageHeaders, codexUsageEvent } from './usage-headers.cjs';
 import { registerDesktopSubagent } from './desktop-subagent.ts';
 
@@ -33,7 +33,7 @@ export default function (pi: ExtensionAPI) {
     handler: async (nonce, ctx) => {
       if (ctx.mode !== 'rpc' || !/^[a-f0-9-]{36}$/.test(nonce)) return;
       const files = (ctx.getSystemPromptOptions().contextFiles ?? []).map(file => file.path);
-      ctx.ui.notify(`pi-desktop:context:${nonce}:${JSON.stringify(files)}`);
+      ctx.ui.notify(`pi-desktop:context:${nonce}:${JSON.stringify({ files, directory: getAgentDir() })}`);
     },
   });
   pi.registerCommand('desktop-internal-reload', {

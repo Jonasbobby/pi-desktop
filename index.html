@@ -218,6 +218,7 @@
       </div>
       <button id="context-create" type="button" class="secondary" hidden><span aria-hidden="true">＋</span> AGENTS.md anlegen</button>
     </div>
+    <p id="context-scope" class="context-scope" hidden></p>
     <p id="context-path" class="context-path"></p>
     <div class="context-modes" role="group" aria-label="Ansicht der Projektanweisungen">
       <button id="context-edit-mode" class="secondary" type="button" aria-pressed="true" aria-controls="context-content">Bearbeiten</button>
@@ -234,6 +235,17 @@
       <button id="context-close" type="button" class="secondary">Schließen</button>
       <button id="context-save" type="button" class="primary" disabled>Speichern</button>
     </div>
+  </dialog>
+  <dialog id="context-exit" aria-labelledby="context-exit-title">
+    <form method="dialog">
+      <h2 id="context-exit-title">Ungespeicherte Anweisungen</h2>
+      <p>Möchtest du die Änderungen speichern, bevor Pi Desktop geschlossen wird?</p>
+      <div class="actions">
+        <button id="context-exit-cancel" value="cancel" class="secondary" autofocus>Abbrechen</button>
+        <button id="context-exit-discard" value="discard" class="secondary">Verwerfen</button>
+        <button id="context-exit-save" value="save" class="primary">Speichern</button>
+      </div>
+    </form>
   </dialog>
 </body>
 </html>

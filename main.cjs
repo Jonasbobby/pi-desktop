@@ -336,9 +336,11 @@ async function loadedContext(client) {
   client.contextQuery = pending;
   try {
     await client.request('prompt', { message: `/desktop-internal-context ${nonce}` });
-    const paths = JSON.parse(pending.data ?? 'null');
-    if (!Array.isArray(paths)) throw new Error('Pi hat keine Kontextdateien gemeldet.');
-    return contextFiles(paths);
+    const report = JSON.parse(pending.data ?? 'null');
+    if (!Array.isArray(report?.files) || typeof report.directory !== 'string' || !path.isAbsolute(report.directory)) {
+      throw new Error('Pi hat keine gültigen Kontextdateien gemeldet.');
+    }
+    return contextFiles(report.files, cwd, report.directory);
   } finally { client.contextQuery = undefined; }
 }
 function requireContextReload(client) {
@@ -432,6 +434,7 @@ async function installRuntimeUpdate() {
   }
 }
 function handlers() {
+  handle('close-window', () => { if (window && !window.isDestroyed()) window.close(); });
   handle('pi-update-check', checkRuntimeUpdate);
   handle('pi-update-install', () => {
     if (updateWork) throw new Error('Pi wird bereits aktualisiert.');
@@ -653,7 +656,7 @@ function handlers() {
       client.editableContext = await loadedContext(client);
       const availableDraft = projectContextDraft(cwd);
       const draft = client.contextDraft = availableDraft && { ...availableDraft, id: randomUUID() };
-      return { draft, files: [...client.editableContext].map(([id, { name, target }]) => ({ id, name, target })) };
+      return { draft, files: [...client.editableContext].map(([id, file]) => ({ id, ...file })) };
     } finally { changing = false; }
   });
   handle('context-read', id => {
@@ -664,7 +667,21 @@ function handlers() {
   handle('context-save', async (id, revision, content) => {
     const client = contextClient();
     requireContextReload(client);
-    const saved = saveContext(client.editableContext?.get(id), revision, content);
+    const file = client.editableContext?.get(id);
+    if (file?.scope === 'global' || file?.scope === 'external') {
+      changing = true;
+      try {
+        const globalFile = file.scope === 'global';
+        const { response } = await dialog.showMessageBox(window, {
+          type: 'warning', buttons: ['Abbrechen', 'Speichern'], defaultId: 0, cancelId: 0, noLink: true,
+          message: globalFile ? 'Globale Anweisungen speichern?' : 'Anweisungen außerhalb des Projekts speichern?',
+          detail: `${file.target}\n\n${globalFile ? 'Diese Änderung kann alle Pi-Projekte betreffen.' : 'Das Ziel der Datei liegt außerhalb des aktuellen Projekts.'}`,
+        });
+        if (response !== 1) return { cancelled: true };
+        if (backend !== client || quitting) throw new Error('Der Chat ist nicht mehr verfügbar.');
+      } finally { changing = false; }
+    }
+    const saved = saveContext(file, revision, content);
     return { revision: saved.revision, ...(saved.changed && await reloadEditedContext(client)) };
   });
   handle('context-create', async (id, content) => {
@@ -673,8 +690,9 @@ function handlers() {
     if (!client.contextDraft || client.contextDraft.id !== id) throw new Error('Öffne die Anweisungen für das aktuelle Projekt erneut.');
     const { name, target, revision } = createProjectContext(cwd, content);
     client.contextDraft = null;
-    client.editableContext.set(id, { name, target });
-    return { file: { id, name, target }, revision, ...await reloadEditedContext(client) };
+    const file = { name, target, scope: 'project' };
+    client.editableContext.set(id, file);
+    return { file: { id, ...file }, revision, ...await reloadEditedContext(client) };
   });
   handle('link', async href => {
     if (typeof href !== 'string' || href.length > 4096) return;
@@ -733,6 +751,12 @@ if (isSetup) {
   app.on('window-all-closed', () => app.quit());
   app.on('before-quit', event => {
     if (readyToQuit) return;
+    // Let the renderer finish or cancel an editor save before stopping Pi.
+    if (window && !window.isDestroyed()) {
+      event.preventDefault();
+      setImmediate(() => { if (window && !window.isDestroyed()) window.close(); });
+      return;
+    }
     quitting = true;
     if (updateWork) {
       event.preventDefault();

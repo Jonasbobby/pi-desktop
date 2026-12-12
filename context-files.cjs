@@ -5,15 +5,28 @@ const { createHash, randomUUID } = require('node:crypto');
 const maxBytes = 2 * 1024 * 1024;
 const isAgentsFile = name => /^AGENTS(?:\.override)?\.md$/i.test(path.basename(name));
 const digest = value => createHash('sha256').update(value).digest('hex');
-function contextFiles(paths) {
-  const files = new Map(), seen = new Set();
+function contextScope(file, project, globalDirectories) {
+  if ([file.name, file.target].some(name => globalDirectories.some(directory => !path.relative(directory, path.dirname(name))))) return 'global';
+  const relative = path.relative(path.dirname(file.target), project);
+  if (!relative) return 'project';
+  return !path.isAbsolute(relative) && relative.split(path.sep)[0] !== '..' ? 'parent' : 'external';
+}
+function contextFiles(paths, project, globalDirectory) {
+  const files = new Map(), seen = new Set(), globalDirectories = [];
+  if (globalDirectory) {
+    globalDirectories.push(globalDirectory);
+    try { globalDirectories.push(fs.realpathSync(globalDirectory)); }
+    catch (error) { if (error.code !== 'ENOENT') throw error; }
+  }
   for (const name of paths) {
     if (typeof name !== 'string' || !path.isAbsolute(name) || !isAgentsFile(name)) continue;
     try {
       const target = fs.realpathSync(name);
       if (seen.has(target) || !fs.statSync(target).isFile()) continue;
       seen.add(target);
-      files.set(randomUUID(), { name, target });
+      const file = { name, target };
+      if (project && globalDirectory) file.scope = contextScope(file, project, globalDirectories);
+      files.set(randomUUID(), file);
     } catch (error) {
       if (error.code !== 'ENOENT') throw error;
     }

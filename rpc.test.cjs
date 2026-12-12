@@ -192,7 +192,10 @@ test('loads Pi’s effective AGENTS files and reloads them without a model reque
       assert.equal(result.disposition, 'handled');
       const report = events.find(event => event.method === 'notify' && event.message.startsWith(marker));
       assert.ok(report, 'Expected a context files report');
-      return JSON.parse(report.message.slice(marker.length));
+      const { directory, files } = JSON.parse(report.message.slice(marker.length));
+      assert.equal(fs.realpathSync(directory), fs.realpathSync(agentDir));
+      assert.deepEqual([...contextFiles(files, fs.realpathSync(project), directory).values()].map(file => file.scope), ['global', 'parent', 'project']);
+      return files;
     }
     assert.deepEqual((await readLoadedFiles()).map(file => fs.realpathSync(file)), files.map(file => fs.realpathSync(file)));
     fs.rmSync(files[2]);
@@ -204,6 +207,19 @@ test('loads Pi’s effective AGENTS files and reloads them without a model reque
     await client.stop();
     fs.rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test('recognizes a global context through a directory alias and distinguishes outside targets', () => {
+  const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'pi-desktop-scope-')));
+  try {
+    const project = path.join(dir, 'project'), global = path.join(dir, 'config'), outside = path.join(dir, 'outside');
+    const alias = path.join(project, 'alias');
+    for (const directory of [project, global, outside]) fs.mkdirSync(directory);
+    fs.symlinkSync(global, alias, 'junction');
+    for (const directory of [global, outside]) fs.writeFileSync(path.join(directory, 'AGENTS.md'), 'Fixture');
+    const files = contextFiles([path.join(alias, 'AGENTS.md'), path.join(outside, 'AGENTS.md')], project, global);
+    assert.deepEqual([...files.values()].map(file => file.scope), ['global', 'external']);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
 test('creates AGENTS.md only in the project root and never replaces an existing variant', () => {
