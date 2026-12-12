@@ -138,6 +138,19 @@ app.whenReady().then(async () => {
   `), ['0px', '51', '25px', '250', 'rund', 'blue', 'rund', 'blue', 'Rund · Blau'],
   'accent changes keep the selected design geometry');
   assert.deepEqual(await inPage(`
+    $('font-family').value = 'serif'; $('font-family').dispatchEvent(new Event('change'));
+    $('font-size').value = '18'; $('font-size').dispatchEvent(new Event('input'));
+    const probe = document.createElement('code');
+    document.body.append(probe);
+    const result = [getComputedStyle(document.documentElement).fontSize,
+      getComputedStyle(document.documentElement).fontFamily.includes('Georgia'),
+      getComputedStyle(probe).fontFamily.includes('Consolas'),
+      localStorage.getItem('pi-desktop-font-family'), localStorage.getItem('pi-desktop-font-size'),
+      $('font-size-value').textContent];
+    probe.remove();
+    return result;
+  `), ['18px', true, true, 'serif', '18', '18 px'], 'font settings apply and keep code monospace');
+  assert.deepEqual(await inPage(`
     const before = $('draft').value;
     emitTestEvent({ type: 'agent_settled', aborted: false });
     $('queue-later').click();
@@ -372,8 +385,10 @@ app.whenReady().then(async () => {
   for (let attempt = 0; attempt < 120; attempt++) {
     try {
       lastThemeState = await run(`(() => [document.documentElement.dataset.design, document.documentElement.dataset.accent,
-        document.getElementById('status')?.textContent, localStorage.getItem('pi-desktop-design'), localStorage.getItem('pi-desktop-accent')])()`);
-      if (lastThemeState[0] === 'rund' && lastThemeState[1] === 'blue' && lastThemeState[2] === 'Bereit') break;
+        document.getElementById('status')?.textContent, localStorage.getItem('pi-desktop-design'), localStorage.getItem('pi-desktop-accent'),
+        document.documentElement.dataset.fontFamily, document.documentElement.dataset.fontSize])()`);
+      if (lastThemeState[0] === 'rund' && lastThemeState[1] === 'blue' && lastThemeState[2] === 'Bereit'
+        && lastThemeState[5] === 'serif' && lastThemeState[6] === '18') break;
     } catch { /* The renderer is still loading. */ }
     await new Promise(resolve => setTimeout(resolve, 25));
     assert.ok(attempt < 119, `design and accent did not survive reload: ${JSON.stringify(lastThemeState)}`);

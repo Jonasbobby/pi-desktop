@@ -87,6 +87,13 @@ app.whenReady().then(async () => {
     const preview = $('context-preview');
     return [preview.querySelectorAll('input').length, Array.from(preview.querySelectorAll('li'), item => item.textContent.trim())];
   `), [0, ['☑ Fertig', '☐ Offen']], 'checklists render as read-only markers without introducing inputs');
+  await editor.run(`
+    $('context-edit-mode').click();
+    $('font-size').value = '18'; $('font-size').dispatchEvent(new Event('input'));
+  `);
+  assert.deepEqual(await editor.run(`return [getComputedStyle($('context-content')).fontSize,
+    getComputedStyle($('context-highlight')).fontSize, getComputedStyle($('context-content')).fontFamily.includes('Consolas')];`),
+  ['17px', '17px', true], 'the instruction editor scales without losing overlay alignment');
   saveResult = 'failure';
   await editor.run("$('context-edit-mode').click(); edit('Bei Konflikt behalten');");
   editor.window.close();

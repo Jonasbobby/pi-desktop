@@ -1880,6 +1880,30 @@ appearanceOptions.onchange = event => {
   applyAppearance(event.target.value);
   try { localStorage.setItem('pi-desktop-appearance', appearance); } catch { /* Appearance still applies in this window. */ }
 };
+const fontFamilySelect = $('font-family'), fontSizeInput = $('font-size');
+let selectedFontFamily = 'design', selectedFontSize = 15;
+function applyFontSettings(family, size) {
+  const settings = normalizeFontSettings(family, size);
+  selectedFontFamily = settings.family;
+  selectedFontSize = settings.size;
+  document.documentElement.dataset.fontFamily = selectedFontFamily;
+  document.documentElement.dataset.fontSize = String(selectedFontSize);
+  fontFamilySelect.value = selectedFontFamily;
+  fontSizeInput.value = String(selectedFontSize);
+  $('font-size-value').textContent = `${selectedFontSize} px`;
+}
+function saveFontSettings() {
+  try {
+    localStorage.setItem('pi-desktop-font-family', selectedFontFamily);
+    localStorage.setItem('pi-desktop-font-size', String(selectedFontSize));
+  } catch { /* Font settings still apply for this window. */ }
+}
+fontFamilySelect.onchange = () => { applyFontSettings(fontFamilySelect.value, selectedFontSize); saveFontSettings(); };
+fontSizeInput.oninput = () => { applyFontSettings(selectedFontFamily, fontSizeInput.value); saveFontSettings(); };
+try {
+  applyFontSettings(localStorage.getItem('pi-desktop-font-family'), localStorage.getItem('pi-desktop-font-size'));
+} catch { applyFontSettings('design', 15); }
+saveFontSettings();
 const designThemes = new Map([
   ['standard', 'Standard'], ['rund', 'Rund'], ['terminal', 'Terminal'], ['blueprint', 'Blueprint'],
   ['handheld', 'Taschenkonsole'], ['editorial', 'Redaktion'], ['orbital', 'Raumstation'],

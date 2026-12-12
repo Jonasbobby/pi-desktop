@@ -172,6 +172,27 @@
                 <label><input type="radio" name="appearance" value="system"> Systemstandard</label>
               </div>
             </fieldset>
+            <fieldset class="font-options">
+              <legend>Schrift</legend>
+              <div class="font-controls">
+                <label>Schriftart
+                  <select id="font-family">
+                    <option value="design">Designvorschlag</option>
+                    <option value="system">Systemschrift</option>
+                    <option value="manrope">Manrope</option>
+                    <option value="serif">Serifenschrift</option>
+                    <option value="mono">Monospace</option>
+                  </select>
+                </label>
+                <label>Schriftgröße
+                  <span class="font-size-row">
+                    <input id="font-size" type="range" min="13" max="18" step="1" value="15" aria-describedby="font-size-value">
+                    <output id="font-size-value" for="font-size">15 px</output>
+                  </span>
+                </label>
+              </div>
+              <p class="usage-note">Code bleibt in Monospace. Größere Schrift zeigt weniger Zeilen im Chat.</p>
+            </fieldset>
             <div role="radiogroup" aria-label="Design">
               <h4 class="theme-section-title">Design</h4>
               <div id="design-options" class="theme-grid"></div>

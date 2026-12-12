@@ -1,4 +1,4 @@
-:root { color-scheme: dark; font: 15px/1.5 var(--ui-font); }
+:root { color-scheme: dark; font: var(--ui-size, 15px)/1.5 var(--effective-ui-font, var(--ui-font)); }
 :root[data-appearance="light"] { color-scheme: light; }
 /* Previews start from the same base palette as the app, not from the currently selected design. */
 :root, .theme-card {
@@ -19,6 +19,7 @@
   --brand-background: linear-gradient(140deg, var(--accent-hover), var(--accent));
   --brand-radius: 12px; --brand-large-radius: 18px; --preview-logo-radius: 3px;
   --ui-font: 'Manrope Variable', 'Segoe UI', sans-serif;
+  --effective-ui-font: var(--ui-font); --ui-size: 15px;
   --panel-radius: 14px; --compose-radius: 15px; --control-radius: initial; --input-radius: 8px;
   --message-padding: 12px 17px; --surface-shadow: none;
   --workspace-pattern: none; --workspace-pattern-size: auto;
@@ -383,8 +384,13 @@ dialog .actions { margin-top: 12px; flex-wrap: wrap; }
 .settings-panel-title { margin: 0 0 14px; font-size: 19px; }
 #theme-current { display: inline-flex; align-items: center; gap: 5px; color: var(--muted); font-size: 12px; }
 #theme-current::before { content: ''; width: 8px; height: 8px; border-radius: 50%; background: var(--accent); }
-.appearance-options { border: 0; padding: 0; margin: 0 0 14px; }
-.appearance-options legend, .theme-section-title { margin: 0 0 6px; color: var(--muted); font-size: 13px; font-weight: 700; }
+.appearance-options, .font-options { border: 0; padding: 0; margin: 0 0 14px; }
+.appearance-options legend, .font-options legend, .theme-section-title { margin: 0 0 6px; color: var(--muted); font-size: 13px; font-weight: 700; }
+.font-controls { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 10px; }
+.font-controls label { display: grid; gap: 5px; color: var(--muted); font-size: 13px; }
+.font-size-row { display: flex; align-items: center; gap: 10px; min-height: 38px; }
+.font-size-row output { flex: none; min-width: 4ch; color: var(--text); font-variant-numeric: tabular-nums; text-align: end; }
+#font-size { flex: 1; min-width: 0; width: auto; accent-color: var(--accent); }
 .appearance-segments { display: flex; flex-wrap: wrap; gap: 5px; padding: 4px; background: var(--base); border: 1px solid var(--line); border-radius: 10px; }
 .appearance-segments label { display: flex; flex: 1 1 auto; align-items: center; justify-content: center; gap: 6px; padding: 5px 7px; border-radius: 7px; border: 1px solid transparent; font-size: 13px; cursor: pointer; }
 .appearance-segments label:has(input:checked) { background: var(--tint); border-color: var(--tint-line); color: var(--tint-text); }
@@ -453,7 +459,7 @@ dialog .actions { margin-top: 12px; flex-wrap: wrap; }
 .context-editor:focus-within { outline: 2px solid var(--accent); outline-offset: 2px; }
 #context-highlight, #context-content {
   position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; padding: 9px;
-  border: 0; border-radius: 0; font: 14px/1.5 Consolas, monospace; font-variant-ligatures: none;
+  border: 0; border-radius: 0; font: calc(var(--ui-size, 15px) - 1px)/1.5 Consolas, monospace; font-variant-ligatures: none;
   white-space: pre-wrap; overflow-wrap: break-word; tab-size: 4; scrollbar-gutter: stable;
 }
 #context-highlight { overflow: hidden; pointer-events: none; }

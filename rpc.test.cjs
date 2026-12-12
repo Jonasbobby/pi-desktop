@@ -12,7 +12,7 @@ const { usageHeaders, codexUsageEvent } = require('./usage-headers.cjs');
 const { windowIconPixels } = require('./app-icon.cjs');
 const { markdownEnter, markdownTokens } = require('./markdown-editor.js');
 const { messageAnchor } = require('./renderer/chat-position.js');
-const { normalizeThemeSelection } = require('./renderer/theme-selection.js');
+const { normalizeFontSettings, normalizeThemeSelection } = require('./renderer/theme-selection.js');
 
 test('continues indentation and Markdown lists, but not inside fenced code', () => {
   const enter = value => {
@@ -296,6 +296,13 @@ test('migrates legacy themes into independent design and accent selections', () 
   assert.deepEqual(normalizeThemeSelection('rund', 'orange', 'terminal'), { design: 'rund', accent: 'orange' });
   assert.deepEqual(normalizeThemeSelection('invalid', 'pink', 'terminal'), { design: 'standard', accent: 'pink' });
   assert.deepEqual(normalizeThemeSelection(null, null, 'unknown'), { design: 'standard', accent: 'purple' });
+});
+
+test('normalizes font family and clamps font size to the offered range', () => {
+  assert.deepEqual(normalizeFontSettings('serif', '18'), { family: 'serif', size: 18 });
+  assert.deepEqual(normalizeFontSettings('mono', 99), { family: 'mono', size: 18 });
+  assert.deepEqual(normalizeFontSettings('unknown', 3), { family: 'design', size: 13 });
+  assert.deepEqual(normalizeFontSettings(null, null), { family: 'design', size: 15 });
 });
 
 test('merges Pi resources with desktop commands and recognizes slash input', () => {

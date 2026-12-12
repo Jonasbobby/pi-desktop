@@ -1,4 +1,15 @@
 /* Accent colors intentionally load after every design so they can override only the accent variables. */
+:root[data-font-family="design"] { --effective-ui-font: var(--ui-font); }
+:root[data-font-family="system"] { --effective-ui-font: 'Segoe UI', system-ui, sans-serif; }
+:root[data-font-family="manrope"] { --effective-ui-font: 'Manrope Variable', 'Segoe UI', sans-serif; }
+:root[data-font-family="serif"] { --effective-ui-font: Georgia, 'Times New Roman', serif; }
+:root[data-font-family="mono"] { --effective-ui-font: Consolas, 'Cascadia Mono', monospace; }
+:root[data-font-size="13"] { --ui-size: 13px; }
+:root[data-font-size="14"] { --ui-size: 14px; }
+:root[data-font-size="15"] { --ui-size: 15px; }
+:root[data-font-size="16"] { --ui-size: 16px; }
+:root[data-font-size="17"] { --ui-size: 17px; }
+:root[data-font-size="18"] { --ui-size: 18px; }
 :is(:root, .theme-card)[data-accent="purple"] {
   --hue: 262; --accent-source: light-dark(#5c399b, #b6a1ff); --accent-hover-source: light-dark(#482782, #d3c4ff);
   --on-accent: light-dark(#fff, #190e36); --brand-background: linear-gradient(140deg, var(--accent-hover), var(--accent));
