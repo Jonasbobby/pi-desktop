@@ -172,10 +172,17 @@ app.whenReady().then(async () => {
   `), ['Kein Modell verfügbar', true, true, false, true, []], 'missing model blocks sending without dropping the draft');
   assert.equal(await inPage(`
     $('model-connect').click();
-    return $('provider-dialog').open;
+    return $('settings-dialog').open && !$('provider-panel').hidden;
   `), true, 'the recovery button opens provider settings');
   assert.deepEqual(await inPage(`
     $('provider-close').click();
+    const providerClosedSettings = !$('settings-dialog').open;
+    $('settings-open').click(); $('provider-open').click(); $('provider-close').click();
+    const returnedToSettings = $('settings-dialog').open && !$('appearance-panel').hidden && $('provider-panel').hidden;
+    $('settings-close').click();
+    return [providerClosedSettings, returnedToSettings];
+  `), [true, true], 'provider close follows how settings was opened');
+  assert.deepEqual(await inPage(`
     $('draft').value = 'Testentwurf erhalten';
     testModelState(true);
     const picker = $('model').querySelector('.picker-trigger');
@@ -288,6 +295,36 @@ app.whenReady().then(async () => {
   assert.equal(await inPage("return Array.from($('quota-used').children).every(period => period.scrollWidth <= period.clientWidth + 1);"), true,
     'both quota labels and values remain visible');
   assert.deepEqual(await inPage(`
+    testModelState(true);
+    $('settings-open').click(); $('models-open').click();
+    const modelsVisible = !$('models-panel').hidden;
+    $('models-list').querySelector('input').click(); $('models-save').click();
+    const modelsSaved = $('models-status').textContent.includes('Gespeichert.');
+    $('subagents-open').click();
+    return [modelsVisible, modelsSaved, !$('subagents-panel').hidden];
+  `), [true, true, true], 'model and subagent panels open in the same settings window');
+  for (let attempt = 0; attempt < 100; attempt++) {
+    if (await inPage('return $("subagent-status").textContent.includes("ausgewählt");')) break;
+    await new Promise(resolve => setTimeout(resolve, 25));
+    assert.ok(attempt < 99, 'subagent policy did not load');
+  }
+  await inPage(`
+    document.querySelector('#subagent-policy [value=all]').click();
+    $('subagents-save').click();
+  `);
+  for (let attempt = 0; attempt < 100; attempt++) {
+    if (await inPage('return $("subagent-status").textContent === "Gespeichert.";')) break;
+    await new Promise(resolve => setTimeout(resolve, 25));
+    assert.ok(attempt < 99, 'subagent policy was not saved');
+  }
+  assert.deepEqual(await inPage('return testSubagentPolicies();'),
+    [{ mode: 'all', allowed: [JSON.stringify(['offline', 'test'])] }]);
+  assert.deepEqual(await inPage(`
+    $('settings-open').click(); $('runtime-open').click();
+    return [$('settings-dialog').open, $('runtime-panel').hidden, $('appearance-panel').hidden,
+      document.querySelectorAll('.settings-panel:not([hidden])').length];
+  `), [true, false, true, 1], 'settings shows exactly one panel');
+  assert.deepEqual(await inPage(`
     $('settings-open').click(); $('runtime-open').click();
     return [$('runtime-version').textContent, $('runtime-status').textContent, $('pi-update').hidden, testRuntime.counts()];
   `), ['Installierte Version: Pi 1.10.0', 'Updateprüfung fehlgeschlagen. Prüfe die Verbindung und versuche es erneut.', true, { checks: 1, installs: 0 }]);
@@ -305,7 +342,7 @@ app.whenReady().then(async () => {
     return [$('runtime-install').hidden, $('pi-update').hidden, testRuntime.counts()];
   `), [false, false, { checks: 4, installs: 0 }], 'checking does not auto-install an update');
   assert.deepEqual(await inPage(`
-    $('runtime-back').click(); $('settings-close').click(); $('pi-update-later').click();
+    $('settings-close').click(); $('pi-update-later').click();
     $('settings-open').click(); $('runtime-open').click();
     return [$('runtime-install').hidden, $('pi-update').hidden];
   `), [false, true], 'a dismissed offer remains accessible in settings');
@@ -313,6 +350,11 @@ app.whenReady().then(async () => {
   assert.deepEqual(await inPage(`
     return [$('runtime-status').textContent, $('runtime-version').textContent, $('runtime-install').hidden, testRuntime.counts()];
   `), ['Pi 1.11.0 ist installiert.', 'Installierte Version: Pi 1.11.0', true, { checks: 4, installs: 1 }]);
+  assert.deepEqual(await inPage(`
+    const box = $('settings-dialog').getBoundingClientRect();
+    return [box.left >= 0, box.top >= 0, box.right <= innerWidth, box.bottom <= innerHeight,
+      !$('runtime-panel').hidden, document.querySelector('.settings-content').scrollHeight >= document.querySelector('.settings-content').clientHeight];
+  `), [true, true, true, true, true, true], 'the large settings window fits a small, zoomed viewport');
   assert.deepEqual(pageErrors, []);
   console.log('Responsive layout, model availability, composer and settings smoke test passed');
   app.exit(0);

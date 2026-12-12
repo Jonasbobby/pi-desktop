@@ -9,7 +9,8 @@ const state = {
 };
 let onEvent, fixtureSessionId = state.sessionId, pendingPrompt, releaseRuntimeCheck, checks = 0, installs = 0;
 let runtimeReply = { status: 'error', current: '1.10.0' }, holdRuntimeCheck = false;
-const stops = [], prompts = [], replies = [], copiedCode = [];
+const stops = [], prompts = [], replies = [], copiedCode = [], savedSubagentPolicies = [];
+let subagentPolicy = { mode: 'selected', allowed: [JSON.stringify(['offline', 'test'])] };
 const availableModels = [model, { ...model, provider: 'alternative' }, { ...model, id: 'second-test' }];
 contextBridge.exposeInMainWorld('pi', {
   init: async () => state,
@@ -25,6 +26,8 @@ contextBridge.exposeInMainWorld('pi', {
   abort: async mode => { stops.push(mode); },
   reply: async (id, answer) => { replies.push({ id, answer }); },
   providers: async () => [{ id: 'offline', name: 'Testanbieter', methods: [] }],
+  'subagent-policy': async () => subagentPolicy,
+  'subagent-policy-save': async policy => { subagentPolicy = policy; savedSubagentPolicies.push(policy); return policy; },
   'set-model': async (provider, id) => ({
     model: availableModels.find(item => item.provider === provider && item.id === id), thinking: state.thinking
   }),
@@ -44,6 +47,7 @@ contextBridge.exposeInMainWorld('testStops', () => stops.slice());
 contextBridge.exposeInMainWorld('testPrompts', () => prompts.slice());
 contextBridge.exposeInMainWorld('testReplies', () => replies.slice());
 contextBridge.exposeInMainWorld('testCopiedCode', () => copiedCode.slice());
+contextBridge.exposeInMainWorld('testSubagentPolicies', () => savedSubagentPolicies.slice());
 contextBridge.exposeInMainWorld('testRuntime', {
   prepare(result, hold = false) { runtimeReply = result; holdRuntimeCheck = hold; },
   finish() { holdRuntimeCheck = false; releaseRuntimeCheck(); },

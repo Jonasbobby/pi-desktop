@@ -146,88 +146,93 @@
     <div class="actions"><button id="usage-close" class="secondary" type="button">Schließen</button></div>
   </dialog>
   <dialog id="settings-dialog" aria-labelledby="settings-title">
-    <h2 id="settings-title">Einstellungen</h2>
-    <div class="settings-items">
-      <button id="provider-open" class="settings-row secondary" type="button" aria-haspopup="dialog"><span>Modellanbieter</span><span aria-hidden="true">›</span></button>
-      <button id="models-open" class="settings-row secondary" type="button" aria-haspopup="dialog"><span>Modelle im Chat</span><span aria-hidden="true">›</span></button>
-      <button id="subagents-open" class="settings-row secondary" type="button" aria-haspopup="dialog"><span>Subagenten</span><span aria-hidden="true">›</span></button>
-      <button id="theme-open" class="settings-row secondary" type="button" aria-haspopup="dialog"><span>Darstellung</span><span id="theme-current">Lila</span><span aria-hidden="true">›</span></button>
-      <button id="runtime-open" class="settings-row secondary" type="button" aria-haspopup="dialog"><span>Pi-Laufzeit</span><span aria-hidden="true">›</span></button>
-    </div>
-    <div class="actions"><button id="settings-close" class="secondary" type="button">Schließen</button></div>
-  </dialog>
-  <dialog id="runtime-dialog" class="settings-subpage" aria-labelledby="runtime-title">
-    <h2 id="runtime-title">Pi-Laufzeit</h2>
-    <p id="runtime-version" class="usage-note" hidden></p>
-    <p id="runtime-status" role="status">Noch nicht geprüft.</p>
-    <p class="usage-note">Die Prüfung betrifft nur die Pi-Laufzeit, nicht Pi Desktop. Installiert wird erst nach Klick auf „Aktualisieren“.</p>
-    <div class="actions">
-      <button id="runtime-back" class="secondary" type="button">Zurück</button>
-      <button id="runtime-check" class="secondary" type="button">Erneut prüfen</button>
-      <button id="runtime-install" class="primary" type="button" hidden>Aktualisieren</button>
-    </div>
-  </dialog>
-  <dialog id="theme-dialog" class="settings-subpage" aria-labelledby="theme-title">
-    <h2 id="theme-title">Darstellung</h2>
-    <fieldset id="appearance-options" class="appearance-options">
-      <legend>Helligkeit</legend>
-      <div class="appearance-segments">
-        <label><input type="radio" name="appearance" value="dark"> Dunkel</label>
-        <label><input type="radio" name="appearance" value="light"> Hell</label>
-        <label><input type="radio" name="appearance" value="system"> Systemstandard</label>
+    <div class="settings-shell">
+      <div class="settings-head">
+        <h2 id="settings-title">Einstellungen</h2>
+        <button id="settings-close" class="secondary icon-button" type="button" aria-label="Einstellungen schließen" title="Einstellungen schließen"><span aria-hidden="true">×</span></button>
       </div>
-    </fieldset>
-    <div role="radiogroup" aria-label="Theme">
-      <h3 class="theme-section-title">Design-Themes</h3>
-      <div id="theme-presets" class="theme-grid"></div>
-      <h3 class="theme-section-title theme-accents-title">Akzentfarben</h3>
-      <div id="theme-options" class="theme-grid"></div>
+      <div class="settings-layout">
+        <nav class="settings-nav" aria-label="Einstellungsbereiche">
+          <button id="theme-open" class="secondary settings-nav-button" type="button" data-settings-panel="appearance" aria-controls="appearance-panel" aria-current="true"><span>Darstellung</span><span id="theme-current">Lila</span></button>
+          <button id="provider-open" class="secondary settings-nav-button" type="button" data-settings-panel="providers" aria-controls="provider-panel"><span>Modellanbieter</span></button>
+          <button id="models-open" class="secondary settings-nav-button" type="button" data-settings-panel="models" aria-controls="models-panel"><span>Modelle im Chat</span></button>
+          <button id="subagents-open" class="secondary settings-nav-button" type="button" data-settings-panel="subagents" aria-controls="subagents-panel"><span>Subagenten</span></button>
+          <button id="runtime-open" class="secondary settings-nav-button" type="button" data-settings-panel="runtime" aria-controls="runtime-panel"><span>Pi-Laufzeit</span></button>
+        </nav>
+        <div class="settings-content">
+          <section id="appearance-panel" class="settings-panel" data-settings-panel="appearance" aria-labelledby="theme-title" tabindex="-1">
+            <h3 id="theme-title" class="settings-panel-title">Darstellung</h3>
+            <fieldset id="appearance-options" class="appearance-options">
+              <legend>Helligkeit</legend>
+              <div class="appearance-segments">
+                <label><input type="radio" name="appearance" value="dark"> Dunkel</label>
+                <label><input type="radio" name="appearance" value="light"> Hell</label>
+                <label><input type="radio" name="appearance" value="system"> Systemstandard</label>
+              </div>
+            </fieldset>
+            <div role="radiogroup" aria-label="Theme">
+              <h4 class="theme-section-title">Design-Themes</h4>
+              <div id="theme-presets" class="theme-grid"></div>
+              <h4 class="theme-section-title theme-accents-title">Akzentfarben</h4>
+              <div id="theme-options" class="theme-grid"></div>
+            </div>
+          </section>
+          <section id="provider-panel" class="settings-panel" data-settings-panel="providers" aria-labelledby="provider-title" tabindex="-1" hidden>
+            <h3 id="provider-title" class="settings-panel-title">Modellanbieter</h3>
+            <div id="provider-select" class="picker"></div>
+            <div id="provider-methods" class="provider-actions"></div>
+            <p id="provider-status" role="status"></p>
+            <p id="provider-code" class="device-code" hidden></p>
+            <div id="provider-links" class="provider-actions"></div>
+            <div id="provider-prompt"></div>
+            <div class="actions"><button id="provider-close" class="secondary" type="button">Schließen</button></div>
+          </section>
+          <section id="models-panel" class="settings-panel" data-settings-panel="models" aria-labelledby="models-title" tabindex="-1" hidden>
+            <h3 id="models-title" class="settings-panel-title">Modelle im Chat</h3>
+            <p class="usage-note">Wähle die Modelle, die standardmäßig im Chat-Menü stehen. Die Suche findet auch ausgeblendete Modelle. Dein aktives Modell und die Freigaben unter „Subagenten“ bleiben unverändert.</p>
+            <input id="models-search" type="search" aria-label="Modelle suchen" placeholder="Modelle suchen …" autocomplete="off">
+            <div class="model-filter-actions">
+              <button id="models-all" class="secondary" type="button">Alle auswählen</button>
+              <button id="models-none" class="secondary" type="button">Alle abwählen</button>
+            </div>
+            <div id="models-list" class="model-filter-list" role="group" aria-label="Sichtbare Modelle"></div>
+            <p id="models-status" class="usage-note" role="status"></p>
+            <div class="actions">
+              <button id="models-cancel" class="secondary" type="button">Abbrechen</button>
+              <button id="models-save" class="primary" type="button">Speichern</button>
+            </div>
+          </section>
+          <section id="subagents-panel" class="settings-panel" data-settings-panel="subagents" aria-labelledby="subagents-title" tabindex="-1" hidden>
+            <h3 id="subagents-title" class="settings-panel-title">Subagenten</h3>
+            <p class="usage-note">Pi wählt aus den hier freigegebenen Modellen, auch wenn sie im Chat-Menü ausgeblendet sind. Andere Anbieter können separate Kosten verursachen.</p>
+            <fieldset id="subagent-policy" class="subagent-policy">
+              <legend>Erlaubte Modelle</legend>
+              <label class="model-filter-item"><input type="radio" name="subagent-policy" value="provider"> Nur der Anbieter des Hauptmodells</label>
+              <label class="model-filter-item"><input type="radio" name="subagent-policy" value="selected"> Modelle selbst auswählen</label>
+              <label class="model-filter-item"><input type="radio" name="subagent-policy" value="all"> Alle verfügbaren Modelle</label>
+            </fieldset>
+            <div id="subagent-choice" hidden>
+              <input id="subagent-search" type="search" aria-label="Subagent-Modelle suchen" placeholder="Modelle suchen …" autocomplete="off">
+              <div id="subagent-models" class="model-filter-list" role="group" aria-label="Erlaubte Subagent-Modelle"></div>
+            </div>
+            <p id="subagent-status" class="usage-note" role="status"></p>
+            <div class="actions">
+              <button id="subagents-save" class="primary" type="button" disabled>Speichern</button>
+            </div>
+          </section>
+          <section id="runtime-panel" class="settings-panel" data-settings-panel="runtime" aria-labelledby="runtime-title" tabindex="-1" hidden>
+            <h3 id="runtime-title" class="settings-panel-title">Pi-Laufzeit</h3>
+            <p id="runtime-version" class="usage-note" hidden></p>
+            <p id="runtime-status" role="status">Noch nicht geprüft.</p>
+            <p class="usage-note">Die Prüfung betrifft nur die Pi-Laufzeit, nicht Pi Desktop. Installiert wird erst nach Klick auf „Aktualisieren“.</p>
+            <div class="actions">
+              <button id="runtime-check" class="secondary" type="button">Erneut prüfen</button>
+              <button id="runtime-install" class="primary" type="button" hidden>Aktualisieren</button>
+            </div>
+          </section>
+        </div>
+      </div>
     </div>
-    <div class="actions"><button id="theme-back" class="secondary" type="button">Zurück</button></div>
-  </dialog>
-  <dialog id="models-dialog" class="settings-subpage" aria-labelledby="models-title">
-    <h2 id="models-title">Modelle im Chat</h2>
-    <p class="usage-note">Wähle die Modelle, die standardmäßig im Chat-Menü stehen. Die Suche findet auch ausgeblendete Modelle. Dein aktives Modell und die Freigaben unter „Subagenten“ bleiben unverändert.</p>
-    <input id="models-search" type="search" aria-label="Modelle suchen" placeholder="Modelle suchen …" autocomplete="off">
-    <div class="model-filter-actions">
-      <button id="models-all" class="secondary" type="button">Alle auswählen</button>
-      <button id="models-none" class="secondary" type="button">Alle abwählen</button>
-    </div>
-    <div id="models-list" class="model-filter-list" role="group" aria-label="Sichtbare Modelle"></div>
-    <p id="models-status" class="usage-note" role="status"></p>
-    <div class="actions">
-      <button id="models-cancel" class="secondary" type="button">Zurück</button>
-      <button id="models-save" class="primary" type="button">Speichern</button>
-    </div>
-  </dialog>
-  <dialog id="subagents-dialog" class="settings-subpage" aria-labelledby="subagents-title">
-    <h2 id="subagents-title">Subagenten</h2>
-    <p class="usage-note">Pi wählt aus den hier freigegebenen Modellen, auch wenn sie im Chat-Menü ausgeblendet sind. Andere Anbieter können separate Kosten verursachen.</p>
-    <fieldset id="subagent-policy" class="subagent-policy">
-      <legend>Erlaubte Modelle</legend>
-      <label class="model-filter-item"><input type="radio" name="subagent-policy" value="provider"> Nur der Anbieter des Hauptmodells</label>
-      <label class="model-filter-item"><input type="radio" name="subagent-policy" value="selected"> Modelle selbst auswählen</label>
-      <label class="model-filter-item"><input type="radio" name="subagent-policy" value="all"> Alle verfügbaren Modelle</label>
-    </fieldset>
-    <div id="subagent-choice" hidden>
-      <input id="subagent-search" type="search" aria-label="Subagent-Modelle suchen" placeholder="Modelle suchen …" autocomplete="off">
-      <div id="subagent-models" class="model-filter-list" role="group" aria-label="Erlaubte Subagent-Modelle"></div>
-    </div>
-    <p id="subagent-status" class="usage-note" role="status"></p>
-    <div class="actions">
-      <button id="subagents-back" class="secondary" type="button">Zurück</button>
-      <button id="subagents-save" class="primary" type="button" disabled>Speichern</button>
-    </div>
-  </dialog>
-  <dialog id="provider-dialog" class="settings-subpage" aria-labelledby="provider-title">
-    <h2 id="provider-title">Modellanbieter</h2>
-    <div id="provider-select" class="picker"></div>
-    <div id="provider-methods" class="provider-actions"></div>
-    <p id="provider-status" role="status"></p>
-    <p id="provider-code" class="device-code" hidden></p>
-    <div id="provider-links" class="provider-actions"></div>
-    <div id="provider-prompt"></div>
-    <div class="actions"><button id="provider-close" class="secondary" type="button">Schließen</button></div>
   </dialog>
   <dialog id="context" aria-labelledby="context-title">
     <h2 id="context-title">Projektanweisungen</h2>

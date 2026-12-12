@@ -2,8 +2,8 @@ function createRuntimeUpdateView({ api, apply, setLocked, onChange }) {
   const $ = id => document.getElementById(id);
   const banner = $('pi-update'), bannerStatus = $('pi-update-status');
   const bannerInstall = $('pi-update-install'), later = $('pi-update-later');
-  const dialog = $('runtime-dialog'), settingsInstall = $('runtime-install');
-  const recheck = $('runtime-check'), back = $('runtime-back');
+  const settingsInstall = $('runtime-install');
+  const recheck = $('runtime-check');
   const messages = {
     current: 'Die Pi-Laufzeit ist aktuell.',
     offline: 'Offline: Die Updateprüfung wurde übersprungen.',
@@ -15,7 +15,6 @@ function createRuntimeUpdateView({ api, apply, setLocked, onChange }) {
   function syncControls(blocked) {
     bannerInstall.disabled = settingsInstall.disabled = blocked || checking || installing || result?.status !== 'available';
     recheck.disabled = checking || installing;
-    back.disabled = installing;
   }
   function renderSettings() {
     const { current, latest, status } = result || {};
@@ -50,10 +49,7 @@ function createRuntimeUpdateView({ api, apply, setLocked, onChange }) {
     }
   }
 
-  $('runtime-open').onclick = () => { renderSettings(); dialog.showModal(); };
-  back.onclick = () => dialog.close();
   recheck.onclick = check;
-  dialog.oncancel = event => { if (installing) event.preventDefault(); };
   later.onclick = () => {
     if (result?.status === 'available') dismissedRelease = result.latest;
     banner.hidden = true;
@@ -75,7 +71,7 @@ function createRuntimeUpdateView({ api, apply, setLocked, onChange }) {
       bannerInstall.hidden = true;
       later.textContent = 'Schließen';
       later.disabled = false;
-      if (!banner.hidden && !dialog.open) later.focus();
+      if (!banner.hidden && !$('settings-dialog').open) later.focus();
     } catch (error) { notice = bannerStatus.textContent = error.message; }
     finally {
       later.disabled = false;
@@ -86,5 +82,5 @@ function createRuntimeUpdateView({ api, apply, setLocked, onChange }) {
     }
   };
 
-  return { check, syncControls };
+  return { check, syncControls, renderSettings, isInstalling: () => installing };
 }

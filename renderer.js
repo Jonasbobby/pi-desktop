@@ -29,6 +29,13 @@ const navigation = $('navigation'), navigationToggle = $('navigation-toggle'), n
 const activityToggle = $('activity-toggle'), activityPanel = $('activity-panel');
 const queueChoice = $('queue-choice'), sendButton = $('send'), stopChoice = $('stop-choice'), stopButton = $('stop');
 const footerPanels = [[activityPanel, activityToggle], [queueChoice, sendButton], [stopChoice, stopButton]];
+const settingsDialog = $('settings-dialog');
+const settingsPanels = {
+  appearance: $('appearance-panel'), providers: $('provider-panel'), models: $('models-panel'),
+  subagents: $('subagents-panel'), runtime: $('runtime-panel'),
+};
+let activeSettingsPanel = 'appearance', panelBeforeProvider = 'appearance', providerOpenedWithinSettings = false;
+function settingsPanelActive(name) { return settingsDialog.open && activeSettingsPanel === name; }
 const contextDialog = $('context'), contextSelect = $('context-file'), contextText = $('context-content');
 let contextEntries = [], contextFile, contextDraft, contextLoading = false;
 const contextTemplate = '# Projektanweisungen\n\n## Projektregeln\n<!-- Welche Konventionen und Grenzen gelten für Änderungen? -->\n\n## Tests und Prüfungen\n<!-- Welche Befehle sollen nach Änderungen ausgeführt werden? -->\n';
@@ -312,8 +319,8 @@ function renderModels() {
     const detail = names.get(model.name) > 1 ? (sharedProvider ? keywords : model.provider) : undefined;
     return { id, label: model.name, keywords, detail, searchOnly: !modelVisible(model) };
   }), index, { label: models.length ? 'Modell auswählen' : 'Kein Modell verfügbar' });
-  if ($('models-dialog').open) renderModelVisibility();
-  if ($('subagents-dialog').open && subagentDraft) renderSubagentPolicy();
+  if (settingsPanelActive('models') && pendingHiddenModels) renderModelVisibility();
+  if (settingsPanelActive('subagents') && subagentDraft) renderSubagentPolicy();
   renderThinking();
   renderQuota();
 }
@@ -1375,8 +1382,30 @@ $('usage-open').onclick = () => {
   void refreshUsage();
 };
 $('usage-close').onclick = () => usageDialog.close();
-const settingsDialog = $('settings-dialog'), providerDialog = $('provider-dialog');
-const visibilityDialog = $('models-dialog'), visibilitySearch = $('models-search');
+const providerPanel = settingsPanels.providers, visibilitySearch = $('models-search');
+function settingsSwitchBlocked(panel) {
+  return subagentSaving || runtimeUpdateView.isInstalling()
+    || (activeSettingsPanel === 'providers' && providerBusy && panel !== 'providers');
+}
+function selectSettingsPanel(panel, { focus = false } = {}) {
+  if (!settingsPanels[panel]) return false;
+  if (panel === activeSettingsPanel) return true;
+  if (settingsSwitchBlocked(panel)) return false;
+  if (panel === 'providers') panelBeforeProvider = activeSettingsPanel;
+  if (activeSettingsPanel === 'providers' && !providerBusy) { providerPicker.close(); clearAuthPanel(); }
+  activeSettingsPanel = panel;
+  for (const [name, node] of Object.entries(settingsPanels)) node.hidden = name !== panel;
+  for (const button of settingsDialog.querySelectorAll('.settings-nav-button')) {
+    if (button.dataset.settingsPanel === panel) button.setAttribute('aria-current', 'true');
+    else button.removeAttribute('aria-current');
+  }
+  if (focus) settingsPanels[panel].focus({ preventScroll: true });
+  return true;
+}
+function openSettings(panel = activeSettingsPanel) {
+  if (!settingsDialog.open) settingsDialog.showModal();
+  selectSettingsPanel(panel, { focus: true });
+}
 let pendingHiddenModels;
 function updateModelVisibilityStatus() {
   const count = models.filter(model => !pendingHiddenModels.has(modelKey(model))).length;
@@ -1412,7 +1441,7 @@ $('models-open').onclick = () => {
   pendingHiddenModels = new Set(hiddenModels);
   visibilitySearch.value = '';
   renderModelVisibility();
-  visibilityDialog.showModal();
+  openSettings('models');
 };
 visibilitySearch.oninput = renderModelVisibility;
 function selectAllModels(selected) {
@@ -1424,17 +1453,21 @@ function selectAllModels(selected) {
 }
 $('models-all').onclick = () => selectAllModels(true);
 $('models-none').onclick = () => selectAllModels(false);
-$('models-cancel').onclick = () => visibilityDialog.close();
+$('models-cancel').onclick = () => {
+  pendingHiddenModels = new Set(hiddenModels);
+  visibilitySearch.value = '';
+  selectSettingsPanel('appearance');
+};
 $('models-save').onclick = () => {
   if ($('models-save').disabled) return;
   hiddenModels = pendingHiddenModels;
   try { localStorage.setItem(hiddenModelsKey, JSON.stringify([...hiddenModels])); }
   catch { notice('Die Modellauswahl konnte nicht dauerhaft gespeichert werden.', true); }
-  visibilityDialog.close();
   renderModels();
   sync();
+  if (pendingHiddenModels) $('models-status').textContent += ' Gespeichert.';
 };
-const subagentsDialog = $('subagents-dialog'), subagentSearch = $('subagent-search');
+const subagentsPanel = settingsPanels.subagents, subagentSearch = $('subagent-search');
 let subagentDraft, subagentRead = 0, subagentSaving = false;
 const subagentModels = () => models.filter(model => !model.virtual);
 function syncSubagentPolicy() {
@@ -1476,10 +1509,10 @@ $('subagents-open').onclick = async () => {
   $('subagents-save').disabled = true;
   $('subagent-status').textContent = 'Einstellung wird geladen …';
   subagentSearch.value = '';
-  subagentsDialog.showModal();
+  openSettings('subagents');
   try {
     const policy = await api['subagent-policy']();
-    if (read !== subagentRead || !subagentsDialog.open) return;
+    if (read !== subagentRead || !settingsPanelActive('subagents')) return;
     subagentDraft = { mode: policy.mode, allowed: new Set(policy.allowed) };
     $('subagent-policy').disabled = false;
     renderSubagentPolicy();
@@ -1493,22 +1526,21 @@ $('subagent-policy').onchange = event => {
   syncSubagentPolicy();
 };
 subagentSearch.oninput = renderSubagentPolicy;
-$('subagents-back').onclick = () => subagentsDialog.close();
-subagentsDialog.oncancel = event => { if (subagentSaving) event.preventDefault(); };
 $('subagents-save').onclick = async () => {
   if (!subagentDraft || subagentSaving || $('subagents-save').disabled) return;
   subagentSaving = true;
   $('subagent-choice').inert = true;
-  $('subagent-policy').disabled = $('subagents-back').disabled = true;
+  $('subagent-policy').disabled = true;
   $('subagents-save').disabled = true;
   try {
     await api['subagent-policy-save']({ mode: subagentDraft.mode, allowed: [...subagentDraft.allowed] });
-    subagentsDialog.close();
+    $('subagent-status').textContent = 'Gespeichert.';
   } catch (error) { $('subagent-status').textContent = error.message; }
   finally {
     subagentSaving = false;
     $('subagent-choice').inert = false;
-    $('subagent-policy').disabled = $('subagents-back').disabled = $('subagents-save').disabled = false;
+    $('subagent-policy').disabled = false;
+    $('subagents-save').disabled = false;
   }
 };
 let providers = [], selectedProvider, providerBusy = false, providerMode = 'login', providerLoad = 0;
@@ -1517,6 +1549,9 @@ const providerPicker = createPicker($('provider-select'), {
   onSelect: id => renderProviderList(id),
 });
 function providerStatus(text) { $('provider-status').textContent = text; }
+function providerCloseLabel() {
+  return providerBusy ? 'Abbrechen' : providerOpenedWithinSettings ? 'Zurück' : 'Schließen';
+}
 function providerButton(label, action, cls = 'secondary') {
   const button = mk('button', cls, label);
   button.type = 'button';
@@ -1553,9 +1588,9 @@ function clearAuthPanel() {
   $('provider-code').hidden = true;
   $('provider-code').textContent = '';
 }
-async function openProviderDialog({ provider = '', view = 'login' } = {}) {
-  if (providerDialog.open) return;
-  $('provider-close').textContent = settingsDialog.open ? 'Zurück' : 'Schließen';
+async function openProviderPanel({ provider = '', view = 'login' } = {}) {
+  if (settingsPanelActive('providers')) return;
+  $('provider-close').textContent = providerCloseLabel();
   const load = ++providerLoad;
   providerMode = view;
   providers = [];
@@ -1564,16 +1599,16 @@ async function openProviderDialog({ provider = '', view = 'login' } = {}) {
   renderProviderList();
   $('provider-title').textContent = view === 'logout' ? 'Modellanbieter abmelden' : 'Modellanbieter';
   providerStatus('Anbieter werden geladen …');
-  providerDialog.showModal();
+  openSettings('providers');
   try {
     const available = await api.providers();
-    if (!providerDialog.open || load !== providerLoad) return;
+    if (!settingsPanelActive('providers') || load !== providerLoad) return;
     providers = available;
     const exact = available.find(item => (view !== 'logout' || item.stored) && [item.id, item.name].some(value => value.toLowerCase() === provider.toLowerCase()));
     renderProviderList(exact?.id);
     providerStatus(view === 'logout' && !providers.some(item => item.stored) ? 'Keine lokal gespeicherte Anmeldung.' : '');
     if (provider && !exact) providerPicker.open(provider);
-  } catch { if (providerDialog.open && load === providerLoad) providerStatus('Pi konnte die Anbieter nicht laden.'); }
+  } catch { if (settingsPanelActive('providers') && load === providerLoad) providerStatus('Pi konnte die Anbieter nicht laden.'); }
 }
 async function providerAction(action, provider, method) {
   if (providerBusy) return;
@@ -1595,7 +1630,7 @@ async function providerAction(action, provider, method) {
   finally {
     clearAuthPanel();
     providerBusy = false;
-    $('provider-close').textContent = settingsDialog.open ? 'Zurück' : 'Schließen';
+    $('provider-close').textContent = providerCloseLabel();
     $('provider-close').disabled = false;
     renderProviderList(provider.id);
   }
@@ -1632,18 +1667,34 @@ function showAuthPrompt(event) {
   };
   input.focus();
 }
-function closeProviderDialog() {
+function closeProviderPanel() {
   if (providerBusy) {
     if (!$('provider-close').disabled) api['auth-cancel']().catch(() => providerStatus('Abbruch fehlgeschlagen.'));
-  } else { providerPicker.close(); clearAuthPanel(); providerDialog.close(); }
+  } else {
+    providerPicker.close();
+    clearAuthPanel();
+    if (providerOpenedWithinSettings) selectSettingsPanel(panelBeforeProvider);
+    else settingsDialog.close();
+  }
 }
-$('settings-open').onclick = () => settingsDialog.showModal();
-$('settings-close').onclick = () => settingsDialog.close();
-$('theme-open').onclick = () => $('theme-dialog').showModal();
-$('theme-back').onclick = () => $('theme-dialog').close();
-$('provider-open').onclick = $('model-connect').onclick = () => openProviderDialog();
-$('provider-close').onclick = closeProviderDialog;
-providerDialog.oncancel = event => { event.preventDefault(); closeProviderDialog(); };
+$('settings-open').onclick = () => openSettings();
+$('settings-close').onclick = () => {
+  if (providerBusy) closeProviderPanel();
+  else if (!subagentSaving && !runtimeUpdateView.isInstalling()) settingsDialog.close();
+};
+settingsDialog.oncancel = event => {
+  if (providerBusy) { event.preventDefault(); closeProviderPanel(); }
+  else if (subagentSaving || runtimeUpdateView.isInstalling()) event.preventDefault();
+};
+settingsDialog.addEventListener('close', () => {
+  providerPicker.close();
+  if (!providerBusy) clearAuthPanel();
+});
+$('theme-open').onclick = () => selectSettingsPanel('appearance');
+$('provider-open').onclick = () => { providerOpenedWithinSettings = true; openProviderPanel(); };
+$('model-connect').onclick = () => { providerOpenedWithinSettings = false; openProviderPanel(); };
+$('runtime-open').onclick = () => { runtimeUpdateView.renderSettings(); selectSettingsPanel('runtime'); };
+$('provider-close').onclick = closeProviderPanel;
 async function switchModel(index) {
   const model = models[index];
   if (!model || locked || busy || sending || stopping || !ready) return;
@@ -1997,12 +2048,12 @@ function receiveEvent(event) {
       showStatus('Verbindung getrennt'); listProjects(); notice(event.reason, true);
       break;
     case 'notice': notice(event.text); break;
-    case 'auth_prompt': if (providerDialog.open) showAuthPrompt(event); break;
+    case 'auth_prompt': if (settingsPanelActive('providers')) showAuthPrompt(event); break;
     case 'auth_prompt_closed':
       if ($('provider-prompt').firstChild?.dataset.promptId === event.id) $('provider-prompt').replaceChildren();
       break;
     case 'auth_notice':
-      if (!providerDialog.open) break;
+      if (!settingsPanelActive('providers')) break;
       if (event.message) providerStatus(event.message);
       if (!event.keepLinks) {
         $('provider-links').replaceChildren(...event.links.map(link => providerButton(link.label, () => {
