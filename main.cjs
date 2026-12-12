@@ -514,6 +514,14 @@ function handlers() {
     if (!projects.includes(directory) && directory !== cwd) throw new Error('Unbekanntes Projekt.');
     return openProject(directory);
   });
+  handle('project-remove', directory => {
+    if (typeof directory !== 'string' || !projects.includes(directory)) throw new Error('Unbekanntes Projekt.');
+    if (directory === currentProject()) throw new Error('Das aktive Projekt kann nicht aus der Liste entfernt werden.');
+    projects = projects.filter(item => item !== directory);
+    try { fs.writeFileSync(projectFile(), JSON.stringify(projects, null, 2)); }
+    catch (error) { throw new Error(`Projektliste konnte nicht gespeichert werden: ${error.message}`); }
+    return projects.filter(item => item !== generalProject);
+  });
   handle('prompt', async (message, queueMode, attachments) => {
     if (!backend || changing || promptPending || stopping || quitting || (!queueMode && (busy || questions.size))) throw new Error('Pi ist noch nicht bereit.');
     if (typeof message !== 'string' || !message.trim() || message.length > 200000) throw new Error('Ungültige oder zu lange Nachricht.');

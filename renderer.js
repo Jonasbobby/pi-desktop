@@ -26,6 +26,15 @@ let draftScope = { ...detachedDraft }, draftSaveTimer;
 draft.value = composerDrafts.read(draftScope).text;
 window.addEventListener('beforeunload', saveDraft);
 const navigation = $('navigation'), navigationToggle = $('navigation-toggle'), narrowWindow = matchMedia('(width <= 820px)');
+const contextMenu = $('context-menu');
+let contextMenuTrigger;
+const expandedProjectsKey = 'pi-desktop-expanded-projects';
+let expandedProjects = new Set();
+try {
+  const saved = JSON.parse(localStorage.getItem(expandedProjectsKey) || '[]');
+  if (Array.isArray(saved)) expandedProjects = new Set(saved.filter(key => typeof key === 'string'));
+} catch { /* Start with the active workspace expanded. */ }
+let lastActiveWorkspace;
 const activityToggle = $('activity-toggle'), activityPanel = $('activity-panel');
 const queueChoice = $('queue-choice'), sendButton = $('send'), stopChoice = $('stop-choice'), stopButton = $('stop');
 const footerPanels = [[activityPanel, activityToggle], [queueChoice, sendButton], [stopChoice, stopButton]];
@@ -241,6 +250,46 @@ navigationToggle.onclick = () => {
   if (!narrowWindow.matches) wideNavigationOpen = open;
   setNavigation(open, narrowWindow.matches);
 };
+const navigationResize = $('navigation-resize');
+const navigationWidthKey = 'pi-desktop-navigation-width';
+let navigationWidth = 248;
+try {
+  const stored = Number.parseInt(localStorage.getItem(navigationWidthKey), 10);
+  if (Number.isFinite(stored)) navigationWidth = stored;
+} catch { /* Use the default width. */ }
+function applyNavigationWidth(width, save = false) {
+  navigationWidth = Math.min(360, Math.max(178, Math.round(width)));
+  document.documentElement.style.setProperty('--navigation-width', `${navigationWidth}px`);
+  navigationResize.setAttribute('aria-valuenow', String(navigationWidth));
+  if (save) {
+    try { localStorage.setItem(navigationWidthKey, String(navigationWidth)); } catch { /* The width still applies for this window. */ }
+  }
+}
+applyNavigationWidth(navigationWidth);
+let navigationDrag;
+navigationResize.addEventListener('pointerdown', event => {
+  if (narrowWindow.matches || navigation.hidden || event.button !== 0) return;
+  event.preventDefault();
+  navigationDrag = { x: event.clientX, width: navigationWidth };
+  navigationResize.setPointerCapture(event.pointerId);
+  navigationResize.focus({ preventScroll: true });
+});
+navigationResize.addEventListener('pointermove', event => {
+  if (navigationDrag) applyNavigationWidth(navigationDrag.width + event.clientX - navigationDrag.x);
+});
+function endNavigationDrag() {
+  if (!navigationDrag) return;
+  navigationDrag = undefined;
+  applyNavigationWidth(navigationWidth, true);
+}
+navigationResize.addEventListener('pointerup', endNavigationDrag);
+navigationResize.addEventListener('pointercancel', endNavigationDrag);
+navigationResize.addEventListener('keydown', event => {
+  if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight' && event.key !== 'Home' && event.key !== 'End') return;
+  event.preventDefault();
+  const target = event.key === 'Home' ? 178 : event.key === 'End' ? 360 : navigationWidth + (event.key === 'ArrowRight' ? 10 : -10);
+  applyNavigationWidth(target, true);
+});
 function setFooterPanel(panel, focusTarget) {
   for (const [view, trigger] of footerPanels) {
     view.hidden = view !== panel;
@@ -253,10 +302,16 @@ activityToggle.onclick = () => {
   setFooterPanel(activityPanel.hidden ? activityPanel : undefined);
 };
 document.addEventListener('pointerdown', event => {
+  if (!contextMenu.hidden && !contextMenu.contains(event.target)) closeContextMenu();
   if (narrowWindow.matches && !navigation.hidden && !navigation.contains(event.target) && !navigationToggle.contains(event.target)) setNavigation(false);
   if (footerPanels.some(([panel, button]) => !panel.hidden && !panel.contains(event.target) && !button.contains(event.target))) setFooterPanel();
 });
 document.addEventListener('keydown', event => {
+  if (event.key === 'Escape' && !contextMenu.hidden) {
+    event.preventDefault();
+    closeContextMenu(true);
+    return;
+  }
   if (event.key !== 'Escape' || event.defaultPrevented || document.querySelector('dialog[open]')) return;
   const open = footerPanels.find(([panel]) => !panel.hidden);
   if (open) {
@@ -271,8 +326,10 @@ function sync() {
   const unavailable = locked || busy || sending || stopping;
   $('open').disabled = unavailable;
   runtimeUpdateView.syncControls(unavailable || loadingImages);
-  for (const button of $('projects').querySelectorAll('button')) button.disabled = unavailable;
-  for (const button of $('chat-list').querySelectorAll('button')) button.disabled = unavailable || !ready;
+  for (const button of $('projects').querySelectorAll('button')) {
+    button.disabled = unavailable || (!ready && Boolean(button.closest('.project-chats')));
+  }
+  for (const button of contextMenu.querySelectorAll('button')) button.disabled = unavailable;
   chatSearch.disabled = !ready;
   $('new').disabled = !ready || unavailable;
   $('context-open').hidden = general;
@@ -379,26 +436,138 @@ function updateCommands() {
   commandMenu.hidden = false;
   markCommand();
 }
+function activeWorkspaceKey() { return general ? 'general' : cwd; }
+function saveExpandedProjects() {
+  try { localStorage.setItem(expandedProjectsKey, JSON.stringify([...expandedProjects])); } catch { /* Expansion still applies for this window. */ }
+}
+function toggleWorkspace(key) {
+  if (expandedProjects.has(key)) expandedProjects.delete(key);
+  else expandedProjects.add(key);
+  saveExpandedProjects();
+  listProjects();
+  renderChats();
+  document.querySelector(`[data-project-toggle="${CSS.escape(key)}"]`)?.focus({ preventScroll: true });
+}
+function workspaceSection(key, title, subtitle, isActive) {
+  const expanded = expandedProjects.has(key);
+  const section = mk('section', 'project-group');
+  const header = mk('div', 'project-row');
+  const toggle = mk('button', 'project-toggle', expanded ? '▾' : '▸');
+  toggle.type = 'button';
+  toggle.dataset.projectToggle = key;
+  toggle.setAttribute('aria-expanded', String(expanded));
+  toggle.setAttribute('aria-label', `${expanded ? 'Ordner einklappen' : 'Ordner ausklappen'}: ${title}`);
+  toggle.title = toggle.getAttribute('aria-label');
+  toggle.onclick = () => toggleWorkspace(key);
+  const open = mk('button', 'project project-open-button');
+  open.type = 'button';
+  open.title = key === 'general' ? 'Allgemein · Chats ohne Projektordner' : key;
+  if (isActive) open.setAttribute('aria-current', 'true');
+  open.append(mk('span', 'project-name', title));
+  if (subtitle) open.append(mk('span', 'project-subtitle', subtitle));
+  open.onclick = () => {
+    if (key === 'general') runChange(() => api.general(), true);
+    else if (!isActive) runChange(() => api.recent(key), true);
+    else if (narrowWindow.matches) setNavigation(false, true);
+  };
+  const chats = mk('div', 'project-chats');
+  chats.dataset.workspace = key;
+  chats.hidden = !expanded;
+  if (isActive) chats.id = 'chat-list';
+  if (expanded && !isActive) chats.append(mk('p', 'chats-status', 'Öffne das Projekt, um seine Chats zu sehen.'));
+  header.append(toggle, open);
+  section.append(header, chats);
+  section.oncontextmenu = event => {
+    event.preventDefault();
+    openWorkspaceMenu(event, key, open);
+  };
+  return section;
+}
 function listProjects() {
-  const generalButton = mk('button', 'project');
-  generalButton.type = 'button';
-  generalButton.append(mk('span', '', 'Allgemein'), mk('span', '', 'Chats ohne Projektordner'));
-  if (general && ready) generalButton.setAttribute('aria-current', 'true');
-  generalButton.onclick = () => runChange(() => api.general(), true);
-  $('projects').replaceChildren(generalButton);
-  for (const project of projects) {
-    const button = mk('button', 'project');
-    button.type = 'button';
-    button.title = project;
-    if (!general && project === cwd && ready) button.setAttribute('aria-current', 'true');
-    button.append(mk('span', '', nameOf(project)), mk('span', '', project));
-    button.onclick = () => runChange(() => api.recent(project), true);
-    $('projects').append(button);
+  const activeKey = activeWorkspaceKey();
+  if (activeKey && activeKey !== lastActiveWorkspace) {
+    expandedProjects.add(activeKey);
+    lastActiveWorkspace = activeKey;
+    saveExpandedProjects();
   }
+  const nav = $('projects');
+  nav.replaceChildren(
+    workspaceSection('general', 'Allgemein', 'Ohne Projektordner', general && ready),
+    ...projects.map(project => workspaceSection(project, nameOf(project), '', !general && project === cwd && ready)),
+  );
   sync();
 }
+function closeContextMenu(focusTrigger = false) {
+  if (contextMenu.hidden) return;
+  contextMenu.hidden = true;
+  contextMenu.replaceChildren();
+  if (focusTrigger) contextMenuTrigger?.focus({ preventScroll: true });
+  contextMenuTrigger = undefined;
+}
+function showContextMenu(event, items, trigger) {
+  contextMenuTrigger = trigger;
+  contextMenu.replaceChildren(...items.map(item => {
+    const button = mk('button', item.danger ? 'danger' : '', item.label);
+    button.type = 'button';
+    button.setAttribute('role', 'menuitem');
+    button.disabled = Boolean(item.disabled);
+    button.onclick = () => { closeContextMenu(); item.action?.(); };
+    return button;
+  }));
+  contextMenu.hidden = false;
+  contextMenu.style.left = `${Math.max(8, Math.min(event.clientX, innerWidth - contextMenu.offsetWidth - 8))}px`;
+  contextMenu.style.top = `${Math.max(8, Math.min(event.clientY, innerHeight - contextMenu.offsetHeight - 8))}px`;
+  contextMenu.querySelector('button:not(:disabled)')?.focus({ preventScroll: true });
+}
+contextMenu.addEventListener('keydown', event => {
+  if (!['ArrowDown', 'ArrowUp'].includes(event.key)) return;
+  event.preventDefault();
+  const buttons = [...contextMenu.querySelectorAll('button:not(:disabled)')];
+  if (!buttons.length) return;
+  const index = buttons.indexOf(document.activeElement);
+  const next = event.key === 'ArrowDown'
+    ? buttons[(index + 1) % buttons.length]
+    : buttons[(index - 1 + buttons.length) % buttons.length];
+  next.focus({ preventScroll: true });
+});
+function openWorkspaceMenu(event, key, trigger) {
+  const isActive = key === activeWorkspaceKey();
+  const unavailable = locked || busy || sending || stopping;
+  const items = [{
+    label: 'Öffnen',
+    disabled: unavailable || (isActive && ready),
+    action: () => {
+      if (key === 'general') runChange(() => api.general(), true);
+      else if (!isActive) runChange(() => api.recent(key), true);
+    },
+  }];
+  if (key !== 'general') {
+    if (isActive) items.push({
+      label: 'Anweisungen', disabled: $('context-open').disabled,
+      action: () => $('context-open').click(),
+    });
+    items.push({
+      label: 'Aus Liste entfernen', danger: true, disabled: unavailable || isActive,
+      action: () => removeProjectFromList(key),
+    });
+  }
+  showContextMenu(event, items, trigger);
+}
+async function removeProjectFromList(project) {
+  try {
+    const updated = await api['project-remove'](project);
+    if (Array.isArray(updated)) projects = updated;
+    expandedProjects.delete(project);
+    saveExpandedProjects();
+    listProjects();
+    renderChats();
+  } catch (error) { notice(error.message, true); }
+}
 function renderChats() {
-  const list = $('chat-list'), status = $('chats-status');
+  const status = $('chats-status');
+  const activeKey = activeWorkspaceKey();
+  const list = activeKey && document.querySelector(`.project-chats[data-workspace="${CSS.escape(activeKey)}"]`);
+  if (!list) return;
   list.replaceChildren();
   const items = [...chatEntries];
   if (activeChat && !items.some(item => item.id === activeChat)) items.unshift({ id: activeChat, name: activeChatName });
@@ -421,6 +590,15 @@ function renderChats() {
     rename.setAttribute('aria-label', `Chat verwalten: ${title}`);
     rename.onclick = () => openChatRename(item);
     row.append(select, rename);
+    row.oncontextmenu = event => {
+      event.preventDefault();
+      event.stopPropagation();
+      const unavailable = locked || busy || sending || stopping || !ready;
+      showContextMenu(event, [
+        { label: 'Öffnen', disabled: unavailable || item.id === activeChat, action: () => select.click() },
+        { label: 'Umbenennen oder löschen…', disabled: unavailable, action: () => openChatRename(item) },
+      ], select);
+    };
     list.append(row);
   }
   status.textContent = !ready ? 'Öffne zuerst ein Projekt.' : chatListError || (!chatLoaded ? 'Chats werden geladen …' : list.childElementCount ? '' : terms.length ? 'Keine passenden Chats.' : 'Noch keine Chats.');

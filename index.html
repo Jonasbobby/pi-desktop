@@ -30,27 +30,23 @@
   <span id="icon-palette" hidden></span>
   <aside id="navigation" class="sidebar" aria-label="Projekte und Chats" tabindex="-1" hidden>
     <div class="brand"><div class="logo" aria-hidden="true">π</div><div>Pi Desktop <small>CODE-ASSISTENT</small></div></div>
-    <button id="open" class="project-open" type="button">＋ Projekt öffnen</button>
+    <button id="new" class="project-open nav-primary" type="button" aria-label="Neuer Chat" title="Neuer Chat" disabled>＋ Neuer Chat</button>
+    <input id="chat-search" type="search" aria-label="Chats im aktuellen Projekt nach Titel oder Vorschau suchen" placeholder="Chats suchen …" autocomplete="off" disabled>
+    <button id="open" class="secondary nav-action" type="button">＋ Projekt öffnen</button>
     <button id="context-open" class="instructions-button" type="button" aria-haspopup="dialog" title="Projektanweisungen (AGENTS.md)" disabled>
       <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><path d="M14 3v6h6M8 13h8m-8 4h5"/></svg>
       Anweisungen
     </button>
-    <h2 class="eyebrow">ZULETZT GEÖFFNET</h2>
-    <nav id="projects" aria-label="Zuletzt geöffnete Projekte"></nav>
-    <section class="chat-sidebar" aria-labelledby="chat-list-title">
-      <div class="chat-sidebar-header">
-        <h2 id="chat-list-title" class="eyebrow">CHATS IM PROJEKT</h2>
-        <button id="new" type="button" class="chat-add" aria-label="Neuer Chat" title="Neuer Chat" disabled>+</button>
-      </div>
-      <input id="chat-search" type="search" aria-label="Chats nach Titel oder Vorschau suchen" placeholder="Chats suchen …" autocomplete="off" disabled>
-      <p id="chats-status" class="chats-status" role="status">Öffne zuerst ein Projekt.</p>
-      <nav id="chat-list" aria-label="Chats im aktuellen Projekt"></nav>
-    </section>
+    <h2 class="eyebrow">PROJEKTE</h2>
+    <nav id="projects" class="project-tree" aria-label="Projekte und Chats"></nav>
+    <p id="chats-status" class="chats-status" role="status">Öffne zuerst ein Projekt.</p>
     <button id="settings-open" class="secondary" type="button" aria-haspopup="dialog">
       <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.9-.3 1.7 1.7 0 0 0-1 1.6v.2a2 2 0 1 1-4 0v-.2A1.7 1.7 0 0 0 9 19.4a1.7 1.7 0 0 0-1.9.3l-.1.1A2 2 0 1 1 4.2 17l.1-.1A1.7 1.7 0 0 0 4.6 15a1.7 1.7 0 0 0-1.6-1h-.2a2 2 0 1 1 0-4H3A1.7 1.7 0 0 0 4.6 9a1.7 1.7 0 0 0-.3-1.9l-.1-.1A2 2 0 1 1 7 4.2l.1.1A1.7 1.7 0 0 0 9 4.6a1.7 1.7 0 0 0 1-1.6v-.2a2 2 0 1 1 4 0V3A1.7 1.7 0 0 0 15 4.6a1.7 1.7 0 0 0 1.9-.3l.1-.1A2 2 0 1 1 19.8 7l-.1.1A1.7 1.7 0 0 0 19.4 9a1.7 1.7 0 0 0 1.6 1h.2a2 2 0 1 1 0 4H21a1.7 1.7 0 0 0-1.6 1Z"/></svg>
       Einstellungen
     </button>
+    <div id="navigation-resize" class="navigation-resize" role="separator" tabindex="0" aria-label="Navigationsbreite ändern" aria-orientation="vertical" aria-valuemin="178" aria-valuemax="360" aria-valuenow="248" title="Breite ziehen"></div>
   </aside>
+  <div id="context-menu" class="context-menu" role="menu" aria-label="Kontextmenü" hidden></div>
   <main>
     <header class="top">
       <button id="navigation-toggle" class="secondary icon-button" type="button" aria-controls="navigation" aria-expanded="false" aria-label="Navigation einblenden" title="Navigation einblenden">

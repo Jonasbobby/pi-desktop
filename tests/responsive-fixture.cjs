@@ -3,13 +3,13 @@ const { contextBridge } = require('electron');
 const model = { provider: 'offline', id: 'test', name: 'Testmodell mit sehr langem Anzeigenamen für schmale Fenster' };
 const chats = Array.from({ length: 10 }, (_, index) => ({ id: `chat-${index}`, name: `Testchat ${index}`, preview: 'Beispieltext', updated: 1700000000000 }));
 const state = {
-  cwd: 'C:/layout-fixture/main', projects: Array.from({ length: 10 }, (_, index) => `C:/layout-fixture/project-${index}`),
+  cwd: 'C:/layout-fixture/main', projects: ['C:/layout-fixture/main', ...Array.from({ length: 10 }, (_, index) => `C:/layout-fixture/project-${index}`)],
   messages: Array.from({ length: 24 }, (_, index) => ({ role: 'assistant', content: `Testantwort ${index}` })),
   sessionId: chats[0].id, sessionSaved: true, models: [model], model, thinking: { level: 'low', levels: ['off', 'low', 'high'] }, commands: []
 };
 let onEvent, fixtureSessionId = state.sessionId, pendingPrompt, releaseRuntimeCheck, checks = 0, installs = 0;
 let runtimeReply = { status: 'error', current: '1.10.0' }, holdRuntimeCheck = false;
-const stops = [], prompts = [], replies = [], copiedCode = [], savedSubagentPolicies = [];
+const stops = [], prompts = [], replies = [], copiedCode = [], savedSubagentPolicies = [], removedProjects = [];
 let subagentPolicy = { mode: 'selected', allowed: [JSON.stringify(['offline', 'test'])] };
 const availableModels = [model, { ...model, provider: 'alternative' }, { ...model, id: 'second-test' }];
 contextBridge.exposeInMainWorld('pi', {
@@ -28,6 +28,7 @@ contextBridge.exposeInMainWorld('pi', {
   providers: async () => [{ id: 'offline', name: 'Testanbieter', methods: [] }],
   'subagent-policy': async () => subagentPolicy,
   'subagent-policy-save': async policy => { subagentPolicy = policy; savedSubagentPolicies.push(policy); return policy; },
+  'project-remove': async project => { removedProjects.push(project); return state.projects.filter(item => item !== project); },
   'set-model': async (provider, id) => ({
     model: availableModels.find(item => item.provider === provider && item.id === id), thinking: state.thinking
   }),
@@ -48,6 +49,7 @@ contextBridge.exposeInMainWorld('testPrompts', () => prompts.slice());
 contextBridge.exposeInMainWorld('testReplies', () => replies.slice());
 contextBridge.exposeInMainWorld('testCopiedCode', () => copiedCode.slice());
 contextBridge.exposeInMainWorld('testSubagentPolicies', () => savedSubagentPolicies.slice());
+contextBridge.exposeInMainWorld('testRemovedProjects', () => removedProjects.slice());
 contextBridge.exposeInMainWorld('testRuntime', {
   prepare(result, hold = false) { runtimeReply = result; holdRuntimeCheck = hold; },
   finish() { holdRuntimeCheck = false; releaseRuntimeCheck(); },

@@ -65,6 +65,34 @@ app.whenReady().then(async () => {
     toggle.click();
     return initiallyOpen && collapsed && !navigation.hidden;
   })()`), true, 'wide navigation can be toggled');
+  assert.deepEqual(await run(`(() => { const $ = id => document.getElementById(id); return (async () => {
+      const toggleFor = key => document.querySelector('[data-project-toggle="' + key + '"]');
+      const chatsFor = key => document.querySelector('.project-chats[data-workspace="' + key + '"]');
+      const activeKey = 'C:/layout-fixture/main';
+      toggleFor(activeKey).click();
+      const collapsed = chatsFor(activeKey).hidden && toggleFor(activeKey).getAttribute('aria-expanded') === 'false';
+      toggleFor(activeKey).click();
+      const inactiveKey = 'C:/layout-fixture/project-1';
+      toggleFor(inactiveKey).click();
+      const inactiveHint = chatsFor(inactiveKey).textContent.includes('Öffne das Projekt');
+      const trigger = document.querySelector('.project-open-button[title="' + inactiveKey + '"]');
+      trigger.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 90, clientY: 90 }));
+      const menuLabels = Array.from($('context-menu').querySelectorAll('button'), button => button.textContent);
+      $('context-menu').querySelector('button').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+      const escaped = $('context-menu').hidden && document.activeElement === trigger;
+      trigger.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 90, clientY: 90 }));
+      Array.from($('context-menu').querySelectorAll('button')).find(button => button.textContent === 'Aus Liste entfernen').click();
+      for (let attempt = 0; attempt < 50; attempt++) {
+        if (!document.querySelector('.project-open-button[title="' + inactiveKey + '"]')) break;
+        await new Promise(resolve => setTimeout(resolve, 10));
+      }
+      document.querySelector('.chat-row').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 100, clientY: 100 }));
+      const chatMenuLabels = Array.from($('context-menu').querySelectorAll('button'), button => button.textContent);
+      $('context-menu').querySelector('button').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+      return [collapsed, inactiveHint, menuLabels, escaped, testRemovedProjects(), chatMenuLabels];
+    })(); })()
+  `), [true, true, ['Öffnen', 'Aus Liste entfernen'], true, ['C:/layout-fixture/project-1'], ['Öffnen', 'Umbenennen oder löschen…']],
+  'workspaces collapse, explain inactive chats, and remove only from the recent list');
   await measure(false);
   await run(`{
     emitTestEvent({ type: 'agent_start' });
@@ -392,6 +420,34 @@ app.whenReady().then(async () => {
     } catch { /* The renderer is still loading. */ }
     await new Promise(resolve => setTimeout(resolve, 25));
     assert.ok(attempt < 119, `design and accent did not survive reload: ${JSON.stringify(lastThemeState)}`);
+  }
+  webContents.setZoomFactor(1);
+  window.setContentSize(1180, 800);
+  await waitForViewport(1180, 800);
+  assert.deepEqual(await inPage(`
+    if ($('navigation').hidden) $('navigation-toggle').click();
+    $('navigation-resize').focus();
+    $('navigation-resize').dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true }));
+    return [document.documentElement.style.getPropertyValue('--navigation-width'), localStorage.getItem('pi-desktop-navigation-width')];
+  `), ['258px', '258'], 'navigation width adjusts by keyboard and is saved');
+  const [dragX, dragY] = await inPage(`const rect = $('navigation-resize').getBoundingClientRect();
+    return [Math.round(rect.right - 5), Math.round(rect.top + rect.height / 2)];`);
+  webContents.debugger.attach('1.3');
+  await webContents.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mousePressed', x: dragX, y: dragY, button: 'left', clickCount: 1 });
+  await webContents.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mouseMoved', x: dragX + 42, y: dragY, button: 'left' });
+  await webContents.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mouseReleased', x: dragX + 42, y: dragY, button: 'left', clickCount: 1 });
+  webContents.debugger.detach();
+  const draggedWidth = await inPage(`return [document.documentElement.style.getPropertyValue('--navigation-width'),
+    localStorage.getItem('pi-desktop-navigation-width')];`);
+  assert.ok(Number.parseInt(draggedWidth[0], 10) >= 290 && draggedWidth[0] === draggedWidth[1] + 'px',
+    `navigation width did not drag and save: ${draggedWidth}`);
+  window.reload();
+  for (let attempt = 0; attempt < 120; attempt++) {
+    try {
+      if (await run(`(() => document.documentElement.style.getPropertyValue('--navigation-width'))()`) === draggedWidth[0]) break;
+    } catch { /* The renderer is still loading. */ }
+    await new Promise(resolve => setTimeout(resolve, 25));
+    assert.ok(attempt < 119, 'navigation width did not survive reload');
   }
   assert.deepEqual(pageErrors, []);
   console.log('Responsive layout, model availability, composer and settings smoke test passed');
