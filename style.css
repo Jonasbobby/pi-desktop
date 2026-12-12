@@ -283,6 +283,8 @@ textarea, input, select { font: inherit; color: inherit; border: 1px solid var(-
 .subagent-card[data-phase="failed"] .subagent-meta { color: var(--danger-text); }
 .subagent-task { display: block; margin: 6px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .subagent-card details { margin: 8px 0 0; }
+.subagent-detail-label { margin: 8px 0 3px; font-size: 12px; font-weight: 650; color: var(--text); }
+.subagent-card pre { margin: 0; }
 .active-subagents { margin-bottom: 6px; border: 1px solid var(--tint-line); border-radius: var(--panel-radius); background: var(--panel); padding: 6px 10px; }
 .active-subagents h2 { margin: 0; font-size: 13px; color: var(--accent); }
 .active-subagents ul { list-style: none; max-height: 18vh; overflow-y: auto; margin: 4px 0 0; padding: 0; }

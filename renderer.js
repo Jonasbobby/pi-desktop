@@ -493,38 +493,58 @@ const subagentPhase = new Map([
   ['waiting', 'Wählt Modell …'], ['starting', 'Startet …'], ['running', 'Läuft'], ['done', 'Fertig'],
   ['failed', 'Fehler'], ['aborted', 'Abgebrochen'], ['interrupted', 'Ohne Ergebnis'], ['recorded', 'Auftrag'],
 ]);
+const subagentRoleLabels = new Map([
+  ['scout', 'Projekt erkunden'], ['planner', 'Vorgehen planen'], ['reviewer', 'Änderungen prüfen'], ['worker', 'Änderungen umsetzen'],
+]);
+function compactSubagentSummary(value) {
+  const label = typeof value === 'string' ? value.trim().replace(/\s+/g, ' ') : '';
+  // Paths, file extensions and command syntax never appear in the compact label.
+  return label.length <= 56 && /^[\p{L}\p{M}\p{N}]+(?:[ -][\p{L}\p{M}\p{N}]+)*$/u.test(label) ? label : '';
+}
 function syncSubagentList() { $('active-subagents').hidden = !activeSubagents.size; }
 function renderSubagentCard(agent) {
   const active = activeSubagents.has(agent);
-  const model = agent.model || (active ? 'Modell noch offen' : 'Kein Modell ausgewählt');
+  const catalogName = models.find(model => model.provider === agent.provider && model.id === agent.modelId)?.name;
+  const model = catalogName || agent.modelName || agent.modelId?.split('/').filter(Boolean).at(-1)
+    || (active ? 'Modell noch offen' : 'Kein Modell ausgewählt');
   const state = subagentPhase.get(agent.phase);
-  const meta = `${model} · ${state}${agent.currentTool ? ` · ${agent.currentTool}` : ''}`;
+  const meta = `${model} · ${state}`;
+  const caption = agent.caption || subagentRoleLabels.get(agent.role) || 'Teilaufgabe bearbeiten';
   agent.card.dataset.phase = agent.phase;
   agent.heading.textContent = `Subagent · ${agent.role}`;
   agent.meta.textContent = meta;
-  agent.task.textContent = agent.assignment;
+  agent.task.textContent = caption;
+  agent.activity.hidden = !agent.currentTool;
+  agent.activity.textContent = agent.currentTool ? `Aktuelles Werkzeug: ${agent.currentTool}` : '';
   if (agent.listItem && active) {
     agent.listRole.textContent = agent.role;
     agent.listMeta.textContent = meta;
-    agent.listTask.textContent = agent.assignment;
+    agent.listTask.textContent = caption;
   }
 }
 function startSubagentCard(args, live) {
   const card = mk('article', 'subagent-card');
   card.tabIndex = -1;
   const heading = mk('h3', 'subagent-title'), meta = mk('span', 'subagent-meta'), task = mk('p', 'subagent-task');
-  const result = mk('details'), output = mk('pre');
-  result.append(mk('summary', '', 'Ergebnis'), output);
+  const more = mk('details'), disclosure = mk('summary', '', 'Details');
+  const assignment = mk('pre', '', typeof args?.task === 'string' ? args.task : 'Kein Auftragstext verfügbar.');
+  const activity = mk('p', 'usage-note'), result = mk('div'), output = mk('pre');
+  result.append(mk('p', 'subagent-detail-label', 'Ergebnis'), output);
   result.hidden = true;
-  card.append(heading, meta, task, result);
-  const agent = { subagent: true, card, heading, meta, task, result, output, role: args?.role || 'Unbekannt',
-    assignment: typeof args?.task === 'string' ? args.task : 'Kein Auftragstext verfügbar.', phase: live ? 'waiting' : 'recorded' };
+  more.append(disclosure, mk('p', 'subagent-detail-label', 'Auftrag'), assignment, activity, result);
+  card.append(heading, meta, task, more);
+  const agent = { subagent: true, card, heading, meta, task, activity, result, output, role: args?.role || 'Unbekannt',
+    caption: compactSubagentSummary(args?.summary), phase: live ? 'waiting' : 'recorded' };
   if (live) {
     const listItem = mk('li'), button = mk('button', 'secondary');
     button.type = 'button';
     const listRole = mk('strong'), listMeta = mk('span', 'subagent-meta'), listTask = mk('span', 'subagent-task');
     button.append(listRole, listMeta, listTask);
-    button.onclick = () => { card.scrollIntoView({ block: 'center' }); card.focus({ preventScroll: true }); };
+    button.onclick = () => {
+      more.open = true;
+      card.scrollIntoView({ block: 'start' });
+      disclosure.focus({ preventScroll: true });
+    };
     listItem.append(button);
     subagentList.append(listItem);
     Object.assign(agent, { listItem, listRole, listMeta, listTask });
@@ -537,11 +557,15 @@ function startSubagentCard(args, live) {
 }
 function updateSubagentCard(agent, details, content, phase) {
   if (typeof details?.role === 'string') agent.role = details.role;
-  if (typeof details?.provider === 'string' && typeof details?.model === 'string') agent.model = `${details.provider}/${details.model}`;
+  if (typeof details?.provider === 'string' && typeof details?.model === 'string') {
+    agent.provider = details.provider;
+    agent.modelId = details.model;
+    if (typeof details.modelName === 'string') agent.modelName = details.modelName;
+  }
   // Earlier Desktop versions recorded the chosen model in the tool's first output line.
-  if (!agent.model) {
-    const legacy = /^(scout|planner|reviewer|worker) → ([^\s/]+\/\S+)(?:\r?\n|$)/.exec(textOf(content));
-    if (legacy) { agent.role = legacy[1]; agent.model = legacy[2]; }
+  if (!agent.modelId) {
+    const legacy = /^(scout|planner|reviewer|worker) → ([^\s/]+)\/(\S+)(?:\r?\n|$)/.exec(textOf(content));
+    if (legacy) [, agent.role, agent.provider, agent.modelId] = legacy;
   }
   if (subagentPhase.has(phase)) agent.phase = phase;
   agent.currentTool = activeSubagents.has(agent) && typeof details?.tool === 'string' ? details.tool : '';
@@ -591,7 +615,9 @@ function toolResult(id, name, content, failed, live = busy, details) {
   if (tool.subagent) {
     updateSubagentCard(tool, details, content);
     finishSubagentCard(tool, details?.phase === 'aborted' ? 'aborted' : failed || details?.failed ? 'failed' : 'done');
-    showToolOutput(tool, content);
+    const raw = textOf(content), heading = `${tool.role} → ${tool.provider}/${tool.modelId}`;
+    const output = tool.modelId && raw.split(/\r?\n/, 1)[0] === heading ? raw.slice(heading.length).trimStart() : raw;
+    showToolOutput(tool, output);
     tool.result.hidden = tool.output.hidden;
     return;
   }

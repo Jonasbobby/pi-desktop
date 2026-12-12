@@ -41,14 +41,15 @@ export function registerDesktopSubagent(pi: ExtensionAPI) {
     ],
     parameters: Type.Object({
       task: Type.String({ minLength: 1, maxLength: 20000, description: 'A focused, self-contained task' }),
+      summary: Type.Optional(Type.String({ description: 'Short display label in the user’s language. Use 2–6 words (at most 56 characters), e.g. Tests prüfen. Describe the goal without file names, paths, commands or punctuation.' })),
       role: StringEnum(['scout', 'planner', 'reviewer', 'worker'] as const),
       complexity: StringEnum(['simple', 'complex'] as const),
     }),
     async execute(_id, args, signal, onUpdate, ctx) {
-      let selectedModel: { provider: string; id: string } | undefined;
+      let selectedModel: { provider: string; id: string; name?: string } | undefined;
       const answer = (text: string, failed = false, phase = signal?.aborted ? 'aborted' : failed ? 'failed' : 'done', tool?: string) => ({
         content: [{ type: 'text' as const, text }],
-        details: { role: args.role, provider: selectedModel?.provider, model: selectedModel?.id, phase, tool, failed },
+        details: { role: args.role, provider: selectedModel?.provider, model: selectedModel?.id, modelName: selectedModel?.name, phase, tool, failed },
       });
       if (ctx.mode !== 'rpc') return answer('Subagent-Routing ist nur in Pi Desktop verfügbar.', true);
       if (signal?.aborted) return answer('Subagent abgebrochen.', true);
