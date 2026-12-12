@@ -290,6 +290,74 @@ navigationResize.addEventListener('keydown', event => {
   const target = event.key === 'Home' ? 178 : event.key === 'End' ? 360 : navigationWidth + (event.key === 'ArrowRight' ? 10 : -10);
   applyNavigationWidth(target, true);
 });
+const workspace = $('workspace'), workspaceContent = $('workspace-content'), workspaceResize = $('workspace-resize');
+const workspaceWidthKey = 'pi-desktop-workspace-width';
+let workspaceWidth = 420;
+try {
+  const stored = Number.parseInt(localStorage.getItem(workspaceWidthKey), 10);
+  if (Number.isFinite(stored)) workspaceWidth = stored;
+} catch { /* Use the default width. */ }
+function applyWorkspaceWidth(width, save = false) {
+  workspaceWidth = Math.min(640, Math.max(320, Math.round(width)));
+  document.documentElement.style.setProperty('--workspace-width', `${workspaceWidth}px`);
+  workspaceResize.setAttribute('aria-valuenow', String(workspaceWidth));
+  if (save) {
+    try { localStorage.setItem(workspaceWidthKey, String(workspaceWidth)); } catch { /* The width still applies for this window. */ }
+  }
+}
+applyWorkspaceWidth(workspaceWidth);
+let workspaceDrag;
+workspaceResize.addEventListener('pointerdown', event => {
+  if (workspace.hidden || workspace.classList.contains('expanded') || innerWidth <= 1100 || event.button !== 0) return;
+  event.preventDefault();
+  workspaceDrag = { x: event.clientX, width: workspaceWidth };
+  workspaceResize.setPointerCapture(event.pointerId);
+  workspaceResize.focus({ preventScroll: true });
+});
+workspaceResize.addEventListener('pointermove', event => {
+  if (workspaceDrag) applyWorkspaceWidth(workspaceDrag.width - (event.clientX - workspaceDrag.x));
+});
+function endWorkspaceDrag() {
+  if (!workspaceDrag) return;
+  workspaceDrag = undefined;
+  applyWorkspaceWidth(workspaceWidth, true);
+}
+workspaceResize.addEventListener('pointerup', endWorkspaceDrag);
+workspaceResize.addEventListener('pointercancel', endWorkspaceDrag);
+workspaceResize.addEventListener('keydown', event => {
+  if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
+  event.preventDefault();
+  const target = event.key === 'Home' ? 320 : event.key === 'End' ? 640
+    : workspaceWidth + (event.key === 'ArrowLeft' ? 10 : -10);
+  applyWorkspaceWidth(target, true);
+});
+let workspaceReturnFocus;
+function setWorkspaceExpanded(expanded) {
+  workspace.classList.toggle('expanded', expanded);
+  const button = $('workspace-expand');
+  button.setAttribute('aria-expanded', String(expanded));
+  button.setAttribute('aria-label', expanded ? 'Arbeitsbereich verkleinern' : 'Arbeitsbereich vergrößern');
+  button.title = button.getAttribute('aria-label');
+  if (expanded) workspaceContent.focus({ preventScroll: true });
+}
+function openWorkspace(title, node) {
+  workspaceReturnFocus = document.activeElement;
+  $('workspace-title').textContent = title || 'Arbeitsbereich';
+  workspaceContent.replaceChildren();
+  if (node) workspaceContent.append(node);
+  workspace.hidden = false;
+  workspaceContent.focus({ preventScroll: true });
+}
+function closeWorkspace() {
+  if (workspace.hidden) return;
+  workspace.hidden = true;
+  setWorkspaceExpanded(false);
+  workspaceContent.replaceChildren();
+  if (workspaceReturnFocus?.isConnected) workspaceReturnFocus.focus({ preventScroll: true });
+  workspaceReturnFocus = undefined;
+}
+$('workspace-close').onclick = closeWorkspace;
+$('workspace-expand').onclick = () => setWorkspaceExpanded(!workspace.classList.contains('expanded'));
 function setFooterPanel(panel, focusTarget) {
   for (const [view, trigger] of footerPanels) {
     view.hidden = view !== panel;
@@ -307,6 +375,12 @@ document.addEventListener('pointerdown', event => {
   if (footerPanels.some(([panel, button]) => !panel.hidden && !panel.contains(event.target) && !button.contains(event.target))) setFooterPanel();
 });
 document.addEventListener('keydown', event => {
+  if (event.key === 'Escape' && !workspace.hidden && !document.querySelector('dialog[open]')) {
+    event.preventDefault();
+    if (workspace.classList.contains('expanded')) setWorkspaceExpanded(false);
+    else closeWorkspace();
+    return;
+  }
   if (event.key === 'Escape' && !contextMenu.hidden) {
     event.preventDefault();
     closeContextMenu(true);

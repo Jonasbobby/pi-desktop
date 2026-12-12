@@ -219,6 +219,30 @@ h1 { margin: 0; font-size: 19px; }
 .pi-update p { font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
 .pi-update-actions { display: flex; flex-wrap: wrap; gap: 6px; }
 .pi-update-actions button { padding: 4px 9px; font-size: 12px; }
+.work-row { position: relative; display: flex; flex: 1; min-height: 0; }
+.chat-column { display: flex; flex: 1; flex-direction: column; min-width: 0; min-height: 0; }
+.workspace {
+  position: relative; flex: none; width: var(--workspace-width, 420px); min-width: 0;
+  border-inline-start: 1px solid var(--line); background: var(--panel);
+}
+.workspace:not([hidden]) { display: flex; flex-direction: column; }
+.workspace.expanded { position: fixed; inset: 0; z-index: 40; width: auto; border: 0; }
+.workspace-head {
+  display: flex; flex: none; align-items: center; gap: 8px;
+  padding: 12px 14px; border-bottom: 1px solid var(--line);
+}
+.workspace-head h2 { flex: 1; min-width: 0; margin: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 16px; }
+.workspace-content { flex: 1; min-height: 0; overflow: auto; padding: 14px; outline: none; }
+.workspace-resize { position: absolute; z-index: 2; top: 0; bottom: 0; inset-inline-start: -5px; width: 10px; cursor: col-resize; touch-action: none; }
+.workspace-resize:hover, .workspace-resize:focus-visible { background: var(--tint-strong); outline: none; }
+.workspace.expanded .workspace-resize { display: none; }
+@media (width <= 1100px) {
+  .workspace {
+    position: absolute; z-index: 30; top: 0; right: 0; bottom: 0;
+    width: min(var(--workspace-width, 420px), 92vw); box-shadow: -8px 0 24px var(--shadow);
+  }
+  .workspace-resize { display: none; }
+}
 .chat-viewport { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .scroll { flex: 1; min-height: 0; overflow: auto; overflow-anchor: none; background-image: var(--workspace-pattern); background-size: var(--workspace-pattern-size); }
 .chat-jump { position: absolute; z-index: 1; inset-inline-end: 20px; bottom: 8px; padding: 5px 10px; white-space: nowrap; background: var(--panel); box-shadow: var(--surface-shadow); }

@@ -124,6 +124,36 @@ app.whenReady().then(async () => {
     return [branchVisible, count, highlighted, afterNext, closed, menuLabels, menuClosed, hiddenInGeneral, restored];
   })(); })()`), [true, '1 / 11', true, '2 / 11', true, ['Exportieren…', 'Umbenennen…', 'Duplizieren'], true, true, true],
   'header shows the branch, finds in the current chat, and offers chat actions');
+  assert.deepEqual(await run(`(() => { const $ = id => document.getElementById(id); return (async () => {
+    const node = document.createElement('div');
+    node.textContent = 'Testinhalt Arbeitsbereich';
+    openWorkspace('Testbereich', node);
+    await new Promise(resolve => setTimeout(resolve, 80));
+    const panel = $('workspace').getBoundingClientRect(), column = $('chat-column').getBoundingClientRect();
+    const opened = !$('workspace').hidden && $('workspace-title').textContent === 'Testbereich' && node.isConnected && panel.width >= 300 && column.width > 300;
+    $('workspace-resize').focus();
+    $('workspace-resize').dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true, cancelable: true }));
+    const widened = document.documentElement.style.getPropertyValue('--workspace-width') === '430px'
+      && localStorage.getItem('pi-desktop-workspace-width') === '430';
+    $('workspace-expand').click();
+    await new Promise(resolve => setTimeout(resolve, 30));
+    const expanded = $('workspace').classList.contains('expanded') && $('workspace').getBoundingClientRect().width >= innerWidth - 2;
+    $('workspace-expand').click();
+    const shrunk = !$('workspace').classList.contains('expanded');
+    closeWorkspace();
+    const closed = $('workspace').hidden && !node.isConnected;
+    return [opened, widened, expanded, shrunk, closed];
+  })(); })()`), [true, true, true, true, true], 'workspace opens beside the chat, resizes, expands, and closes');
+  window.setContentSize(760, 530);
+  await waitForViewport(760, 530);
+  assert.deepEqual(await run(`(() => { const $ = id => document.getElementById(id);
+    const node = document.createElement('div');
+    openWorkspace('Klein', node);
+    const panel = $('workspace').getBoundingClientRect(), column = $('chat-column').getBoundingClientRect();
+    const result = [panel.right <= innerWidth + 1, column.width >= innerWidth - 2, panel.width <= innerWidth * 0.94];
+    closeWorkspace();
+    return result;
+  })()`), [true, true, true], 'workspace overlays instead of squeezing the chat in a small window');
   await measure(false);
   await run(`{
     emitTestEvent({ type: 'agent_start' });

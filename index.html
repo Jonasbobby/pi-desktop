@@ -81,7 +81,9 @@
         <button id="pi-update-install" class="primary" type="button">Aktualisieren</button>
       </div>
     </section>
-    <div class="chat-viewport">
+    <div class="work-row">
+      <div id="chat-column" class="chat-column">
+        <div class="chat-viewport">
       <section id="scroll" class="scroll" aria-label="Chatverlauf" tabindex="0">
         <div id="chat" class="chat"></div>
         <div id="empty" class="empty">
@@ -133,7 +135,18 @@
         <div class="compose-bottom"><button id="attach" type="button" class="secondary" aria-label="Screenshot anhängen" aria-describedby="attachment-error" title="Screenshot anhängen (auch mit Strg+V)">+</button><button id="stop" type="button" class="secondary" aria-controls="stop-choice" aria-expanded="false" hidden>Stoppen</button><button id="send" class="primary" aria-controls="queue-choice" aria-expanded="false" disabled>Senden <span aria-hidden="true">↑</span></button></div>
       </form>
       <div class="footer-row"><span id="status" role="status">Projekt auswählen</span><div class="footer-tools"><span id="quota-used" class="quota-used" title="Kein Kontingent gemeldet" aria-label="Kein Kontingent gemeldet">– %</span><button id="usage-open" type="button" class="secondary" aria-haspopup="dialog" disabled>Nutzung</button><div id="thinking" class="picker picker-up"></div><div id="model" class="picker picker-up"></div><button id="model-connect" class="secondary" type="button" aria-haspopup="dialog" hidden>Anbieter verbinden</button></div></div>
-    </footer>
+        </footer>
+      </div>
+      <aside id="workspace" class="workspace" aria-labelledby="workspace-title" hidden>
+        <div id="workspace-resize" class="workspace-resize" role="separator" tabindex="0" aria-label="Arbeitsbereichsbreite ändern" aria-orientation="vertical" aria-valuemin="320" aria-valuemax="640" aria-valuenow="420" title="Breite ziehen"></div>
+        <div class="workspace-head">
+          <h2 id="workspace-title">Arbeitsbereich</h2>
+          <button id="workspace-expand" class="secondary icon-button" type="button" aria-expanded="false" aria-controls="workspace" aria-label="Arbeitsbereich vergrößern" title="Arbeitsbereich vergrößern"><span aria-hidden="true">⛶</span></button>
+          <button id="workspace-close" class="secondary icon-button" type="button" aria-controls="workspace" aria-label="Arbeitsbereich schließen" title="Arbeitsbereich schließen"><span aria-hidden="true">×</span></button>
+        </div>
+        <div id="workspace-content" class="workspace-content" tabindex="-1"></div>
+      </aside>
+    </div>
   </main>
   <dialog id="ask" aria-labelledby="ask-title" aria-describedby="ask-message">
     <form method="dialog">
