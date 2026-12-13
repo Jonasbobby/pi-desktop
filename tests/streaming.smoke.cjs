@@ -145,6 +145,12 @@ app.whenReady().then(async () => {
     return plainAnswerText(markdownFragment(md.parse(source)));
   `), 'Absatz\n\n1. Erster Punkt\n2. Zweiter Punkt\n\n  erster()\n\n  letzter()\n\nAbschluss');
 
+  const ordinalBeforeWhitespace = await run('return answerOrdinal;');
+  await run("emitTestEvent({ type: 'message_end', message: { role: 'assistant', timestamp: 1700100002000, provider: 'offline', model: 'test', content: [{ type: 'text', text: '   ' }] } });");
+  await until("return transcript.lastElementChild.querySelector('.answer-head') !== null;", 'whitespace-only answer was not rendered');
+  assert.equal(await run('return answerOrdinal;'), ordinalBeforeWhitespace, 'whitespace-only answers do not consume a favorite ordinal');
+  await run("transcript.lastElementChild.querySelector('.answer-head').focus();");
+  assert.equal(await run("return transcript.lastElementChild.querySelector('.answer-favorite').disabled;"), true, 'a whitespace-only answer cannot be starred');
   await run(`
     emitTestEvent({ type: 'agent_start' });
     for (const id of ['small', 'large']) emitTestEvent({ type: 'tool_execution_start', toolCallId: id, toolName: 'Fixture' });

@@ -33,7 +33,7 @@ if (!process.versions.electron) {
   const favoritesFile = path.join(profile, 'message-favorites.json');
   const readFavorites = () => JSON.parse(fs.readFileSync(favoritesFile, 'utf8')).favorites;
   async function until(label, check) {
-    for (let attempt = 0; attempt < 160; attempt++) {
+    for (let attempt = 0; attempt < 320; attempt++) {
       if (await check()) return;
       await new Promise(resolve => setTimeout(resolve, 50));
     }

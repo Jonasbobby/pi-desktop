@@ -269,7 +269,9 @@ function finishAnswerHeader(view, message, source) {
   view.heading.tabIndex = 0;
   view.heading.setAttribute('role', 'group');
   view.heading.setAttribute('aria-label', meta ? `Aktionen zur Pi-Antwort: ${meta}` : 'Aktionen zur Pi-Antwort');
-  answerData.set(view.article, { source, heading: view.heading, ordinal: answerOrdinal++,
+  // The main process counts only answers with visible text; keep the same rule here.
+  const ordinal = source.trim() ? answerOrdinal++ : -1;
+  answerData.set(view.article, { source, heading: view.heading, ordinal,
     message: { role: 'assistant', provider: message.provider, model: message.model, timestamp: message.timestamp } });
   if (hoveredAnswer === view.article) refreshAnswerToolbar();
 }
@@ -277,6 +279,7 @@ function paintFavoriteState(record) {
   const active = Boolean(record && favoriteOrdinals.has(record.ordinal));
   answerFavorite.textContent = active ? '★' : '☆';
   answerFavorite.setAttribute('aria-pressed', String(active));
+  answerFavorite.disabled = !record || record.ordinal < 0;
   const label = active ? 'Favorit entfernen' : 'Als Favorit markieren';
   answerFavorite.title = label;
   answerFavorite.setAttribute('aria-label', label);
@@ -295,7 +298,7 @@ function refreshAnswerToolbar() {
   const next = record ? candidate : undefined;
   if (next === activeAnswer) return;
   activeAnswer = next;
-  // Reuse two controls instead of laying out two buttons per history entry.
+  // Reuse the shared answer controls instead of laying out buttons per history entry.
   answerToolbar.hidden = !record;
   if (record) { record.heading.append(answerToolbar); paintCopyFeedback(record); paintFavoriteState(record); }
   else answerToolbar.remove();
@@ -371,7 +374,7 @@ answerMore.onclick = () => {
 answerFavorite.onclick = async () => {
   const record = answerData.get(activeAnswer);
   const projectId = chatProject?.projectId, chatId = activeChat;
-  if (!record || temporary || !projectId || !chatId) return;
+  if (!record || record.ordinal < 0 || temporary || !projectId || !chatId) return;
   answerFavorite.disabled = true;
   try {
     const result = await api['favorite-toggle']({ projectId, chatId, ordinal: record.ordinal, source: record.source });
@@ -424,6 +427,10 @@ async function refreshFavorites() {
         item.append(mk('p', 'usage-note favorite-note', note));
       }
       open.onclick = () => {
+        if (busy || locked || sending || stopping) {
+          status.textContent = 'Bitte zuerst die laufende Aktion beenden.';
+          return;
+        }
         settingsDialog.close();
         runChange(() => api['favorite-open'](record.projectId, record.chatId, record.entryId), true);
       };
