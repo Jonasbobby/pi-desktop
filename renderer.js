@@ -46,7 +46,7 @@ const footerPanels = [[activityPanel, activityToggle], [queueChoice, sendButton]
 const settingsDialog = $('settings-dialog');
 const settingsPanels = {
   appearance: $('appearance-panel'), providers: $('provider-panel'), models: $('models-panel'),
-  templates: $('templates-panel'), subagents: $('subagents-panel'), runtime: $('runtime-panel'),
+  favorites: $('favorites-panel'), templates: $('templates-panel'), subagents: $('subagents-panel'), runtime: $('runtime-panel'),
 };
 let activeSettingsPanel = 'appearance', panelBeforeProvider = 'appearance', providerOpenedWithinSettings = false;
 function settingsPanelActive(name) { return settingsDialog.open && activeSettingsPanel === name; }
@@ -259,8 +259,9 @@ function card(type, label) {
   return { article, text, heading };
 }
 const answerData = new WeakMap(), answerDetails = $('answer-details'), answerToolbar = $('answer-toolbar');
-const answerCopy = $('answer-copy'), answerMore = $('answer-more');
-let answerDetailsTrigger, activeAnswer, hoveredAnswer;
+const answerCopy = $('answer-copy'), answerMore = $('answer-more'), answerFavorite = $('answer-favorite');
+let answerDetailsTrigger, activeAnswer, hoveredAnswer, answerOrdinal = 0;
+let favoriteOrdinals = new Set(), favoritesRead = 0, favoriteIndexesRead = 0;
 function finishAnswerHeader(view, message, source) {
   const { model, shortTime } = answerMetadata(message, { detailed: false });
   const meta = [model, shortTime].filter(Boolean).join(' · ');
@@ -268,9 +269,17 @@ function finishAnswerHeader(view, message, source) {
   view.heading.tabIndex = 0;
   view.heading.setAttribute('role', 'group');
   view.heading.setAttribute('aria-label', meta ? `Aktionen zur Pi-Antwort: ${meta}` : 'Aktionen zur Pi-Antwort');
-  answerData.set(view.article, { source, heading: view.heading,
+  answerData.set(view.article, { source, heading: view.heading, ordinal: answerOrdinal++,
     message: { role: 'assistant', provider: message.provider, model: message.model, timestamp: message.timestamp } });
   if (hoveredAnswer === view.article) refreshAnswerToolbar();
+}
+function paintFavoriteState(record) {
+  const active = Boolean(record && favoriteOrdinals.has(record.ordinal));
+  answerFavorite.textContent = active ? '★' : '☆';
+  answerFavorite.setAttribute('aria-pressed', String(active));
+  const label = active ? 'Favorit entfernen' : 'Als Favorit markieren';
+  answerFavorite.title = label;
+  answerFavorite.setAttribute('aria-label', label);
 }
 function paintCopyFeedback(record) {
   if (record?.feedback) answerCopy.dataset.feedback = record.feedback;
@@ -288,7 +297,7 @@ function refreshAnswerToolbar() {
   activeAnswer = next;
   // Reuse two controls instead of laying out two buttons per history entry.
   answerToolbar.hidden = !record;
-  if (record) { record.heading.append(answerToolbar); paintCopyFeedback(record); }
+  if (record) { record.heading.append(answerToolbar); paintCopyFeedback(record); paintFavoriteState(record); }
   else answerToolbar.remove();
 }
 function hoverAnswer(node) {
@@ -359,6 +368,83 @@ answerMore.onclick = () => {
   const record = answerData.get(activeAnswer);
   if (record) openAnswerDetails(answerMore, record.message);
 };
+answerFavorite.onclick = async () => {
+  const record = answerData.get(activeAnswer);
+  const projectId = chatProject?.projectId, chatId = activeChat;
+  if (!record || temporary || !projectId || !chatId) return;
+  answerFavorite.disabled = true;
+  try {
+    const result = await api['favorite-toggle']({ projectId, chatId, ordinal: record.ordinal, source: record.source });
+    if (result.favorite) favoriteOrdinals.add(record.ordinal);
+    else favoriteOrdinals.delete(record.ordinal);
+    $('answer-feedback').textContent = result.favorite ? 'Als Favorit gespeichert.' : 'Favorit entfernt.';
+    if (answerData.get(activeAnswer) === record) paintFavoriteState(record);
+    if (settingsPanelActive('favorites')) void refreshFavorites();
+  } catch (error) { notice(error.message, true); }
+  finally { answerFavorite.disabled = Boolean(busy || locked || sending || stopping || temporary || !ready); }
+};
+async function refreshFavoriteIndexes() {
+  const projectId = chatProject?.projectId, chatId = activeChat;
+  if (temporary || !projectId || !chatId || !api['favorites-for-chat']) { favoriteOrdinals.clear(); return; }
+  const read = ++favoriteIndexesRead;
+  try {
+    const records = await api['favorites-for-chat'](projectId, chatId);
+    if (read !== favoriteIndexesRead || chatProject?.projectId !== projectId || activeChat !== chatId) return;
+    favoriteOrdinals = new Set(records.filter(record => record.ordinal !== null && record.ordinal !== undefined).map(record => record.ordinal));
+    paintFavoriteState(answerData.get(activeAnswer));
+  } catch { if (read === favoriteIndexesRead) favoriteOrdinals.clear(); }
+}
+async function refreshFavorites() {
+  const read = ++favoritesRead;
+  const list = $('favorites-list'), status = $('favorites-status');
+  status.textContent = 'Favoriten werden geladen …';
+  list.replaceChildren();
+  try {
+    const records = await api['favorites-list']();
+    if (read !== favoritesRead || !settingsPanelActive('favorites')) return;
+    if (!records.length) {
+      status.textContent = 'Noch keine Favoriten. Markiere eine Pi-Antwort mit dem Stern.';
+      return;
+    }
+    status.textContent = '';
+    for (const record of records) {
+      const item = mk('div', 'favorite-item');
+      const meta = [record.projectLabel, record.chatName, record.model,
+        Number.isFinite(record.timestamp) ? new Date(record.timestamp).toLocaleString('de-DE') : ''].filter(Boolean).join(' · ');
+      const open = mk('button', 'secondary favorite-open', 'Öffnen');
+      open.type = 'button';
+      const remove = mk('button', 'secondary favorite-remove', 'Entfernen');
+      remove.type = 'button';
+      const unavailable = Boolean(record.status && record.status !== 'ready');
+      if (unavailable) {
+        open.disabled = true;
+        const note = record.status === 'project-unavailable' ? 'Projekt nicht verfügbar'
+          : record.status === 'chat-unavailable' ? 'Chat nicht mehr vorhanden'
+          : record.status === 'changed' ? 'Nachricht wurde geändert' : 'Nachricht nicht mehr sichtbar';
+        item.append(mk('p', 'usage-note favorite-note', note));
+      }
+      open.onclick = () => {
+        settingsDialog.close();
+        runChange(() => api['favorite-open'](record.projectId, record.chatId, record.entryId), true);
+      };
+      remove.onclick = async () => {
+        remove.disabled = true;
+        try {
+          await api['favorite-remove'](record.projectId, record.chatId, record.entryId);
+          if (read === favoritesRead) void refreshFavorites();
+          void refreshFavoriteIndexes();
+        } catch (error) {
+          status.textContent = error.message;
+          remove.disabled = false;
+        }
+      };
+      item.append(mk('p', 'favorite-preview', record.preview || ''),
+        mk('p', 'usage-note favorite-meta', meta), mk('div', 'favorite-actions', [open, remove].length ? '' : ''));
+      item.querySelector('.favorite-actions').append(open, remove);
+      list.append(item);
+    }
+  } catch (error) { if (read === favoritesRead) status.textContent = error.message; }
+}
 function notice(text, error = false) {
   add(mk('article', error ? 'notice error' : 'notice', String(text)));
 }
@@ -552,6 +638,8 @@ function sync() {
   syncSearchView();
   for (const button of searchList.querySelectorAll('button')) button.disabled = unavailable;
   $('chat-more').hidden = temporary;
+  answerFavorite.disabled = unavailable || temporary;
+  answerCopy.disabled = answerMore.disabled = temporary;
   $('new').disabled = !ready || unavailable;
   $('temporary-open').disabled = unavailable;
   $('temporary-open').setAttribute('aria-current', String(temporary && ready));
@@ -1239,19 +1327,20 @@ function jumpToSearchHit(jump, view) {
   article.classList.add('search-jump-target');
   const paint = () => {
     searchJumpHighlight.clear();
+    if (!jump.query) return null;
     const range = findSearchJumpRange(text, jump.query);
     if (range) searchJumpHighlight.add(range);
     return range;
   };
   const range = paint();
   if (range) scrollToFindRange(range);
-  else {
+  else if (jump.query) {
     searchJumpHint('Nachricht gefunden; der Suchtext lässt sich darin nicht markieren.');
     scroll.scrollTop += article.getBoundingClientRect().top - scroll.getBoundingClientRect().top;
-  }
+  } else scroll.scrollTop += article.getBoundingClientRect().top - scroll.getBoundingClientRect().top;
   // Lazy syntax highlighting may replace text nodes. Repaint without restoring the jump.
   const observer = new MutationObserver(paint);
-  observer.observe(text, { childList: true, subtree: true, characterData: true });
+  if (jump.query) observer.observe(text, { childList: true, subtree: true, characterData: true });
   searchJumpView = { article, observer };
 }
 function applyChatFind(mode = 'keep') {
@@ -1340,6 +1429,8 @@ function collapseActivity() {
   liveDetails.clear();
 }
 function resetChat() {
+  answerOrdinal = 0;
+  favoriteOrdinals = new Set();
   closeAnswerDetails();
   activeAnswer = hoveredAnswer = undefined;
   answerToolbar.hidden = true;
@@ -1443,7 +1534,7 @@ async function apply(state) {
   displayPath();
   listProjects();
   renderChats();
-  if (state.cwd) void refreshChats();
+  if (state.cwd) { void refreshChats(); void refreshFavoriteIndexes(); }
   showStatus(busy ? 'Pi arbeitet …' : !ready ? 'Projekt auswählen' : activeChat ? 'Bereit' : 'Kein Chat geöffnet');
   if (state.cwd) {
     refreshGitBranch();
@@ -2425,6 +2516,7 @@ function selectSettingsPanel(panel, { focus = false } = {}) {
     else button.removeAttribute('aria-current');
   }
   if (panel === 'templates') templateView.open();
+  if (panel === 'favorites') void refreshFavorites();
   if (focus) settingsPanels[panel].focus({ preventScroll: true });
   return true;
 }
@@ -2721,6 +2813,7 @@ settingsDialog.addEventListener('close', () => {
 $('theme-open').onclick = () => selectSettingsPanel('appearance');
 $('provider-open').onclick = () => { providerOpenedWithinSettings = true; openProviderPanel(); };
 $('templates-open').onclick = () => openSettings('templates');
+$('favorites-open').onclick = () => openSettings('favorites');
 $('model-connect').onclick = () => { providerOpenedWithinSettings = false; openProviderPanel(); };
 $('runtime-open').onclick = () => { runtimeUpdateView.renderSettings(); selectSettingsPanel('runtime'); };
 $('provider-close').onclick = closeProviderPanel;

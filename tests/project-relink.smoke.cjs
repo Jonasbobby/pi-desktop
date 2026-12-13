@@ -48,7 +48,8 @@ async function verify() {
   journal.appendSessionInfo('Original chat');
   const source = journal.getSessionFile(), sessionId = journal.getSessionId(), original = read(source), initialRegistry = read(registry);
   fs.writeFileSync(path.join(profile, 'projects.json'), JSON.stringify([general, from]));
-  dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [to] });
+  let relinkTarget = to;
+  dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [relinkTarget] });
   require('../main.cjs');
   await until('Desktop window did not appear', () => BrowserWindow.getAllWindows().some(win => win.webContents.getURL().endsWith('/index.html') && !win.webContents.isLoading()));
   const window = BrowserWindow.getAllWindows()[0];
@@ -102,7 +103,33 @@ async function verify() {
   await until('Chat title was not restored after switching projects', () => run("return $('title').textContent.endsWith(' / Local title');"));
   assert.equal(read(organization), previousOrganization);
   assert.equal(read(source), original);
-  console.log('Project relink and chat organization passed through real IPC and managed Pi');
+  // A favorite must survive relinking the same project back to the original folder.
+  await run(`
+    const article = [...document.querySelectorAll('article.assistant')].find(node => node.textContent.includes('Original chat body'));
+    article.querySelector('.answer-head').focus();
+    article.querySelector('.answer-favorite').click();
+  `);
+  await until('Star was not saved before relinking back', () => run("return [...document.querySelectorAll('article.assistant')].find(node => node.textContent.includes('Original chat body'))?.querySelector('.answer-favorite')?.textContent === '★';"));
+  const favoritesBefore = JSON.parse(read(path.join(profile, 'message-favorites.json'))).favorites;
+  assert.equal(favoritesBefore[0].projectId, identity.projectId);
+  app.emit('second-instance', {}, [`--project=${general}`]);
+  await until('Allgemein did not reopen for the second relink', () => run("return $('title').textContent === 'Allgemein' && !$('new').disabled;"));
+  relinkTarget = from;
+  await run(`menu([...document.querySelectorAll('.project-open-button')].find(button => button.title === ${JSON.stringify(to)}), 'Projekt erneut verknüpfen…');`);
+  await until('Second relink confirmation did not appear', () => run("return $('ask-title').textContent === 'Projekt erneut verknüpfen?' && $('ask').open;"));
+  await ask('Ordner wählen');
+  await until('Second relink details did not appear', () => run("return $('ask-title').textContent === 'Projekt manuell verknüpfen?' && $('ask').open;"));
+  assert.ok((await run("return $('ask-message').textContent;")).includes(from));
+  await ask('Manuell verknüpfen');
+  await until('Chat was not reopened at the original folder', () => run("return $('title').textContent.endsWith(' / Local title') && !$('new').disabled;"));
+  assert.equal(JSON.parse(read(registry)).projects[0].directory, from);
+  assert.equal(read(source), original);
+  await run(`
+    const article = [...document.querySelectorAll('article.assistant')].find(node => node.textContent.includes('Original chat body'));
+    article.querySelector('.answer-head').focus();
+  `);
+  await until('Favorite was lost after relinking back', () => run("return [...document.querySelectorAll('article.assistant')].find(node => node.textContent.includes('Original chat body'))?.querySelector('.answer-favorite')?.textContent === '★';"));
+  console.log('Project relink, chat organization and favorites passed through real IPC and managed Pi');
   app.quit();
 }
 verify().catch(error => { console.error(error); app.exit(1); });

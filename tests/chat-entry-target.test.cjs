@@ -5,7 +5,7 @@ const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 const { managedPi } = require('../rpc.cjs');
 const { createChatIndex } = require('../chat-index.cjs');
-const { locateChatEntry, chatMessageChecksum } = require('../chat-entry-target.cjs');
+const { locateChatEntry, locateChatEntryByOrdinal, chatMessageChecksum } = require('../chat-entry-target.cjs');
 
 const packageDir = () => managedPi(path.resolve(__dirname, '../..')).packageDir;
 const timestamp = 1700100000000;
@@ -22,8 +22,17 @@ const checksum = createHash('sha256').update(JSON.stringify(repeated)).digest('h
 test('matches identical content by entry provenance and counts all projected roles', async () => {
   const { buildSessionProjection } = await import(pathToFileURL(path.join(packageDir(), 'dist', 'index.js')).href);
   assert.equal(chatMessageChecksum(repeated), checksum);
-  assert.deepEqual(locateChatEntry(buildSessionProjection, entries, 'second', 'first'), { index: 0, count: 3, checksum });
-  assert.deepEqual(locateChatEntry(buildSessionProjection, entries, 'second', 'second'), { index: 2, count: 3, checksum });
+  assert.deepEqual(locateChatEntry(buildSessionProjection, entries, 'second', 'first'), { entryId: 'first', index: 0, count: 3, ordinal: null, checksum });
+  assert.deepEqual(locateChatEntry(buildSessionProjection, entries, 'second', 'second'), { entryId: 'second', index: 2, count: 3, ordinal: null, checksum });
+  assert.equal(locateChatEntryByOrdinal(buildSessionProjection, entries, 'second', 0), null);
+  const assistants = [
+    entry('reply-1', null, 'message', { message: { role: 'assistant', content: [{ type: 'text', text: 'First reply' }], timestamp } }),
+    entry('question', 'reply-1', 'message', { message: { role: 'user', content: 'Question', timestamp } }),
+    entry('reply-2', 'question', 'message', { message: { role: 'assistant', content: [{ type: 'text', text: 'Second reply' }], timestamp } }),
+  ];
+  assert.equal(locateChatEntryByOrdinal(buildSessionProjection, assistants, 'reply-2', 0).entryId, 'reply-1');
+  assert.equal(locateChatEntryByOrdinal(buildSessionProjection, assistants, 'reply-2', 1).entryId, 'reply-2');
+  assert.equal(locateChatEntryByOrdinal(buildSessionProjection, assistants, 'reply-2', 2), null);
   assert.equal(locateChatEntry(buildSessionProjection, entries, 'second', 'system'), null);
   assert.equal(locateChatEntry(buildSessionProjection, entries, 'system', 'second'), null);
 
@@ -54,8 +63,8 @@ test('maps concurrent Worker requests through compaction and context removal', {
     index.locateEntry(pkg, compacted, 'compact', 'first'),
     index.locateEntry(pkg, edited, 'remove', 'second'),
   ]), [
-    { index: 0, count: 3, checksum },
-    { index: 2, count: 3, checksum },
+    { entryId: 'first', index: 0, count: 3, ordinal: null, checksum },
+    { entryId: 'second', index: 2, count: 3, ordinal: null, checksum },
     null,
     null,
   ]);

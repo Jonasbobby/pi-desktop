@@ -64,6 +64,7 @@
   <div id="answer-feedback" class="visually-hidden" role="status"></div>
   <div id="answer-toolbar" class="answer-toolbar" hidden>
     <button id="answer-copy" class="secondary answer-action answer-copy" type="button" title="Antwort kopieren" aria-label="Antwort kopieren"><span class="code-copy-icon" aria-hidden="true"></span></button>
+    <button id="answer-favorite" class="secondary answer-action answer-favorite" type="button" title="Als Favorit markieren" aria-label="Als Favorit markieren" aria-pressed="false">☆</button>
     <button id="answer-more" class="secondary answer-action answer-more" type="button" title="Details zur Pi-Antwort" aria-label="Details zur Pi-Antwort" aria-controls="answer-details" aria-expanded="false">⋯</button>
   </div>
   <div id="answer-details" class="answer-details" popover aria-labelledby="answer-details-heading" role="region">
@@ -238,6 +239,7 @@
           <button id="theme-open" class="secondary settings-nav-button" type="button" data-settings-panel="appearance" aria-controls="appearance-panel" aria-current="true"><span>Darstellung</span><span id="theme-current">Lila</span></button>
           <button id="provider-open" class="secondary settings-nav-button" type="button" data-settings-panel="providers" aria-controls="provider-panel"><span>Modellanbieter</span></button>
           <button id="models-open" class="secondary settings-nav-button" type="button" data-settings-panel="models" aria-controls="models-panel"><span>Modelle im Chat</span></button>
+          <button id="favorites-open" class="secondary settings-nav-button" type="button" data-settings-panel="favorites" aria-controls="favorites-panel"><span>Favoriten</span></button>
           <button id="templates-open" class="secondary settings-nav-button" type="button" data-settings-panel="templates" aria-controls="templates-panel"><span>Agentenvorlagen</span></button>
           <button id="subagents-open" class="secondary settings-nav-button" type="button" data-settings-panel="subagents" aria-controls="subagents-panel"><span>Subagenten</span></button>
           <button id="runtime-open" class="secondary settings-nav-button" type="button" data-settings-panel="runtime" aria-controls="runtime-panel"><span>Pi-Laufzeit</span></button>
@@ -307,6 +309,12 @@
               <button id="models-cancel" class="secondary" type="button">Abbrechen</button>
               <button id="models-save" class="primary" type="button">Speichern</button>
             </div>
+          </section>
+          <section id="favorites-panel" class="settings-panel" data-settings-panel="favorites" aria-labelledby="favorites-title" tabindex="-1" hidden>
+            <h3 id="favorites-title" class="settings-panel-title">Favoriten</h3>
+            <p class="usage-note">Gespeicherte Pi-Antworten aus allen Projekten und aus Allgemein. Öffnen springt zur Nachricht; Entfernen löscht nur den Stern, nicht den Chat.</p>
+            <p id="favorites-status" class="usage-note" role="status">Favoriten werden geladen …</p>
+            <div id="favorites-list" class="favorites-list"></div>
           </section>
           <section id="templates-panel" class="settings-panel" data-settings-panel="templates" aria-labelledby="templates-title" tabindex="-1" hidden>
             <h3 id="templates-title" class="settings-panel-title">Agentenvorlagen</h3>

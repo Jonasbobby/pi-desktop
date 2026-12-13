@@ -3,7 +3,7 @@ const { execFile } = require('node:child_process');
 const fs = require('node:fs');
 const path = require('node:path');
 const { homedir } = require('node:os');
-const { randomUUID } = require('node:crypto');
+const { randomUUID, createHash } = require('node:crypto');
 const { pathToFileURL } = require('node:url');
 const extensionDir = app.isPackaged ? path.join(process.resourcesPath, 'pi-extension') : __dirname;
 const unpackedApp = app.isPackaged ? path.join(process.resourcesPath, 'app.asar.unpacked') : __dirname;
@@ -11,7 +11,8 @@ const { Rpc, managedPi } = require(path.join(extensionDir, 'rpc.cjs'));
 const { createRuntimeUpdates } = require('./main/updates.cjs');
 const { loadAgentTemplates, saveAgentTemplate, saveAgentTemplateInstructions, deleteAgentTemplate, agentTemplateRevision, editableAgentTemplate, assertAgentTemplateRevision } = require(path.join(extensionDir, 'main', 'agent-templates.cjs'));
 const { getChatOrganization, loadChatOrganization, removeChatOrganization, setChatOrganization } = require('./main/chat-organization.cjs');
-const { assertProjectLocation, listedProjectIdentities, manualMoveFor, prepareProjectMove, projectIdentityFor, ProjectMovedError, ProjectMoveOldPathBlockedError, ProjectUnavailableError, recentProjectPaths, startupProject, verifiedMove } = require('./main/project-identity.cjs');
+const { getMessageFavorites, findMessageFavorite, removeMessageFavorite, removeMessageFavoritesForChat, saveMessageFavorite } = require('./main/message-favorites.cjs');
+const { assertProjectLocation, listedProjectIdentities, manualMoveFor, projectIdentities, projectIdentityById, prepareProjectMove, projectIdentityFor, ProjectMovedError, ProjectMoveOldPathBlockedError, ProjectUnavailableError, recentProjectPaths, startupProject, verifiedMove } = require('./main/project-identity.cjs');
 const { relocateProject } = require('./main/project-relocation.cjs');
 const { builtins, commandList, parseCommand, modelInfo, findModel } = require('./commands.cjs');
 const { contextFiles, readContext, saveContext, projectContextDraft, createProjectContext, createGlobalContext } = require(path.join(extensionDir, 'context-files.cjs'));
@@ -46,7 +47,7 @@ const currentProject = () => isTemporary() ? temporaryProject : general ? genera
 const temporaryUnavailableCommands = new Set(['resume', 'name', 'fork', 'clone', 'export', 'reload', 'tree', 'import', 'share']);
 let projects = [], startup = projectArg(process.argv), promptPending = false, stopping = false;
 const questions = new Map();
-let authFlow, providerWork, invalidProjectStop;
+let authFlow, providerWork, invalidProjectStop, favoriteOperation = Promise.resolve();
 const isSetup = process.argv.includes('--create-shortcuts');
 const json = (file, fallback) => {
   try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return fallback; }
@@ -54,6 +55,7 @@ const json = (file, fallback) => {
 const projectFile = () => path.join(app.getPath('userData'), 'projects.json');
 const agentTemplatesFile = () => path.join(app.getPath('userData'), 'agent-templates.json');
 const chatOrganizationFile = () => path.join(app.getPath('userData'), 'chat-organization.json');
+const messageFavoritesFile = () => path.join(app.getPath('userData'), 'message-favorites.json');
 const subagentPolicyFile = () => path.join(app.getPath('userData'), 'subagent-models.json');
 function projectArg(args) {
   const arg = args.find(arg => arg.startsWith('--project='));
@@ -188,17 +190,23 @@ function projectReference(identity) {
   const { projectId, legacyProjectPath } = identity;
   return { projectId, legacyProjectPath, ...(isTemporary(identity) && { temporary: true }) };
 }
-async function locateSearchHit(client, messages, { entryId, query }) {
-  const unavailable = { index: null, query };
+async function locateSearchHit(client, messages, { entryId, query, checksum }) {
+  const unavailable = { index: null, ...(query && { query }) };
   if (!entryId) return unavailable;
   try {
     const { entries, leafId } = await client.request('get_entries', {}, 15000);
     const match = await chatIndex.locateEntry(managedPi(agentDir).packageDir, entries, leafId, entryId);
     const message = match?.count === messages.length && messages[match.index];
     // The RPC snapshot and the projection must agree at the native entry's exact position.
-    if (message && chatMessageMatches(message, query) && chatMessageChecksum(message) === match.checksum) return { index: match.index, query };
+    const matchesQuery = !query || chatMessageMatches(message, query);
+    const matchesChecksum = !checksum || chatMessageChecksum(message) === checksum;
+    if (message && matchesQuery && matchesChecksum) return { index: match.index, ...(query && { query }) };
   } catch { /* Older runtimes and changed branches can still open the chat. */ }
   return unavailable;
+}
+function messagePlainText(content) {
+  return typeof content === 'string' ? content :
+    Array.isArray(content) ? content.filter(block => block?.type === 'text' && typeof block.text === 'string').map(block => block.text).join('\n\n') : '';
 }
 async function snapshot(client = backend, project = cwd, isGeneral = general, identity = projectIdentity, search) {
   if (!client) throw new Error('Bitte zuerst ein Projekt öffnen.');
@@ -302,18 +310,23 @@ async function openProject(directory, { reload = false, sessionFile, keepExistin
     return activateTranscript(client, { ...state, projects: projects.filter(item => item !== generalProject) });
   } finally { changing = false; }
 }
+function locationForIdentity(identity) {
+  const profile = fs.realpathSync(app.getPath('userData'));
+  const generalWorkspace = identity.projectId === generalProject;
+  let project = identity.directory;
+  if (generalWorkspace) {
+    try { project = fs.realpathSync(path.join(profile, 'general-workspace')); }
+    catch (error) { if (error.code === 'ENOENT') return null; throw error; }
+  }
+  const label = generalWorkspace ? 'Allgemein' : path.basename(project) || project;
+  return { identity, projectId: identity.projectId, project, label, directory: path.join(profile, 'sessions', identity.sessionKey) };
+}
 function searchLocations() {
-  const userData = app.getPath('userData'), profile = fs.realpathSync(userData);
-  return listedProjectIdentities(userData, projects).flatMap(identity => {
-    const generalWorkspace = identity.projectId === generalProject;
-    let project = identity.directory;
-    if (generalWorkspace) {
-      try { project = fs.realpathSync(path.join(profile, 'general-workspace')); }
-      catch (error) { if (error.code === 'ENOENT') return []; throw error; }
-    }
-    const label = generalWorkspace ? 'Allgemein' : path.basename(project) || project;
-    return [{ identity, projectId: identity.projectId, project, label, directory: path.join(profile, 'sessions', identity.sessionKey) }];
-  });
+  return listedProjectIdentities(app.getPath('userData'), projects).map(locationForIdentity).filter(Boolean);
+}
+function locationForProjectId(projectId) {
+  const identity = projectIdentityById(app.getPath('userData'), projectId);
+  return identity ? locationForIdentity(identity) : undefined;
 }
 async function openChat(id, search) {
   const client = idleProjectClient();
@@ -331,27 +344,155 @@ async function openChat(id, search) {
   } finally { changing = false; }
   return openProject(currentProject(), { reload: true, sessionFile, search });
 }
-async function openSearchHit(projectId, id, entryId, query) {
-  let search;
-  if (entryId !== undefined) {
-    if ((entryId !== null && (typeof entryId !== 'string' || !entryId || entryId.length > 128)) ||
-        typeof query !== 'string' || query.length > 120 || query.trim().length < 2) throw new Error('Die Fundstelle ist ungültig. Starte die Suche erneut.');
-    search = { entryId, query };
+async function openChatTarget(projectId, id, search, { listedOnly = true } = {}) {
+  if (search?.entryId !== undefined) {
+    if ((search.entryId !== null && (typeof search.entryId !== 'string' || !search.entryId || search.entryId.length > 512)) ||
+        (search.query !== undefined && (typeof search.query !== 'string' || search.query.trim().length < 2 || search.query.length > 120)) ||
+        (search.checksum !== undefined && (typeof search.checksum !== 'string' || !/^[a-f0-9]{64}$/.test(search.checksum)))) {
+      throw new Error('Die Fundstelle ist ungültig. Starte die Suche erneut.');
+    }
   }
   if (changing || busy || promptPending || stopping || questions.size || quitting) throw new Error('Bitte zuerst die laufende Aktion beenden.');
-  const source = searchLocations().find(location => location.projectId === projectId);
-  if (!source) throw new Error('Das Projekt ist nicht mehr in der Liste.');
+  const findLocation = () => listedOnly
+    ? searchLocations().find(location => location.projectId === projectId)
+    : locationForProjectId(projectId);
+  const source = findLocation();
+  if (!source) throw new Error(listedOnly ? 'Das Projekt ist nicht mehr in der Liste.' : 'Das Projekt ist nicht verfügbar.');
   if (source.projectId === projectIdentity?.projectId && backend) return openChat(id, search);
   let sessionFile;
   changing = true;
   try {
     assertProjectLocation(source.identity, projects);
     sessionFile = await chatIndex.resolve(managedPi(agentDir).packageDir, source.project, source.directory, id);
-    const current = searchLocations().find(location => location.projectId === projectId);
+    const current = findLocation();
     if (!current || current.directory !== source.directory || current.project !== source.project) throw new Error('Die Zuordnung hat sich geändert. Starte die Suche erneut.');
   } finally { changing = false; }
   const directory = source.projectId === generalProject ? generalProject : source.project;
   return openProject(directory, { reload: true, sessionFile, expectedProjectId: projectId, expectedChatId: id, search });
+}
+async function openSearchHit(projectId, id, entryId, query) {
+  const search = entryId !== undefined ? { entryId, query } : undefined;
+  return openChatTarget(projectId, id, search);
+}
+function serializeFavorite(task) {
+  const run = favoriteOperation.then(task, task);
+  favoriteOperation = run.catch(() => {});
+  return run;
+}
+async function toggleMessageFavorite(request) {
+  return serializeFavorite(async () => {
+    if (!request || typeof request !== 'object') throw new Error('Ungültiger Nachrichtenfavorit.');
+    const { projectId, chatId, ordinal, source } = request;
+    if (isTemporary() || typeof projectId !== 'string' || projectId !== projectIdentity?.projectId ||
+        typeof chatId !== 'string' || !chatId || chatId.length > 512 || !Number.isInteger(ordinal) || ordinal < 0 ||
+        typeof source !== 'string' || !source.trim() || source.length > 2_000_000) {
+      throw new Error('Die Nachricht ist nicht mehr verfügbar. Öffne den Chat erneut.');
+    }
+    if (changing || busy || promptPending || stopping || questions.size || quitting || !backend) {
+      throw new Error('Bitte zuerst die laufende Aktion beenden.');
+    }
+    const client = backend;
+    checkActiveProject();
+    const [state, { messages }, { entries, leafId }] = await Promise.all([
+      client.request('get_state'), client.request('get_messages'), client.request('get_entries', {}, 15000),
+    ]);
+    if (client !== backend || projectIdentity?.projectId !== projectId || state.sessionId !== chatId) {
+      throw new Error('Die Nachricht ist nicht mehr verfügbar. Öffne den Chat erneut.');
+    }
+    const located = await chatIndex.locateEntryByOrdinal(managedPi(agentDir).packageDir, entries, leafId, ordinal);
+    const message = located?.count === messages.length && messages[located.index];
+    if (!message || message.role !== 'assistant' || messagePlainText(message.content) !== source) {
+      throw new Error('Die Nachricht ist nicht mehr verfügbar. Öffne den Chat erneut.');
+    }
+    const entryId = located.entryId;
+    const existing = findMessageFavorite(messageFavoritesFile(), projectId, chatId, entryId);
+    if (existing) {
+      removeMessageFavorite(messageFavoritesFile(), projectId, chatId, entryId);
+      return { favorite: false, entryId, ordinal };
+    }
+    let organization = {};
+    try { organization = loadChatOrganization(chatOrganizationFile()).projects[projectId] ?? {}; } catch { /* A native name is enough. */ }
+    const textPart = value => typeof value === 'string' && value !== 'unknown' ? value.slice(0, 256) : '';
+    const record = saveMessageFavorite(messageFavoritesFile(), {
+      projectId, chatId, entryId, checksum: located.checksum,
+      preview: source.replace(/\s+/g, ' ').trim().slice(0, 300),
+      projectLabel: projectIdentity.projectId === generalProject ? 'Allgemein' : path.basename(cwd) || cwd,
+      chatName: (organization.chats?.[chatId]?.title || state.sessionName || 'Unbenannter Chat').replace(/[\r\n]+/g, ' ').slice(0, 200),
+      model: textPart(message.model), provider: textPart(message.provider),
+      timestamp: Number.isFinite(message.timestamp) && message.timestamp >= 0 ? message.timestamp : null,
+      createdAt: Date.now(),
+    });
+    return { favorite: true, entryId, ordinal, record };
+  });
+}
+async function locateFavorite(location, record) {
+  if (!location) return null;
+  try { return await chatIndex.locateEntryInFile(managedPi(agentDir).packageDir, location.project, location.directory, record.chatId, record.entryId); }
+  catch { return null; }
+}
+async function favoritesForChat(projectId, chatId) {
+  if (isTemporary() || projectId === temporaryProject || typeof projectId !== 'string' || typeof chatId !== 'string') return [];
+  const records = getMessageFavorites(messageFavoritesFile()).filter(favorite =>
+    favorite.projectId === projectId && favorite.chatId === chatId);
+  if (!records.length) return [];
+  const location = locationForProjectId(projectId);
+  const resolved = [];
+  for (const record of records) {
+    const located = await locateFavorite(location, record);
+    resolved.push({ ...record, ordinal: located?.ordinal ?? null, index: located?.index ?? null,
+      status: !located ? 'entry-unavailable' : located.checksum === record.checksum ? 'ready' : 'changed' });
+  }
+  return resolved;
+}
+async function resolvedMessageFavorites() {
+  const records = getMessageFavorites(messageFavoritesFile());
+  if (!records.length) return [];
+  const userData = app.getPath('userData');
+  let organization = {};
+  try { organization = loadChatOrganization(chatOrganizationFile()).projects; } catch { /* Native titles remain available. */ }
+  const byKey = new Map(records.map(record => [`${record.projectId}\u0000${record.chatId}\u0000${record.entryId}`, record]));
+  const groups = new Map();
+  for (const record of records) {
+    if (!groups.has(record.projectId)) groups.set(record.projectId, []);
+    groups.get(record.projectId).push(record);
+  }
+  for (const [projectId, group] of groups) {
+    const identity = projectIdentityById(userData, projectId);
+    const location = identity ? locationForIdentity(identity) : null;
+    let chatsById;
+    let projectAvailable = Boolean(identity && location);
+    if (projectAvailable && projectId !== generalProject) {
+      try { assertProjectLocation(identity, projects); } catch { projectAvailable = false; }
+    }
+    if (projectAvailable) {
+      try {
+        const chats = await chatIndex.list(managedPi(agentDir).packageDir, location.project, location.directory);
+        chatsById = new Map(chats.map(chat => [chat.id, organization[projectId]?.chats?.[chat.id]?.title || chat.name || '']));
+      } catch { projectAvailable = false; }
+    }
+    for (const record of group) {
+      const key = `${record.projectId}\u0000${record.chatId}\u0000${record.entryId}`;
+      if (!projectAvailable) {
+        byKey.set(key, { ...record, status: 'project-unavailable', projectLabel: location?.label || record.projectLabel, ordinal: null });
+        continue;
+      }
+      const chatName = chatsById.get(record.chatId);
+      if (chatName === undefined) {
+        byKey.set(key, { ...record, status: 'chat-unavailable', projectLabel: location.label, ordinal: null });
+        continue;
+      }
+      const located = await locateFavorite(location, record);
+      byKey.set(key, { ...record, projectLabel: location.label, chatName: chatName || record.chatName,
+        ordinal: located?.ordinal ?? null,
+        status: !located ? 'entry-unavailable' : located.checksum === record.checksum ? 'ready' : 'changed' });
+    }
+  }
+  return records.map(record => byKey.get(`${record.projectId}\u0000${record.chatId}\u0000${record.entryId}`));
+}
+async function openFavorite(projectId, chatId, entryId) {
+  const record = findMessageFavorite(messageFavoritesFile(), projectId, chatId, entryId);
+  if (!record) throw new Error('Dieser Favorit ist nicht mehr vorhanden.');
+  return openChatTarget(projectId, chatId, { entryId: record.entryId, checksum: record.checksum }, { listedOnly: false });
 }
 async function relocateSelectedProject(identity, { manual = false, move, oldPathBlocked = false } = {}) {
   const userData = app.getPath('userData');
@@ -800,6 +941,14 @@ function handlers() {
     checkActiveProject();
     return setChatOrganization(chatOrganizationFile(), projectId, chatId, patch);
   });
+  handle('favorites-for-chat', favoritesForChat);
+  handle('favorites-list', () => resolvedMessageFavorites());
+  handle('favorite-toggle', toggleMessageFavorite);
+  handle('favorite-remove', (projectId, chatId, entryId) => serializeFavorite(async () => {
+    removeMessageFavorite(messageFavoritesFile(), projectId, chatId, entryId);
+    return { favorite: false, entryId };
+  }));
+  handle('favorite-open', openFavorite);
   handle('agent-templates-list', () => loadAgentTemplates(agentTemplatesFile()).map(editableAgentTemplate));
   handle('agent-template-models', availableTemplateModels);
   handle('agent-template-save', async draft => {
@@ -1032,6 +1181,7 @@ function handlers() {
       try {
         if (saved) await shell.trashItem(await chatIndex.resolve(packageDir, cwd, dir, id));
         try { removeChatOrganization(chatOrganizationFile(), projectIdentity?.projectId, id); } catch { /* The chat is already deleted. */ }
+        try { removeMessageFavoritesForChat(messageFavoritesFile(), projectIdentity?.projectId, id); } catch { /* Favorites must not block deletion. */ }
       } catch {
         return { state, warning: 'Der Chat konnte nicht in den Papierkorb verschoben werden. Die App hat ihn nicht gelöscht.' };
       }

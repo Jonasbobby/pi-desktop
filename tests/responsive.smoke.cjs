@@ -476,6 +476,36 @@ app.whenReady().then(async () => {
       document.querySelectorAll('.settings-panel:not([hidden])').length];
   `), [true, false, true, 1], 'settings shows exactly one panel');
   assert.deepEqual(await inPage(`
+    $('favorites-open').click();
+    return [$('settings-dialog').open, $('favorites-panel').hidden, document.querySelectorAll('.settings-panel:not([hidden])').length];
+  `), [true, false, 1], 'settings can open the favorites panel');
+  {
+    let loaded = false;
+    for (let attempt = 0; attempt < 100 && !loaded; attempt++) {
+      loaded = await inPage("return $('favorites-list').textContent.includes('Testantwort 0 als gespeicherter Ausschnitt');");
+      if (!loaded) await new Promise(resolve => setTimeout(resolve, 25));
+    }
+    assert.ok(loaded, 'favorite preview did not load');
+  }
+  assert.deepEqual(await inPage(`
+    const item = $('favorites-list').querySelector('.favorite-item');
+    const before = [item.textContent.includes('main'), item.textContent.includes('Testchat 0'), item.querySelector('.favorite-open').disabled];
+    item.querySelector('.favorite-remove').click();
+    return before;
+  `), [true, true, false]);
+  {
+    let removed = false;
+    for (let attempt = 0; attempt < 100 && !removed; attempt++) {
+      removed = await inPage("return $('favorites-status').textContent.startsWith('Noch keine Favoriten');");
+      if (!removed) await new Promise(resolve => setTimeout(resolve, 25));
+    }
+    assert.ok(removed, 'favorite removal did not refresh the list');
+  }
+  assert.deepEqual(await inPage(`
+    $('appearance-open')?.click(); $('theme-open').click();
+    return [$('settings-dialog').open, $('appearance-panel').hidden];
+  `), [true, false]);
+  assert.deepEqual(await inPage(`
     $('settings-open').click(); $('runtime-open').click();
     return [$('runtime-version').textContent, $('runtime-status').textContent, $('pi-update').hidden, testRuntime.counts()];
   `), ['Installierte Version: Pi 1.10.0', 'Updateprüfung fehlgeschlagen. Prüfe die Verbindung und versuche es erneut.', true, { checks: 1, installs: 0 }]);

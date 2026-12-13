@@ -13,6 +13,10 @@ let runtimeReply = { status: 'error', current: '1.10.0' }, holdRuntimeCheck = fa
 const stops = [], prompts = [], replies = [], copiedCode = [], copiedAnswers = [], savedSubagentPolicies = [], removedProjects = [];
 let subagentPolicy = { mode: 'selected', allowed: [JSON.stringify(['offline', 'test'])] };
 let agentTemplates = [];
+const favoriteOrdinalsFixture = new Set();
+let favorites = [{ projectId: 'fixture-main', chatId: 'chat-0', entryId: 'fixture-entry', checksum: 'a'.repeat(64),
+  preview: 'Testantwort 0 als gespeicherter Ausschnitt', projectLabel: 'main', chatName: 'Testchat 0',
+  model: 'test', provider: 'offline', timestamp: 1700000000000, createdAt: 1700000000000, status: 'ready', ordinal: 0 }];
 let chatOrg = { chats: {}, groups: [] };
 const availableModels = [model, { ...model, provider: 'alternative' }, { ...model, id: 'second-test' }];
 contextBridge.exposeInMainWorld('pi', {
@@ -58,6 +62,18 @@ contextBridge.exposeInMainWorld('pi', {
     if (Object.keys(entry).length) chatOrg.chats[chatId] = entry; else delete chatOrg.chats[chatId];
     return chatOrg;
   },
+  'favorites-for-chat': async () => [],
+  'favorites-list': async () => favorites,
+  'favorite-toggle': async request => {
+    const favorite = !favoriteOrdinalsFixture.has(request.ordinal);
+    if (favorite) favoriteOrdinalsFixture.add(request.ordinal); else favoriteOrdinalsFixture.delete(request.ordinal);
+    return { favorite, entryId: `fixture-${request.ordinal}`, ordinal: request.ordinal };
+  },
+  'favorite-remove': async (projectId, chatId, entryId) => {
+    favorites = favorites.filter(favorite => favorite.entryId !== entryId);
+    return { favorite: false, entryId };
+  },
+  'favorite-open': async () => state,
   'git-branch': async () => 'feature/demo',
   'set-model': async (provider, id) => ({
     model: availableModels.find(item => item.provider === provider && item.id === id), thinking: state.thinking

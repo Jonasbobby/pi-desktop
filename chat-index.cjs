@@ -1,9 +1,32 @@
-const { readdir } = require('node:fs/promises');
+const { readdir, open } = require('node:fs/promises');
 const { join } = require('node:path');
 const { pathToFileURL } = require('node:url');
 const { Worker, parentPort, isMainThread } = require('node:worker_threads');
 const { chatManager, listDesktopChats, resolveDesktopChat } = require('./chat-sessions.cjs');
-const { locateChatEntry } = require('./chat-entry-target.cjs');
+const { locateChatEntry, locateChatEntryByOrdinal } = require('./chat-entry-target.cjs');
+
+const MAX_JOURNAL_BYTES = 64 * 1024 * 1024;
+async function readJournalEntries(file) {
+  const handle = await open(file, 'r');
+  try {
+    if ((await handle.stat()).size > MAX_JOURNAL_BYTES) return null;
+    const chunks = [];
+    let total = 0;
+    for (;;) {
+      const buffer = Buffer.alloc(1024 * 1024);
+      const { bytesRead } = await handle.read(buffer, 0, buffer.length, total);
+      if (!bytesRead) break;
+      total += bytesRead;
+      if (total > MAX_JOURNAL_BYTES) return null;
+      chunks.push(buffer.subarray(0, bytesRead));
+    }
+    const lines = Buffer.concat(chunks).toString('utf8').split('\n');
+    if (lines.at(-1) === '') lines.pop();
+    if (!lines.length) return null;
+    JSON.parse(lines[0]);
+    return lines.slice(1).filter(Boolean).map(line => JSON.parse(line));
+  } finally { await handle.close(); }
+}
 
 // Importing the managed Pi SDK and parsing session journals must not run on
 // Electron's main thread, especially on the first launch with a cold disk cache.
@@ -11,9 +34,11 @@ if (!isMainThread) {
   let runtime, manager;
   parentPort.on('message', async ({ request, action, packageDir, project, directory, id, name, entries, leafId, entryId }) => {
     try {
-      if (action === 'locateEntry') {
+      if (action === 'locateEntry' || action === 'locateEntryByOrdinal') {
         const { buildSessionProjection } = await import(pathToFileURL(join(packageDir, 'dist', 'index.js')).href);
-        const value = locateChatEntry(buildSessionProjection, entries, leafId, entryId);
+        const value = action === 'locateEntry'
+          ? locateChatEntry(buildSessionProjection, entries, leafId, entryId)
+          : locateChatEntryByOrdinal(buildSessionProjection, entries, leafId, entryId);
         parentPort.postMessage({ request, value });
         return;
       }
@@ -24,7 +49,19 @@ if (!isMainThread) {
       const loading = manager;
       const sdk = await loading.catch(error => { if (manager === loading) manager = undefined; throw error; });
       let value;
-      if (action === 'list') value = await listDesktopChats(sdk, project, directory);
+      if (action === 'locateEntryInFile') {
+        try {
+          const file = resolveDesktopChat(sdk, project, directory, id);
+          const entries = await readJournalEntries(file);
+          const leafId = entries?.at(-1)?.id;
+          if (!entries?.length || typeof leafId !== 'string') value = null;
+          else {
+            const { buildSessionProjection } = await import(pathToFileURL(join(packageDir, 'dist', 'index.js')).href);
+            value = locateChatEntry(buildSessionProjection, entries, leafId, entryId);
+          }
+        } catch { value = null; }
+      }
+      else if (action === 'list') value = await listDesktopChats(sdk, project, directory);
       else {
         const file = resolveDesktopChat(sdk, project, directory, id);
         if (action === 'resolve') value = file;
@@ -80,6 +117,8 @@ function createChatIndex(entry = __filename) {
     resolve: (packageDir, project, directory, id) => send('resolve', packageDir, { project, directory, id }),
     rename: (packageDir, project, directory, id, name) => send('rename', packageDir, { project, directory, id, name }),
     locateEntry: (packageDir, entries, leafId, entryId) => send('locateEntry', packageDir, { entries, leafId, entryId }),
+    locateEntryByOrdinal: (packageDir, entries, leafId, ordinal) => send('locateEntryByOrdinal', packageDir, { entries, leafId, entryId: ordinal }),
+    locateEntryInFile: (packageDir, project, directory, id, entryId) => send('locateEntryInFile', packageDir, { project, directory, id, entryId }),
     close() {
       closed = true;
       const current = worker;

@@ -136,6 +136,10 @@ app.whenReady().then(async () => {
     return [text.startsWith('Absatz 0: fertiger Text.'), text.includes('Verweis Doku.'), text.includes('https://example.invalid'),
       text.includes('const tail = 42;'), text.includes('<button>Test</button>'), text.includes('Vorschau öffnen'), testCopiedCode().length];
   `), [true, true, false, true, true, false, 1], 'full-answer copy is plain text and separate from code copy');
+  await run("transcript.lastElementChild.querySelector('.answer-head').focus(); transcript.lastElementChild.querySelector('.answer-favorite').click();");
+  await until("return transcript.lastElementChild.querySelector('.answer-favorite').textContent === '★' && transcript.lastElementChild.querySelector('.answer-favorite').getAttribute('aria-pressed') === 'true';", 'favorite star did not fill');
+  await run("transcript.lastElementChild.querySelector('.answer-favorite').click();");
+  await until("return transcript.lastElementChild.querySelector('.answer-favorite').textContent === '☆';", 'favorite star did not clear');
   assert.equal(await run(`
     const source = ${JSON.stringify('**Absatz**\n\n1. Erster Punkt\n2. Zweiter Punkt\n\n```py\n  erster()\n\n  letzter()\n```\n\nAbschluss')};
     return plainAnswerText(markdownFragment(md.parse(source)));

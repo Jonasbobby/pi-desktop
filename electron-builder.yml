@@ -37,6 +37,7 @@ files:
   - main/updates.cjs
   - main/project-identity.cjs
   - main/chat-organization.cjs
+  - main/message-favorites.cjs
   - main/project-relocation.cjs
   - main/project-cwd.cjs
   - preload.cjs

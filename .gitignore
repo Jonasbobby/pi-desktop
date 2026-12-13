@@ -13,4 +13,6 @@ agent-templates.json
 .agent-templates-*.tmp
 chat-organization.json
 .chat-organization-*.tmp
+message-favorites.json
+.message-favorites-*.tmp
 *.log

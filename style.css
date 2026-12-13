@@ -271,7 +271,7 @@ article.user .text { white-space: pre-wrap; }
 article.notice { padding: 6px 11px; color: var(--muted); font-size: 13px; white-space: pre-wrap; }
 article.error { border-color: var(--danger-line); color: var(--danger-text); }
 article .label { font-size: 11px; font-weight: 750; letter-spacing: .1em; color: var(--accent); padding-bottom: 5px; }
-.label.answer-head { position: relative; display: flex; align-items: center; gap: 5px; min-height: 25px; padding: 0 56px 3px 0; }
+.label.answer-head { position: relative; display: flex; align-items: center; gap: 5px; min-height: 25px; padding: 0 84px 3px 0; }
 .answer-meta { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--muted); font-weight: 500; letter-spacing: normal; }
 .answer-toolbar { display: flex; gap: 3px; position: absolute; inset: 0 0 auto auto; }
 .answer-action { display: grid; place-items: center; flex: none; width: 25px; height: 22px; padding: 0; color: var(--muted); font-size: 15px; letter-spacing: normal; }
@@ -279,6 +279,12 @@ article .label { font-size: 11px; font-weight: 750; letter-spacing: .1em; color:
 .answer-copy[data-feedback] .code-copy-icon { display: none; }
 .answer-copy[data-feedback="copied"]::after { content: '✓'; color: var(--tint-text); }
 .answer-copy[data-feedback="failed"]::after { content: '!'; color: var(--danger-text); }
+.answer-favorite[aria-pressed="true"] { color: var(--accent-hover); }
+.favorites-list { display: grid; gap: 8px; }
+.favorite-item { padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--panel-radius); background: var(--panel); }
+.favorite-preview { margin: 0 0 5px; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; }
+.favorite-meta, .favorite-note { margin: 0 0 8px; }
+.favorite-actions { display: flex; gap: 6px; }
 .answer-details { position: fixed; inset: auto; margin: 0; width: min(310px, calc(100vw - 24px)); max-height: calc(100vh - 16px); overflow: auto; padding: 12px; color: var(--text); background: var(--panel); border: 1px solid var(--tint-line); border-radius: var(--panel-radius); box-shadow: 0 10px 24px var(--shadow); overflow-wrap: anywhere; }
 .answer-details-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .answer-details-head button { padding: 2px 8px; }
