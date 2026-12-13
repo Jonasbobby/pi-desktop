@@ -10,6 +10,7 @@ const unpackedApp = app.isPackaged ? path.join(process.resourcesPath, 'app.asar.
 const { Rpc, managedPi } = require(path.join(extensionDir, 'rpc.cjs'));
 const { createRuntimeUpdates } = require('./main/updates.cjs');
 const { loadAgentTemplates, saveAgentTemplate, deleteAgentTemplate, agentTemplateRevision } = require(path.join(extensionDir, 'main', 'agent-templates.cjs'));
+const { getChatOrganization, removeChatOrganization, setChatOrganization } = require('./main/chat-organization.cjs');
 const { assertProjectLocation, manualMoveFor, projectIdentityFor, ProjectMovedError, ProjectUnavailableError, recentProjectPaths, startupProject, verifiedMove } = require('./main/project-identity.cjs');
 const { relocateProject } = require('./main/project-relocation.cjs');
 const { builtins, commandList, parseCommand, modelInfo, findModel } = require('./commands.cjs');
@@ -44,6 +45,7 @@ const json = (file, fallback) => {
 };
 const projectFile = () => path.join(app.getPath('userData'), 'projects.json');
 const agentTemplatesFile = () => path.join(app.getPath('userData'), 'agent-templates.json');
+const chatOrganizationFile = () => path.join(app.getPath('userData'), 'chat-organization.json');
 const subagentPolicyFile = () => path.join(app.getPath('userData'), 'subagent-models.json');
 function projectArg(args) {
   const arg = args.find(arg => arg.startsWith('--project='));
@@ -705,6 +707,8 @@ function handlers() {
     if (typeof text !== 'string' || text.length > 2_000_000) throw new Error('Der Codeblock ist zu groß oder ungültig.');
     clipboard.writeText(text);
   });
+  handle('chat-org-get', projectId => getChatOrganization(chatOrganizationFile(), projectId));
+  handle('chat-org-set', (projectId, chatId, patch) => setChatOrganization(chatOrganizationFile(), projectId, chatId, patch));
   handle('agent-templates-list', () => loadAgentTemplates(agentTemplatesFile()));
   handle('agent-template-models', availableTemplateModels);
   handle('agent-template-save', async draft => {
@@ -917,6 +921,7 @@ function handlers() {
       }
       try {
         if (saved) await shell.trashItem(await chatIndex.resolve(packageDir, cwd, dir, id));
+        try { removeChatOrganization(chatOrganizationFile(), projectIdentity?.projectId, id); } catch { /* The chat is already deleted. */ }
       } catch {
         return { state, warning: 'Der Chat konnte nicht in den Papierkorb verschoben werden. Die App hat ihn nicht gelöscht.' };
       }

@@ -91,8 +91,27 @@ app.whenReady().then(async () => {
       $('context-menu').querySelector('button').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
       return [collapsed, inactiveHint, menuLabels, escaped, testRemovedProjects(), chatMenuLabels];
     })(); })()
-  `), [true, true, ['Öffnen', 'Projekt erneut verknüpfen…', 'Aus Liste entfernen'], true, ['C:/layout-fixture/project-1'], ['Öffnen', 'Umbenennen oder löschen…']],
+  `), [true, true, ['Öffnen', 'Projekt erneut verknüpfen…', 'Aus Liste entfernen'], true, ['C:/layout-fixture/project-1'], ['Öffnen', 'Anheften', 'Eigener Titel…', 'Gruppe…', 'Umbenennen oder löschen…']],
   'workspaces collapse, explain inactive chats, and remove only from the recent list');
+  assert.deepEqual(await run(`(() => { const $ = id => document.getElementById(id); return (async () => {
+    const wait = async predicate => { for (let i = 0; i < 50 && !predicate(); i++) await new Promise(r => setTimeout(r, 10)); };
+    document.querySelector('.chat-row').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 100, clientY: 100 }));
+    Array.from($('context-menu').querySelectorAll('button')).find(b => b.textContent === 'Anheften').click();
+    await wait(() => document.querySelector('.chat-title')?.textContent.startsWith('★'));
+    const pinned = document.querySelector('.chat-title').textContent.startsWith('★');
+    document.querySelector('.chat-row').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 100, clientY: 100 }));
+    Array.from($('context-menu').querySelectorAll('button')).find(b => b.textContent === 'Eigener Titel…').click();
+    $('chat-title-input').value = 'Mein Testtitel';
+    $('chat-title-form').dispatchEvent(new Event('submit', { cancelable: true }));
+    await wait(() => document.querySelector('.chat-title')?.textContent.includes('Mein Testtitel'));
+    const titled = document.querySelector('.chat-title').textContent.includes('Mein Testtitel');
+    document.querySelector('.chat-row').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 100, clientY: 100 }));
+    Array.from($('context-menu').querySelectorAll('button')).find(b => b.textContent === 'Gruppe…').click();
+    $('chat-group-new').value = 'Arbeit';
+    $('chat-group-form').dispatchEvent(new Event('submit', { cancelable: true }));
+    await wait(() => document.querySelector('.chat-group-heading')?.textContent === 'Arbeit');
+    return [pinned, titled, document.querySelector('.chat-group-heading')?.textContent];
+  })(); })()`), [true, true, 'Arbeit'], 'chat rows can be pinned, retitled and grouped');
   assert.deepEqual(await run(`(() => { const $ = id => document.getElementById(id); return (async () => {
     let branchVisible = false;
     for (let attempt = 0; attempt < 50; attempt++) {

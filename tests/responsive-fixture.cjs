@@ -13,6 +13,7 @@ let runtimeReply = { status: 'error', current: '1.10.0' }, holdRuntimeCheck = fa
 const stops = [], prompts = [], replies = [], copiedCode = [], savedSubagentPolicies = [], removedProjects = [];
 let subagentPolicy = { mode: 'selected', allowed: [JSON.stringify(['offline', 'test'])] };
 let agentTemplates = [];
+let chatOrg = { chats: {}, groups: [] };
 const availableModels = [model, { ...model, provider: 'alternative' }, { ...model, id: 'second-test' }];
 contextBridge.exposeInMainWorld('pi', {
   init: async () => state,
@@ -46,6 +47,16 @@ contextBridge.exposeInMainWorld('pi', {
   'agent-template-delete': async id => { agentTemplates = agentTemplates.filter(item => item.id !== id); return agentTemplates; },
   'project-remove': async project => { removedProjects.push(project); return state.projects.filter(item => item !== project); },
   'project-relink': async () => null,
+  'chat-org-get': async () => chatOrg,
+  'chat-org-set': async (_projectId, chatId, patch) => {
+    const entry = { ...(chatOrg.chats[chatId] ?? {}) };
+    if (Object.hasOwn(patch, 'pinned')) patch.pinned ? entry.pinned = true : delete entry.pinned;
+    if (Object.hasOwn(patch, 'group')) patch.group ? entry.group = patch.group : delete entry.group;
+    if (Object.hasOwn(patch, 'title')) patch.title ? entry.title = patch.title : delete entry.title;
+    if (entry.group && !chatOrg.groups.includes(entry.group)) chatOrg.groups.push(entry.group);
+    if (Object.keys(entry).length) chatOrg.chats[chatId] = entry; else delete chatOrg.chats[chatId];
+    return chatOrg;
+  },
   'git-branch': async () => 'feature/demo',
   'set-model': async (provider, id) => ({
     model: availableModels.find(item => item.provider === provider && item.id === id), thinking: state.thinking

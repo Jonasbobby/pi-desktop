@@ -21,6 +21,7 @@ let sending = false, stopping = false, attachments = [], loadingImages = false;
 const imageTypes = ['image/png', 'image/jpeg', 'image/webp'];
 const chatSearch = $('chat-search'), renameDialog = $('chat-rename');
 let chatEntries = [], activeChat, activeChatName, chatRead = 0, chatLoaded = false, chatListError, renameTarget;
+let chatOrg = { chats: {}, groups: [] }, chatOrgProjectId, chatOrgTarget;
 const tools = new Map(), liveDetails = new Set(), choices = new Map(), questions = [];
 const composerDrafts = createComposerDrafts(() => localStorage), detachedDraft = chatStorageScope();
 let chatProject;
@@ -705,6 +706,63 @@ async function removeProjectFromList(project) {
     renderChats();
   } catch (error) { notice(error.message, true); }
 }
+function chatOrgFor(id) { return chatOrg.chats[id] ?? {}; }
+function chatDisplayTitle(item) { return chatOrgFor(item.id).title || item.name || item.preview || 'Neuer Chat'; }
+async function refreshChatOrganization() {
+  const projectId = chatProject?.projectId;
+  if (!projectId || projectId === chatOrgProjectId) return;
+  chatOrgProjectId = projectId;
+  chatOrg = { chats: {}, groups: [] };
+  try {
+    const organization = await api['chat-org-get'](projectId);
+    if (chatProject?.projectId === projectId) { chatOrg = organization; renderChats(); displayPath(); }
+  } catch { /* Organization is optional display metadata. */ }
+}
+async function setChatOrganization(id, patch) {
+  const projectId = chatProject?.projectId;
+  if (!projectId) return;
+  try {
+    chatOrg = await api['chat-org-set'](projectId, id, patch);
+    renderChats();
+    if (id === activeChat) displayPath();
+  } catch (error) { notice(error.message, true); }
+}
+function openChatTitle(item) {
+  chatOrgTarget = item.id;
+  const dialog = $('chat-title');
+  $('chat-title-input').value = chatOrgFor(item.id).title ?? '';
+  $('chat-title-remove').hidden = !chatOrgFor(item.id).title;
+  $('chat-title-error').hidden = true;
+  dialog.showModal();
+  $('chat-title-input').select();
+}
+function openChatGroup(item) {
+  chatOrgTarget = item.id;
+  const select = $('chat-group-select');
+  select.replaceChildren(new Option('Keine Gruppe', ''), ...chatOrg.groups.map(group => new Option(group, group)));
+  select.value = chatOrgFor(item.id).group ?? '';
+  $('chat-group-new').value = '';
+  $('chat-group-error').hidden = true;
+  $('chat-group').showModal();
+  select.focus();
+}
+$('chat-title-cancel').onclick = () => $('chat-title').close();
+$('chat-title-form').onsubmit = event => {
+  event.preventDefault();
+  const title = $('chat-title-input').value.trim();
+  if (!title) { $('chat-title-error').textContent = 'Gib einen Titel ein oder entferne den eigenen Titel.'; $('chat-title-error').hidden = false; return; }
+  $('chat-title').close();
+  void setChatOrganization(chatOrgTarget, { title });
+};
+$('chat-title-remove').onclick = () => { $('chat-title').close(); void setChatOrganization(chatOrgTarget, { title: null }); };
+$('chat-group-cancel').onclick = () => $('chat-group').close();
+$('chat-group-form').onsubmit = event => {
+  event.preventDefault();
+  const created = $('chat-group-new').value.trim();
+  const group = created || $('chat-group-select').value;
+  $('chat-group').close();
+  void setChatOrganization(chatOrgTarget, { group: group || null });
+};
 function renderChats() {
   const status = $('chats-status');
   const activeKey = activeWorkspaceKey();
@@ -714,18 +772,22 @@ function renderChats() {
   const items = [...chatEntries];
   if (activeChat && !items.some(item => item.id === activeChat)) items.unshift({ id: activeChat, name: activeChatName });
   const terms = chatSearch.value.toLowerCase().trim().split(/\s+/).filter(Boolean);
-  for (const item of items) {
-    const title = item.name || item.preview || 'Neuer Chat';
-    if (!terms.every(term => `${title} ${item.preview || ''}`.toLowerCase().includes(term))) continue;
+  const visibleItems = items.filter(item => {
+    const org = chatOrgFor(item.id);
+    return terms.every(term => `${chatDisplayTitle(item)} ${item.name || ''} ${item.preview || ''} ${org.group || ''}`.toLowerCase().includes(term));
+  });
+  const buildRow = item => {
+    const org = chatOrgFor(item.id);
+    const title = chatDisplayTitle(item);
     const row = mk('div', 'chat-row');
     const select = mk('button', 'chat-select');
     select.type = 'button';
     select.title = [title, item.preview && item.preview !== title ? item.preview : ''].filter(Boolean).join('\n');
     if (item.id === activeChat) select.setAttribute('aria-current', 'true');
     select.onclick = () => { if (item.id !== activeChat) runChange(() => api['chat-open'](item.id), true); };
-    select.append(mk('span', 'chat-title', title));
+    select.append(mk('span', 'chat-title', org.pinned ? `★ ${title}` : title));
     const date = Number.isFinite(item.updated) ? new Date(item.updated).toLocaleDateString('de-DE') : 'Noch nicht gespeichert';
-    select.append(mk('span', 'chat-preview', item.name && item.preview ? `${date} · ${item.preview}` : date));
+    select.append(mk('span', 'chat-preview', (item.name || org.title) && item.preview ? `${date} · ${item.preview}` : date));
     const rename = mk('button', 'chat-pencil', '✎');
     rename.type = 'button';
     rename.title = 'Chat verwalten';
@@ -738,11 +800,23 @@ function renderChats() {
       const unavailable = locked || busy || sending || stopping || !ready;
       showContextMenu(event, [
         { label: 'Öffnen', disabled: unavailable || item.id === activeChat, action: () => select.click() },
+        { label: org.pinned ? 'Loslösen' : 'Anheften', disabled: unavailable, action: () => void setChatOrganization(item.id, { pinned: !org.pinned }) },
+        { label: 'Eigener Titel…', disabled: unavailable, action: () => openChatTitle(item) },
+        { label: 'Gruppe…', disabled: unavailable, action: () => openChatGroup(item) },
         { label: 'Umbenennen oder löschen…', disabled: unavailable, action: () => openChatRename(item) },
       ], select);
     };
-    list.append(row);
+    return row;
+  };
+  const byPin = (a, b) => Number(chatOrgFor(b.id).pinned === true) - Number(chatOrgFor(a.id).pinned === true);
+  const groupNames = [...new Set([...chatOrg.groups, ...visibleItems.map(item => chatOrgFor(item.id).group).filter(Boolean)])];
+  for (const group of groupNames) {
+    const grouped = visibleItems.filter(item => chatOrgFor(item.id).group === group).sort(byPin);
+    if (!grouped.length) continue;
+    list.append(mk('div', 'chat-group-heading', group));
+    for (const item of grouped) list.append(buildRow(item));
   }
+  for (const item of visibleItems.filter(item => !chatOrgFor(item.id).group).sort(byPin)) list.append(buildRow(item));
   status.textContent = !ready ? 'Öffne zuerst ein Projekt.' : chatListError || (!chatLoaded ? 'Chats werden geladen …' : list.childElementCount ? '' : terms.length ? 'Keine passenden Chats.' : 'Noch keine Chats.');
   status.hidden = !status.textContent;
   sync();
@@ -873,7 +947,8 @@ function clearSubmittedDraft(scope, text, images) {
 }
 function displayPath() {
   const projectLabel = general ? 'Allgemein' : cwd ? nameOf(cwd) : 'Arbeitsbereich';
-  $('title').textContent = activeChatName ? `${projectLabel} / ${activeChatName}` : projectLabel;
+  const activeTitle = activeChat ? chatDisplayTitle({ id: activeChat, name: activeChatName }) : '';
+  $('title').textContent = activeTitle && activeTitle !== 'Neuer Chat' ? `${projectLabel} / ${activeTitle}` : activeChatName ? `${projectLabel} / ${activeChatName}` : projectLabel;
   $('title').title = $('title').textContent;
   $('path').textContent = general ? 'Ohne Projektordner · keine Datei- oder Shell-Werkzeuge' : cwd || 'Kein Projekt geöffnet';
   $('path').title = general ? '' : cwd || '';
@@ -1089,6 +1164,7 @@ async function apply(state) {
     cwd = state.cwd;
     general = state.general === true;
     setChatProject(state);
+    void refreshChatOrganization();
     selectChatDraft(state);
     activeChat = state.sessionId;
     activeChatName = state.sessionName;

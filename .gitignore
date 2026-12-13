@@ -11,4 +11,6 @@ sessions/
 projects.json
 agent-templates.json
 .agent-templates-*.tmp
+chat-organization.json
+.chat-organization-*.tmp
 *.log
