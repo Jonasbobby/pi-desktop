@@ -48,9 +48,17 @@ export function registerDesktopSubagent(pi: ExtensionAPI) {
     async execute(_id, args, signal, onUpdate, ctx) {
       let selectedModel: { provider: string; id: string; name?: string } | undefined;
       let selectionReason: string | undefined;
+      const usageMessages: AssistantMessage[] = [];
+      const startedAt = Date.now();
+      const reportedTokens = (messages: AssistantMessage[]) => messages.reduce((total, message) => {
+        const usage = message.usage;
+        return total + [usage?.input, usage?.output, usage?.cacheRead, usage?.cacheWrite]
+          .reduce((sum, value) => sum + (Number.isFinite(value) ? value! : 0), 0);
+      }, 0);
       const answer = (text: string, failed = false, phase = signal?.aborted ? 'aborted' : failed ? 'failed' : 'done', tool?: string) => ({
         content: [{ type: 'text' as const, text }],
-        details: { role: args.role, provider: selectedModel?.provider, model: selectedModel?.id, modelName: selectedModel?.name, selectionReason, phase, tool, failed },
+        details: { role: args.role, provider: selectedModel?.provider, model: selectedModel?.id, modelName: selectedModel?.name, selectionReason,
+          durationMs: Date.now() - startedAt, tokens: reportedTokens(usageMessages), phase, tool, failed },
       });
       if (ctx.mode !== 'rpc') return answer('Subagent-Routing ist nur in Pi Desktop verfügbar.', true);
       if (signal?.aborted) return answer('Subagent abgebrochen.', true);
@@ -76,7 +84,6 @@ export function registerDesktopSubagent(pi: ExtensionAPI) {
       selectionReason = reason;
       const chosen = `${model.provider}/${model.id}`;
       const taskTitle = `${args.role} → ${chosen}`;
-      const usageMessages: AssistantMessage[] = [];
       let complete!: (error?: string) => void;
       const settled = new Promise<string | undefined>(resolve => { complete = resolve; });
       const child = new Rpc(process.execPath, [cli, '--mode', 'rpc', '--no-session', '--no-approve', '--no-mcp', '--tools', args.role === 'worker' ? writeTools : readOnlyTools], {

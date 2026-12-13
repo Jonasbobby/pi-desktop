@@ -188,11 +188,13 @@ app.whenReady().then(async () => {
   `), [true, 'SUMMARY', true]);
   assert.deepEqual(await inPage(`
     emitTestEvent({ type: 'tool_execution_update', toolCallId: 'one', toolName: 'desktop_subagent', partialResult: { details: {
-      provider: 'offline', model: 'test', selectionReason: 'estimated-price', phase: 'running' } } });
+      provider: 'offline', model: 'test', selectionReason: 'estimated-price', tokens: 1234, durationMs: 65000, phase: 'running' } } });
     const open = document.activeElement.parentElement.querySelector('.subagent-model-reason');
     const untouched = document.querySelectorAll('.subagent-model-reason')[1];
-    return [!open.hidden, open.textContent.includes('Niedrigste Schätzung'), untouched.hidden];
-  `), [true, true, true], 'live cards explain a routing choice only when the runtime provided one');
+    const usage = document.activeElement.parentElement.querySelector('.subagent-usage');
+    return [!open.hidden, open.textContent.includes('Niedrigste Schätzung'), untouched.hidden,
+      !usage.hidden, usage.textContent.includes('1 Min. 5 s'), usage.textContent.includes('1.234')];
+  `), [true, true, true, true, true, true], 'live cards explain a routing choice only when the runtime provided one');
   assert.deepEqual(await inPage(`
     $('navigation-toggle').click();
     return [$('navigation').hidden, document.activeElement.id, $('navigation-toggle').getAttribute('aria-expanded')];
@@ -529,14 +531,16 @@ app.whenReady().then(async () => {
     const historical = ['single-fit', undefined, 'not-a-known-reason'].map((selectionReason, index) => ({
       role: 'toolResult', toolName: 'desktop_subagent', toolCallId: 'historic-' + index,
       content: [{ type: 'text', text: 'scout → offline/test\\nFixture' }],
-      details: { provider: 'offline', model: 'test', role: 'scout', selectionReason }
+      details: { provider: 'offline', model: 'test', role: 'scout', selectionReason, ...(index === 0 && { tokens: 2500, durationMs: 42000 }), ...(index === 1 && { tokens: 0 }) }
     }));
     emitTestEvent({ type: 'snapshot', state: { cwd: 'C:/layout-fixture/main', projects: [], sessionId: 'historical',
       sessionSaved: true, messages: historical, models: [], commands: [], busy: false } });
     const reasons = Array.from(document.querySelectorAll('.subagent-model-reason'));
     reasons[0].closest('details').open = true;
-    return [reasons.length, !reasons[0].hidden && reasons[0].textContent.includes('Einziges'), reasons[1].hidden, reasons[2].hidden];
-  `), [3, true, true, true], 'saved decisions are restored, without inventing a reason for old or unknown metadata');
+    const usages = Array.from(document.querySelectorAll('.subagent-usage'));
+    return [reasons.length, !reasons[0].hidden && reasons[0].textContent.includes('Einziges'), reasons[1].hidden, reasons[2].hidden,
+      !usages[0].hidden && usages[0].textContent.includes('42 s') && usages[0].textContent.includes('2.500'), usages[1].hidden, usages[2].hidden];
+  `), [3, true, true, true, true, true, true], 'saved decisions are restored, without inventing a reason for old or unknown metadata');
   await inPage(`$('settings-open').click(); $('templates-open').click();`);
   for (let attempt = 0; attempt < 100; attempt++) {
     if (await inPage(`return !$('template-new').disabled;`)) break;

@@ -1178,13 +1178,30 @@ const subagentSelectionLabels = new Map([
   ['catalog-hint', 'Für die einfache Aufgabe deutet der Katalogname auf eine kleinere Variante hin. Der Preis ist nicht bekannt.'],
   ['compatible', 'Das Modell passt zum Textauftrag und ist freigegeben.'],
 ]);
+const tokenCount = new Intl.NumberFormat('de-DE');
+function formatSubagentDuration(ms) {
+  if (!Number.isFinite(ms) || ms < 0) return '';
+  const seconds = Math.round(ms / 1000);
+  if (seconds < 60) return `${seconds} s`;
+  const minutes = Math.floor(seconds / 60), rest = seconds % 60;
+  return rest ? `${minutes} Min. ${rest} s` : `${minutes} Min.`;
+}
+function subagentDuration(agent) {
+  if (Number.isFinite(agent.durationMs)) return formatSubagentDuration(agent.durationMs);
+  if (activeSubagents.has(agent) && agent.startedAt) return formatSubagentDuration(Date.now() - agent.startedAt);
+  return '';
+}
 function renderSubagentCard(agent) {
   const active = activeSubagents.has(agent);
   const catalogName = models.find(model => model.provider === agent.provider && model.id === agent.modelId)?.name;
   const model = catalogName || agent.modelName || agent.modelId?.split('/').filter(Boolean).at(-1)
     || (active ? 'Modell noch offen' : 'Kein Modell ausgewählt');
   const state = subagentPhase.get(agent.phase);
-  const meta = `${model} · ${state}`;
+  const duration = subagentDuration(agent);
+  const meta = [model, state, duration].filter(Boolean).join(' · ');
+  const usage = [duration && `Laufzeit: ${duration}`, Number.isFinite(agent.tokens) && agent.tokens > 0 && `Gemeldete Tokens: ${tokenCount.format(agent.tokens)}`].filter(Boolean);
+  agent.usage.hidden = !usage.length;
+  agent.usage.textContent = usage.join(' · ');
   const caption = agent.caption || subagentRoleLabels.get(agent.role) || 'Teilaufgabe bearbeiten';
   agent.card.dataset.phase = agent.phase;
   agent.heading.textContent = `Subagent · ${agent.role}`;
@@ -1205,15 +1222,16 @@ function startSubagentCard(args, live) {
   const more = mk('details'), disclosure = mk('summary', '', 'Details');
   const assignment = mk('pre', '', typeof args?.task === 'string' ? args.task : 'Kein Auftragstext verfügbar.');
   const reason = mk('p', 'usage-note subagent-model-reason');
+  const usage = mk('p', 'usage-note subagent-usage');
   const activity = mk('p', 'usage-note'), result = mk('div');
   reason.hidden = true;
   result.append(mk('p', 'subagent-detail-label', 'Ergebnis'));
   const output = createToolOutput(result);
   result.hidden = true;
-  more.append(disclosure, reason, mk('p', 'subagent-detail-label', 'Auftrag'), assignment, activity, result);
+  more.append(disclosure, reason, usage, mk('p', 'subagent-detail-label', 'Auftrag'), assignment, activity, result);
   card.append(heading, meta, task, more);
-  const agent = { subagent: true, card, heading, meta, task, reason, activity, result, output, role: args?.role || 'Unbekannt',
-    caption: compactSubagentSummary(args?.summary), phase: live ? 'waiting' : 'recorded' };
+  const agent = { subagent: true, card, heading, meta, task, reason, usage, activity, result, output, role: args?.role || 'Unbekannt',
+    startedAt: live ? Date.now() : undefined, caption: compactSubagentSummary(args?.summary), phase: live ? 'waiting' : 'recorded' };
   if (live) {
     const listItem = mk('li'), button = mk('button', 'secondary');
     button.type = 'button';
@@ -1241,6 +1259,8 @@ function updateSubagentCard(agent, details, content, phase) {
     agent.provider = details.provider;
     agent.modelId = details.model;
     if (typeof details.modelName === 'string') agent.modelName = details.modelName;
+    if (Number.isFinite(details.tokens)) agent.tokens = details.tokens;
+    if (Number.isFinite(details.durationMs)) agent.durationMs = details.durationMs;
     const reason = subagentSelectionLabels.get(details.selectionReason);
     if (reason) {
       agent.reason.textContent = `Modellwahl: ${reason}`;
@@ -1268,6 +1288,7 @@ function finishSubagentCard(agent, phase) {
 function finishActiveSubagents(phase) {
   for (const agent of activeSubagents) finishSubagentCard(agent, phase);
 }
+setInterval(() => { for (const agent of activeSubagents) renderSubagentCard(agent); }, 1000);
 function showTool(id, name, args, live = busy) {
   if (tools.has(id)) return tools.get(id);
   if (name === 'desktop_subagent') {
