@@ -9,6 +9,7 @@ const extensionDir = app.isPackaged ? path.join(process.resourcesPath, 'pi-exten
 const unpackedApp = app.isPackaged ? path.join(process.resourcesPath, 'app.asar.unpacked') : __dirname;
 const { Rpc, managedPi } = require(path.join(extensionDir, 'rpc.cjs'));
 const { createRuntimeUpdates } = require('./main/updates.cjs');
+const { loadAgentTemplates, saveAgentTemplate, deleteAgentTemplate } = require('./main/agent-templates.cjs');
 const { assertProjectLocation, projectIdentityFor, ProjectMovedError, recentProjectPaths, startupProject, verifiedMove } = require('./main/project-identity.cjs');
 const { relocateProject } = require('./main/project-relocation.cjs');
 const { builtins, commandList, parseCommand, modelInfo, findModel } = require('./commands.cjs');
@@ -42,6 +43,7 @@ const json = (file, fallback) => {
   try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return fallback; }
 };
 const projectFile = () => path.join(app.getPath('userData'), 'projects.json');
+const agentTemplatesFile = () => path.join(app.getPath('userData'), 'agent-templates.json');
 const subagentPolicyFile = () => path.join(app.getPath('userData'), 'subagent-models.json');
 function projectArg(args) {
   const arg = args.find(arg => arg.startsWith('--project='));
@@ -102,6 +104,11 @@ function eventFrom(client, event) {
   }
   if (event.type === 'extension_ui_request' && event.method === 'notify' && event.message?.startsWith('pi-desktop:context:')) {
     const pending = client.contextQuery;
+    if (pending && event.message.startsWith(pending.marker)) pending.data = event.message.slice(pending.marker.length);
+    return;
+  }
+  if (event.type === 'extension_ui_request' && event.method === 'notify' && event.message?.startsWith('pi-desktop:template-models:')) {
+    const pending = client.templateQuery;
     if (pending && event.message.startsWith(pending.marker)) pending.data = event.message.slice(pending.marker.length);
     return;
   }
@@ -433,6 +440,23 @@ function idleChatClient() {
   if (!client) throw new Error('Bitte zuerst einen Chat öffnen.');
   return client;
 }
+async function availableTemplateModels() {
+  if (!backend) return [];
+  const client = idleChatClient();
+  if (!client.extensionCommands?.has('desktop-internal-template-models')) throw new Error('Pi kann die Modelloptionen für Vorlagen nicht melden.');
+  const nonce = randomUUID(), pending = { marker: `pi-desktop:template-models:${nonce}:` };
+  changing = true;
+  client.templateQuery = pending;
+  try {
+    await client.request('prompt', { message: `/desktop-internal-template-models ${nonce}` });
+    const catalog = JSON.parse(pending.data ?? 'null');
+    if (client !== backend || !Array.isArray(catalog)) throw new Error('Die Modelloptionen sind nicht verfügbar.');
+    return catalog.filter(item => typeof item?.provider === 'string' && typeof item.id === 'string' && Array.isArray(item.levels))
+      .map(({ provider, id, name, levels }) => ({ provider, id, name: typeof name === 'string' ? name : id,
+        levels: levels.filter(level => ['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'].includes(level)) }))
+      .filter(model => model.levels.length);
+  } finally { client.templateQuery = undefined; changing = false; }
+}
 function contextClient() {
   if (general) throw new Error('„Allgemein“ hat keine Projektdateien.');
   return idleChatClient();
@@ -546,6 +570,16 @@ function handlers() {
     if (typeof text !== 'string' || text.length > 2_000_000) throw new Error('Der Codeblock ist zu groß oder ungültig.');
     clipboard.writeText(text);
   });
+  handle('agent-templates-list', () => loadAgentTemplates(agentTemplatesFile()));
+  handle('agent-template-models', availableTemplateModels);
+  handle('agent-template-save', async draft => {
+    const file = agentTemplatesFile();
+    const saved = loadAgentTemplates(file).find(template => template.id === draft?.id);
+    const sameModel = saved && saved.provider === draft.provider && saved.modelId === draft.modelId && saved.thinkingLevel === draft.thinkingLevel;
+    const catalog = sameModel ? null : await availableTemplateModels();
+    return saveAgentTemplate(file, draft, catalog);
+  });
+  handle('agent-template-delete', id => deleteAgentTemplate(agentTemplatesFile(), id));
   handle('subagent-policy', () => normalizePolicy(json(subagentPolicyFile(), null)));
   handle('subagent-policy-save', value => {
     if (busy || changing || promptPending || stopping || quitting) throw new Error('Warte, bis Pi fertig ist, bevor du die Modellauswahl änderst.');

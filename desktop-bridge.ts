@@ -1,4 +1,4 @@
-import { Type } from '@earendil-works/pi-ai';
+import { Type, getSupportedThinkingLevels } from '@earendil-works/pi-ai';
 import { getAgentDir, type ExtensionAPI } from '@earendil-works/pi-coding-agent';
 import { usageHeaders, codexUsageEvent } from './usage-headers.cjs';
 import { registerDesktopSubagent } from './desktop-subagent.ts';
@@ -34,6 +34,15 @@ export default function (pi: ExtensionAPI) {
       if (ctx.mode !== 'rpc' || !/^[a-f0-9-]{36}$/.test(nonce)) return;
       const files = (ctx.getSystemPromptOptions().contextFiles ?? []).map(file => file.path);
       ctx.ui.notify(`pi-desktop:context:${nonce}:${JSON.stringify({ files, directory: getAgentDir() })}`);
+    },
+  });
+  pi.registerCommand('desktop-internal-template-models', {
+    handler: async (nonce, ctx) => {
+      if (ctx.mode !== 'rpc' || !/^[a-f0-9-]{36}$/.test(nonce)) return;
+      const models = ctx.modelRegistry.getAvailable().filter(model => model.api !== 'pi-virtual').map(model => ({
+        provider: model.provider, id: model.id, name: model.name, levels: getSupportedThinkingLevels(model),
+      }));
+      ctx.ui.notify(`pi-desktop:template-models:${nonce}:${JSON.stringify(models)}`);
     },
   });
   pi.registerCommand('desktop-internal-reload', {

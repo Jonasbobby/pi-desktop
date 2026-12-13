@@ -42,7 +42,7 @@ const footerPanels = [[activityPanel, activityToggle], [queueChoice, sendButton]
 const settingsDialog = $('settings-dialog');
 const settingsPanels = {
   appearance: $('appearance-panel'), providers: $('provider-panel'), models: $('models-panel'),
-  subagents: $('subagents-panel'), runtime: $('runtime-panel'),
+  templates: $('templates-panel'), subagents: $('subagents-panel'), runtime: $('runtime-panel'),
 };
 let activeSettingsPanel = 'appearance', panelBeforeProvider = 'appearance', providerOpenedWithinSettings = false;
 function settingsPanelActive(name) { return settingsDialog.open && activeSettingsPanel === name; }
@@ -1697,8 +1697,9 @@ function saveEditorContext() {
   return contextSaveTask;
 }
 $('context-save').onclick = saveEditorContext;
-function askContextExit() {
+function askContextExit(title = 'Ungespeicherte Anweisungen') {
   const dialog = $('context-exit');
+  $('context-exit-title').textContent = title;
   return new Promise(resolve => {
     const finish = choice => {
       dialog.onsubmit = dialog.oncancel = null;
@@ -1720,6 +1721,14 @@ async function finishContextExit() {
         if (!await saveEditorContext()) return;
       } else if (choice !== 'discard') return;
     }
+    const writing = templateView.pending();
+    if (writing && !await writing) return;
+    if (templateView.isDirty()) {
+      const choice = await askContextExit('Ungespeicherte Agentenvorlage');
+      if (choice === 'save') {
+        if (!await templateView.saveDraft()) return;
+      } else if (choice !== 'discard') return;
+    }
     contextExitAllowed = true;
     await api['close-window']();
   } catch (error) {
@@ -1728,7 +1737,8 @@ async function finishContextExit() {
   } finally { contextExitPending = false; }
 }
 window.addEventListener('beforeunload', event => {
-  if (contextExitAllowed || !contextSaveTask && !(contextDialog.open && contextDirty())) return;
+  const needsDecision = contextSaveTask || contextDialog.open && contextDirty() || templateView.pending() || templateView.isDirty();
+  if (contextExitAllowed || !needsDecision) return;
   event.preventDefault();
   event.returnValue = false;
   if (!contextExitPending) {
@@ -1865,8 +1875,9 @@ $('usage-open').onclick = () => {
 };
 $('usage-close').onclick = () => usageDialog.close();
 const providerPanel = settingsPanels.providers, visibilitySearch = $('models-search');
+const templateView = createAgentTemplatesPanel({ api, confirmAction, thinkingLabels });
 function settingsSwitchBlocked(panel) {
-  return subagentSaving || runtimeUpdateView.isInstalling()
+  return subagentSaving || templateView.pending() || runtimeUpdateView.isInstalling()
     || (activeSettingsPanel === 'providers' && providerBusy && panel !== 'providers');
 }
 function selectSettingsPanel(panel, { focus = false } = {}) {
@@ -1875,17 +1886,20 @@ function selectSettingsPanel(panel, { focus = false } = {}) {
   if (settingsSwitchBlocked(panel)) return false;
   if (panel === 'providers') panelBeforeProvider = activeSettingsPanel;
   if (activeSettingsPanel === 'providers' && !providerBusy) { providerPicker.close(); clearAuthPanel(); }
+  if (activeSettingsPanel === 'templates') templateView.closePicker();
   activeSettingsPanel = panel;
   for (const [name, node] of Object.entries(settingsPanels)) node.hidden = name !== panel;
   for (const button of settingsDialog.querySelectorAll('.settings-nav-button')) {
     if (button.dataset.settingsPanel === panel) button.setAttribute('aria-current', 'true');
     else button.removeAttribute('aria-current');
   }
+  if (panel === 'templates') templateView.open();
   if (focus) settingsPanels[panel].focus({ preventScroll: true });
   return true;
 }
 function openSettings(panel = activeSettingsPanel) {
   if (!settingsDialog.open) settingsDialog.showModal();
+  if (panel === 'templates' && panel === activeSettingsPanel) templateView.open();
   selectSettingsPanel(panel, { focus: true });
 }
 let pendingHiddenModels;
@@ -2162,18 +2176,20 @@ function closeProviderPanel() {
 $('settings-open').onclick = () => openSettings();
 $('settings-close').onclick = () => {
   if (providerBusy) closeProviderPanel();
-  else if (!subagentSaving && !runtimeUpdateView.isInstalling()) settingsDialog.close();
+  else if (!subagentSaving && !templateView.pending() && !runtimeUpdateView.isInstalling()) settingsDialog.close();
 };
 settingsDialog.oncancel = event => {
   if (providerBusy) { event.preventDefault(); closeProviderPanel(); }
-  else if (subagentSaving || runtimeUpdateView.isInstalling()) event.preventDefault();
+  else if (subagentSaving || templateView.pending() || runtimeUpdateView.isInstalling()) event.preventDefault();
 };
 settingsDialog.addEventListener('close', () => {
+  templateView.closePicker();
   providerPicker.close();
   if (!providerBusy) clearAuthPanel();
 });
 $('theme-open').onclick = () => selectSettingsPanel('appearance');
 $('provider-open').onclick = () => { providerOpenedWithinSettings = true; openProviderPanel(); };
+$('templates-open').onclick = () => openSettings('templates');
 $('model-connect').onclick = () => { providerOpenedWithinSettings = false; openProviderPanel(); };
 $('runtime-open').onclick = () => { runtimeUpdateView.renderSettings(); selectSettingsPanel('runtime'); };
 $('provider-close').onclick = closeProviderPanel;

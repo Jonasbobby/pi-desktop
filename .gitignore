@@ -9,4 +9,6 @@ models-store.json
 settings.json
 sessions/
 projects.json
+agent-templates.json
+.agent-templates-*.tmp
 *.log

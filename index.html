@@ -18,6 +18,7 @@
   <script defer src="artifact-chart.js"></script>
   <script defer src="artifact-preview.js"></script>
   <script defer src="renderer/chat-reference.js"></script>
+  <script defer src="renderer/agent-templates.js"></script>
   <script defer src="composer-drafts.js"></script>
   <script defer src="renderer/updates.js"></script>
   <script defer src="renderer/chat-position.js"></script>
@@ -183,6 +184,7 @@
           <button id="theme-open" class="secondary settings-nav-button" type="button" data-settings-panel="appearance" aria-controls="appearance-panel" aria-current="true"><span>Darstellung</span><span id="theme-current">Lila</span></button>
           <button id="provider-open" class="secondary settings-nav-button" type="button" data-settings-panel="providers" aria-controls="provider-panel"><span>Modellanbieter</span></button>
           <button id="models-open" class="secondary settings-nav-button" type="button" data-settings-panel="models" aria-controls="models-panel"><span>Modelle im Chat</span></button>
+          <button id="templates-open" class="secondary settings-nav-button" type="button" data-settings-panel="templates" aria-controls="templates-panel"><span>Agentenvorlagen</span></button>
           <button id="subagents-open" class="secondary settings-nav-button" type="button" data-settings-panel="subagents" aria-controls="subagents-panel"><span>Subagenten</span></button>
           <button id="runtime-open" class="secondary settings-nav-button" type="button" data-settings-panel="runtime" aria-controls="runtime-panel"><span>Pi-Laufzeit</span></button>
         </nav>
@@ -251,6 +253,29 @@
               <button id="models-cancel" class="secondary" type="button">Abbrechen</button>
               <button id="models-save" class="primary" type="button">Speichern</button>
             </div>
+          </section>
+          <section id="templates-panel" class="settings-panel" data-settings-panel="templates" aria-labelledby="templates-title" tabindex="-1" hidden>
+            <h3 id="templates-title" class="settings-panel-title">Agentenvorlagen</h3>
+            <p class="usage-note">Speichert Modell, Denkstufe und eine eigene Anweisung lokal. Die Auswahl im Hauptchat folgt separat. Subagenten bleiben unverändert.</p>
+            <div class="template-toolbar">
+              <select id="template-select" aria-label="Gespeicherte Agentenvorlage"></select>
+              <button id="template-new" type="button" class="secondary">Neue Vorlage</button>
+            </div>
+            <form id="template-form" class="template-form" hidden>
+              <label>Vorlagenname<input id="template-name" type="text" autocomplete="off" required maxlength="80"></label>
+              <div class="template-options">
+                <div class="template-model-field"><span>Modell</span><div id="template-model" class="picker"></div></div>
+                <label>Denkstufe<select id="template-thinking"></select></label>
+              </div>
+              <p id="template-model-status" class="usage-note" hidden></p>
+              <label>Eigene Anweisung (optional)<textarea id="template-instructions" rows="6" maxlength="20000" placeholder="Zum Beispiel: Erkläre Zusammenhänge zuerst an einem kurzen Beispiel."></textarea></label>
+              <div class="actions">
+                <button id="template-delete" type="button" class="danger">Löschen</button>
+                <button id="template-discard" type="button" class="secondary">Verwerfen</button>
+                <button id="template-save" type="submit" class="primary">Speichern</button>
+              </div>
+            </form>
+            <p id="templates-status" class="usage-note" role="status"></p>
           </section>
           <section id="subagents-panel" class="settings-panel" data-settings-panel="subagents" aria-labelledby="subagents-title" tabindex="-1" hidden>
             <h3 id="subagents-title" class="settings-panel-title">Subagenten</h3>

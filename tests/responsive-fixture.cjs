@@ -12,6 +12,7 @@ let onEvent, fixtureSessionId = state.sessionId, pendingPrompt, releaseRuntimeCh
 let runtimeReply = { status: 'error', current: '1.10.0' }, holdRuntimeCheck = false;
 const stops = [], prompts = [], replies = [], copiedCode = [], savedSubagentPolicies = [], removedProjects = [];
 let subagentPolicy = { mode: 'selected', allowed: [JSON.stringify(['offline', 'test'])] };
+let agentTemplates = [];
 const availableModels = [model, { ...model, provider: 'alternative' }, { ...model, id: 'second-test' }];
 contextBridge.exposeInMainWorld('pi', {
   init: async () => state,
@@ -29,6 +30,14 @@ contextBridge.exposeInMainWorld('pi', {
   providers: async () => [{ id: 'offline', name: 'Testanbieter', methods: [] }],
   'subagent-policy': async () => subagentPolicy,
   'subagent-policy-save': async policy => { subagentPolicy = policy; savedSubagentPolicies.push(policy); return policy; },
+  'agent-templates-list': async () => agentTemplates,
+  'agent-template-models': async () => [{ ...model, levels: ['off', 'high'] }, { ...model, provider: 'alternative', levels: ['off'] }],
+  'agent-template-save': async draft => {
+    const id = draft.id ?? 'fixture-template';
+    agentTemplates = [{ ...draft, id }];
+    return { id, templates: agentTemplates };
+  },
+  'agent-template-delete': async id => { agentTemplates = agentTemplates.filter(item => item.id !== id); return agentTemplates; },
   'project-remove': async project => { removedProjects.push(project); return state.projects.filter(item => item !== project); },
   'git-branch': async () => 'feature/demo',
   'set-model': async (provider, id) => ({

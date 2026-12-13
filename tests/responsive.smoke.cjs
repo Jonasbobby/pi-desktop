@@ -534,6 +534,35 @@ app.whenReady().then(async () => {
     reasons[0].closest('details').open = true;
     return [reasons.length, !reasons[0].hidden && reasons[0].textContent.includes('Einziges'), reasons[1].hidden, reasons[2].hidden];
   `), [3, true, true, true], 'saved decisions are restored, without inventing a reason for old or unknown metadata');
+  await inPage(`$('settings-open').click(); $('templates-open').click();`);
+  for (let attempt = 0; attempt < 100; attempt++) {
+    if (await inPage(`return !$('template-new').disabled;`)) break;
+    await new Promise(resolve => setTimeout(resolve, 20));
+    assert.ok(attempt < 99, 'agent templates did not load');
+  }
+  assert.deepEqual(await inPage(`
+    $('template-new').click();
+    $('template-model').querySelector('.picker-trigger').click();
+    const options = Array.from($('template-model').querySelectorAll('[role=option]'));
+    options.find(option => option.textContent.includes('offline/test')).click();
+    const firstLevels = Array.from($('template-thinking').options, option => option.value);
+    $('template-model').querySelector('.picker-trigger').click();
+    Array.from($('template-model').querySelectorAll('[role=option]')).find(option => option.textContent.includes('alternative/test')).click();
+    const secondLevels = Array.from($('template-thinking').options, option => option.value);
+    $('template-name').value = 'Testvorlage';
+    $('template-instructions').value = 'Kurze, eigene Testanweisung.';
+    $('template-name').dispatchEvent(new Event('input'));
+    $('template-save').click();
+    return [firstLevels, secondLevels];
+  `), [['off', 'high'], ['off']], 'same-named models show their own supported thinking levels');
+  for (let attempt = 0; attempt < 100; attempt++) {
+    if (await inPage(`return $('templates-status').textContent === 'Vorlage gespeichert.';`)) break;
+    await new Promise(resolve => setTimeout(resolve, 20));
+    assert.ok(attempt < 99, 'agent template did not save');
+  }
+  assert.deepEqual(await inPage(`return [$('template-select').value, $('template-model').textContent.includes('alternative'),
+    $('template-instructions').value, $('template-save').disabled];`),
+  ['fixture-template', true, 'Kurze, eigene Testanweisung.', true]);
   assert.deepEqual(pageErrors, []);
   console.log('Responsive layout, model availability, composer and settings smoke test passed');
   app.exit(0);
