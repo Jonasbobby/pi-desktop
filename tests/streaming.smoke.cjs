@@ -28,12 +28,13 @@ app.whenReady().then(async () => {
       window.fixtureSource = (window.fixtureSource || '') + text;
       emitTestEvent({ type: 'message_update', assistantMessageEvent: { type: 'text_delta', contentIndex: 0, delta: text } });
     };
-    const finish = () => emitTestEvent({ type: 'message_end', message: { role: 'assistant', timestamp: 1700100000000, content: window.fixtureSource } });
+    const finish = () => emitTestEvent({ type: 'message_end', message: { role: 'assistant', timestamp: 1700100000000,
+      provider: 'fixture-historical', model: 'first-model', content: window.fixtureSource } });
     const tool = id => transcript.querySelector('[data-chat-anchor="tool:' + id + '"]');
     const toolUpdate = (id, text) => emitTestEvent({ type: 'tool_execution_update', toolCallId: id,
       toolName: 'Fixture', partialResult: { content: [{ type: 'text', text }] } });
     ${script}
-  })()`, true);
+  })()`, true).catch(error => { throw new Error(`${error.message}\n${pageErrors.at(-1) || ''}\n${script.slice(0, 300)}`); });
   async function until(script, label) {
     for (let attempt = 0; attempt < 150; attempt++) {
       if (await run(script)) return;
@@ -52,6 +53,7 @@ app.whenReady().then(async () => {
     delta(paragraphs + '\\n\\nVerweis [Doku][manual].\\n\\n- [x] Fertig\\n- [ ] Offen\\n\\n| A | B |\\n|---|---|\\n| 1 | 2 |\\n\\nNoch offen');
   `);
   await until("return reply().textContent.includes('Noch offen');", 'initial stream was not rendered');
+  assert.equal(await run("return Boolean(transcript.lastElementChild.querySelector('.answer-action'));"), false, 'no actions on an unfinished response');
   await run(`
     window.fixtureFirstParagraph = reply().firstElementChild;
     window.fixtureBefore = { tokens: window.fixtureTokens, lexes: window.fixtureLexes };
@@ -105,6 +107,39 @@ app.whenReady().then(async () => {
     return [reply().innerHTML === canonical.innerHTML, reply().firstElementChild === window.fixtureParagraphAfterLink,
       reply().querySelectorAll('iframe').length];
   `), [true, true, 0], 'completed Markdown matches history and does not create preview frames on its own');
+  await run(`models.push({ id: 'second-test', provider: 'offline', name: 'Anderes Fixture-Modell' }); return switchModel(1);`);
+  assert.equal(await run('return currentModel?.id;'), 'second-test');
+  window.show();
+  window.focus();
+  await until('return document.hasFocus();', 'test window did not receive focus');
+  await run("transcript.lastElementChild.querySelector('.answer-head').focus();");
+  await until("return Boolean(transcript.lastElementChild.querySelector('.answer-more'));", 'keyboard focus did not reveal the answer actions');
+  webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Tab' });
+  webContents.sendInputEvent({ type: 'keyUp', keyCode: 'Tab' });
+  await until("return document.activeElement?.id === 'answer-copy';", 'Tab did not enter the revealed toolbar');
+  await run("transcript.lastElementChild.querySelector('.answer-more').click();");
+  assert.deepEqual(await run(`
+    const $ = id => document.getElementById(id);
+    return [$('answer-details').matches(':popover-open'), $('answer-details-model').textContent, $('answer-details-provider').textContent,
+      $('answer-details-time').dateTime, $('answer-details-time').textContent.includes('2023'), transcript.lastElementChild.querySelector('.answer-meta').textContent.includes('first-model')];
+  `), [true, 'first-model', 'fixture-historical', new Date(1700100000000).toISOString(), true, true]);
+  await run("document.getElementById('answer-details-close').click(); transcript.firstElementChild.querySelector('.answer-head').focus(); transcript.firstElementChild.querySelector('.answer-more').click();");
+  assert.deepEqual(await run(`return ['model', 'provider', 'time'].map(field => document.getElementById('answer-details-' + field).textContent);`),
+    ['Nicht verfügbar', 'Nicht verfügbar', 'Nicht verfügbar'], 'historic messages never borrow the active model or the present time');
+  await run("document.getElementById('answer-details-close').click(); document.activeElement.blur(); transcript.lastElementChild.dispatchEvent(new PointerEvent('pointerover', { bubbles: true }));");
+  assert.deepEqual(await run("return [transcript.querySelectorAll('.answer-toolbar').length, Boolean(transcript.lastElementChild.querySelector('.answer-toolbar'))];"),
+    [1, true], 'hover moves the only toolbar to the intended reply');
+  await run("transcript.lastElementChild.querySelector('.answer-head').focus(); transcript.lastElementChild.querySelector('.answer-copy').click();");
+  await until('return testCopiedAnswers().length === 1;', 'complete reply was not copied');
+  assert.deepEqual(await run(`
+    const text = testCopiedAnswers()[0];
+    return [text.startsWith('Absatz 0: fertiger Text.'), text.includes('Verweis Doku.'), text.includes('https://example.invalid'),
+      text.includes('const tail = 42;'), text.includes('<button>Test</button>'), text.includes('Vorschau öffnen'), testCopiedCode().length];
+  `), [true, true, false, true, true, false, 1], 'full-answer copy is plain text and separate from code copy');
+  assert.equal(await run(`
+    const source = ${JSON.stringify('**Absatz**\n\n1. Erster Punkt\n2. Zweiter Punkt\n\n```py\n  erster()\n\n  letzter()\n```\n\nAbschluss')};
+    return plainAnswerText(markdownFragment(md.parse(source)));
+  `), 'Absatz\n\n1. Erster Punkt\n2. Zweiter Punkt\n\n  erster()\n\n  letzter()\n\nAbschluss');
 
   await run(`
     emitTestEvent({ type: 'agent_start' });
@@ -123,6 +158,14 @@ app.whenReady().then(async () => {
   assert.equal(await run(`return tool('large').querySelector('pre').textContent.startsWith('Ausgabe B');`), true);
   await run(`tool('large').querySelector('.tool-output-details summary').click();`);
   await until("return tool('large').querySelector('pre').textContent.startsWith('Ausgabe C');", 'closed tool update was not deferred until reopened');
+  assert.equal(await run(`
+    const answer = [...transcript.querySelectorAll('article.assistant')].at(-1);
+    answer.querySelector('.answer-head').focus();
+    answer.querySelector('.answer-more').click();
+    return document.getElementById('answer-details').matches(':popover-open');
+  `), true);
+  await run("testDraftState('main', 'fixture-new-chat');");
+  assert.equal(await run("return document.getElementById('answer-details').matches(':popover-open');"), false, 'chat switch dismisses the old details');
   assert.deepEqual(pageErrors, []);
   console.log('Streaming smoke test passed: stable Markdown, coalesced updates, code, selection and deferred tool output');
   app.exit(0);

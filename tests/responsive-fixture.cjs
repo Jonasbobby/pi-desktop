@@ -10,7 +10,7 @@ const state = {
 };
 let onEvent, fixtureSessionId = state.sessionId, pendingPrompt, releaseRuntimeCheck, checks = 0, installs = 0;
 let runtimeReply = { status: 'error', current: '1.10.0' }, holdRuntimeCheck = false;
-const stops = [], prompts = [], replies = [], copiedCode = [], savedSubagentPolicies = [], removedProjects = [];
+const stops = [], prompts = [], replies = [], copiedCode = [], copiedAnswers = [], savedSubagentPolicies = [], removedProjects = [];
 let subagentPolicy = { mode: 'selected', allowed: [JSON.stringify(['offline', 'test'])] };
 let agentTemplates = [];
 let chatOrg = { chats: {}, groups: [] };
@@ -20,6 +20,7 @@ contextBridge.exposeInMainWorld('pi', {
   chats: async () => ({ chats, activeId: fixtureSessionId }),
   'window-icon': async () => {},
   'copy-code': async source => { copiedCode.push(source); },
+  'copy-answer': async text => { copiedAnswers.push(text); },
   'pi-update-check': async () => {
     checks++;
     if (holdRuntimeCheck) await new Promise(resolve => { releaseRuntimeCheck = resolve; });
@@ -77,6 +78,7 @@ contextBridge.exposeInMainWorld('testStops', () => stops.slice());
 contextBridge.exposeInMainWorld('testPrompts', () => prompts.slice());
 contextBridge.exposeInMainWorld('testReplies', () => replies.slice());
 contextBridge.exposeInMainWorld('testCopiedCode', () => copiedCode.slice());
+contextBridge.exposeInMainWorld('testCopiedAnswers', () => copiedAnswers.slice());
 contextBridge.exposeInMainWorld('testSubagentPolicies', () => savedSubagentPolicies.slice());
 contextBridge.exposeInMainWorld('testRemovedProjects', () => removedProjects.slice());
 contextBridge.exposeInMainWorld('testRuntime', {

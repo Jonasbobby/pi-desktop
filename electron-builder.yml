@@ -47,6 +47,7 @@ files:
   - renderer/chat-position.js
   - renderer/chat-scroll.js
   - renderer/search-jump.js
+  - renderer/answer-actions.js
   - renderer/markdown-stream.js
   - renderer/tool-output.js
   - renderer/theme-selection.js

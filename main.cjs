@@ -787,6 +787,10 @@ function handlers() {
     if (typeof text !== 'string' || text.length > 2_000_000) throw new Error('Der Codeblock ist zu groß oder ungültig.');
     clipboard.writeText(text);
   });
+  handle('copy-answer', text => {
+    if (typeof text !== 'string' || !text.trim() || text.length > 2_000_000) throw new Error('Die Antwort ist leer, zu groß oder ungültig.');
+    clipboard.writeText(text);
+  });
   handle('chat-org-get', projectId => {
     if (isTemporary() || projectId !== projectIdentity?.projectId) throw new Error('Das Projekt ist nicht mehr geöffnet.');
     return getChatOrganization(chatOrganizationFile(), projectId);

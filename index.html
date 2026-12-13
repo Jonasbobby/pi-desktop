@@ -27,6 +27,7 @@
   <script defer src="renderer/tool-output.js"></script>
   <script defer src="renderer/theme-selection.js"></script>
   <script defer src="renderer/search-jump.js"></script>
+  <script defer src="renderer/answer-actions.js"></script>
   <script defer src="renderer.js"></script>
 </head>
 <body>
@@ -60,6 +61,22 @@
     <div id="navigation-resize" class="navigation-resize" role="separator" tabindex="0" aria-label="Navigationsbreite ändern" aria-orientation="vertical" aria-valuemin="178" aria-valuemax="360" aria-valuenow="248" title="Breite ziehen"></div>
   </aside>
   <div id="context-menu" class="context-menu" role="menu" aria-label="Kontextmenü" hidden></div>
+  <div id="answer-feedback" class="visually-hidden" role="status"></div>
+  <div id="answer-toolbar" class="answer-toolbar" hidden>
+    <button id="answer-copy" class="secondary answer-action answer-copy" type="button" title="Antwort kopieren" aria-label="Antwort kopieren"><span class="code-copy-icon" aria-hidden="true"></span></button>
+    <button id="answer-more" class="secondary answer-action answer-more" type="button" title="Details zur Pi-Antwort" aria-label="Details zur Pi-Antwort" aria-controls="answer-details" aria-expanded="false">⋯</button>
+  </div>
+  <div id="answer-details" class="answer-details" popover aria-labelledby="answer-details-heading" role="region">
+    <div class="answer-details-head">
+      <strong id="answer-details-heading">Details zur Pi-Antwort</strong>
+      <button id="answer-details-close" class="secondary" type="button" aria-label="Antwortdetails schließen">×</button>
+    </div>
+    <dl>
+      <dt>Modell</dt><dd id="answer-details-model"></dd>
+      <dt>Anbieter</dt><dd id="answer-details-provider"></dd>
+      <dt>Zeitpunkt</dt><dd><time id="answer-details-time"></time></dd>
+    </dl>
+  </div>
   <main>
     <header class="top">
       <button id="navigation-toggle" class="secondary icon-button" type="button" aria-controls="navigation" aria-expanded="false" aria-label="Navigation einblenden" title="Navigation einblenden">

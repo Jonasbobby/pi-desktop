@@ -252,11 +252,113 @@ function openMarkdownLink(event, onError) {
 function add(node) { chat.append(node); $('empty').hidden = true; }
 function card(type, label) {
   const article = mk('article', type);
-  if (label) article.append(mk('div', 'label', label));
+  const heading = label && mk('div', type === 'assistant' ? 'label answer-head' : 'label', label);
+  if (heading) article.append(heading);
   const text = mk('div', 'text');
   article.append(text);
-  return { article, text };
+  return { article, text, heading };
 }
+const answerData = new WeakMap(), answerDetails = $('answer-details'), answerToolbar = $('answer-toolbar');
+const answerCopy = $('answer-copy'), answerMore = $('answer-more');
+let answerDetailsTrigger, activeAnswer, hoveredAnswer;
+function finishAnswerHeader(view, message, source) {
+  const { model, shortTime } = answerMetadata(message, { detailed: false });
+  const meta = [model, shortTime].filter(Boolean).join(' · ');
+  if (meta) view.heading.append(mk('span', 'answer-meta', meta));
+  view.heading.tabIndex = 0;
+  view.heading.setAttribute('role', 'group');
+  view.heading.setAttribute('aria-label', meta ? `Aktionen zur Pi-Antwort: ${meta}` : 'Aktionen zur Pi-Antwort');
+  answerData.set(view.article, { source, heading: view.heading,
+    message: { role: 'assistant', provider: message.provider, model: message.model, timestamp: message.timestamp } });
+  if (hoveredAnswer === view.article) refreshAnswerToolbar();
+}
+function paintCopyFeedback(record) {
+  if (record?.feedback) answerCopy.dataset.feedback = record.feedback;
+  else delete answerCopy.dataset.feedback;
+  answerCopy.title = record?.feedback === 'copied' ? 'Antwort kopiert' : record?.feedback === 'failed' ? 'Kopieren fehlgeschlagen' : 'Antwort kopieren';
+}
+function refreshAnswerToolbar() {
+  if (answerDetails.matches(':popover-open')) return;
+  const focus = document.activeElement;
+  const focusedAnswer = focus?.closest('.answer-head')?.parentElement;
+  const candidate = focusedAnswer && (focus.matches(':focus-visible') || !hoveredAnswer) ? focusedAnswer : hoveredAnswer;
+  const record = candidate?.isConnected && answerData.get(candidate);
+  const next = record ? candidate : undefined;
+  if (next === activeAnswer) return;
+  activeAnswer = next;
+  // Reuse two controls instead of laying out two buttons per history entry.
+  answerToolbar.hidden = !record;
+  if (record) { record.heading.append(answerToolbar); paintCopyFeedback(record); }
+  else answerToolbar.remove();
+}
+function hoverAnswer(node) {
+  const article = node instanceof Element && node.closest('article.assistant');
+  hoveredAnswer = article || undefined;
+  refreshAnswerToolbar();
+}
+chat.addEventListener('pointerover', event => hoverAnswer(event.target));
+chat.addEventListener('pointerout', event => hoverAnswer(event.relatedTarget));
+document.addEventListener('focusin', refreshAnswerToolbar);
+function closeAnswerDetails() {
+  if (answerDetails.matches(':popover-open')) answerDetails.hidePopover();
+}
+answerDetails.addEventListener('beforetoggle', event => {
+  if (event.newState !== 'closed') return;
+  answerDetailsTrigger?.setAttribute('aria-expanded', 'false');
+  answerDetailsTrigger = undefined;
+});
+answerDetails.addEventListener('toggle', event => { if (event.newState === 'closed') refreshAnswerToolbar(); });
+$('answer-details-close').onclick = closeAnswerDetails;
+scroll.addEventListener('scroll', closeAnswerDetails, { passive: true });
+window.addEventListener('resize', closeAnswerDetails);
+function openAnswerDetails(button, message) {
+  const wasOpen = answerDetailsTrigger === button;
+  closeAnswerDetails();
+  if (wasOpen) return;
+  const { model, provider, longTime, isoTime } = answerMetadata(message);
+  $('answer-details-model').textContent = model || 'Nicht verfügbar';
+  $('answer-details-provider').textContent = provider || 'Nicht verfügbar';
+  const time = $('answer-details-time');
+  time.textContent = longTime || 'Nicht verfügbar';
+  if (isoTime) time.dateTime = isoTime;
+  else time.removeAttribute('datetime');
+  answerDetails.showPopover({ source: button });
+  answerDetailsTrigger = button;
+  button.setAttribute('aria-expanded', 'true');
+  const anchor = button.getBoundingClientRect(), box = answerDetails.getBoundingClientRect();
+  answerDetails.style.left = `${Math.max(8, Math.min(anchor.right - box.width, innerWidth - box.width - 8))}px`;
+  const below = anchor.bottom + 5;
+  answerDetails.style.top = `${below + box.height <= innerHeight - 8 ? below : Math.max(8, anchor.top - box.height - 5)}px`;
+}
+async function copyAnswer(article, record) {
+  if (record.copying) return;
+  record.copying = true;
+  let copied = false;
+  try {
+    if (record.source.length > 2_000_000) throw new Error('Die Antwort ist zum Kopieren zu groß.');
+    const text = plainAnswerText(markdownFragment(md.parse(record.source)));
+    await api['copy-answer'](text);
+    copied = true;
+  } catch { /* The button and the status region report failures. */ }
+  finally { record.copying = false; }
+  if (!article.isConnected) return;
+  $('answer-feedback').textContent = copied ? 'Antwort kopiert' : 'Kopieren fehlgeschlagen';
+  record.feedback = copied ? 'copied' : 'failed';
+  if (activeAnswer === article) paintCopyFeedback(record);
+  clearTimeout(record.feedbackTimer);
+  record.feedbackTimer = setTimeout(() => {
+    record.feedback = undefined;
+    if (activeAnswer === article) paintCopyFeedback(record);
+  }, 1800);
+}
+answerCopy.onclick = () => {
+  const record = answerData.get(activeAnswer);
+  if (record) void copyAnswer(activeAnswer, record);
+};
+answerMore.onclick = () => {
+  const record = answerData.get(activeAnswer);
+  if (record) openAnswerDetails(answerMore, record.message);
+};
 function notice(text, error = false) {
   add(mk('article', error ? 'notice error' : 'notice', String(text)));
 }
@@ -416,6 +518,7 @@ document.addEventListener('pointerdown', event => {
   if (footerPanels.some(([panel, button]) => !panel.hidden && !panel.contains(event.target) && !button.contains(event.target))) setFooterPanel();
 });
 document.addEventListener('keydown', event => {
+  if (event.key === 'Escape' && answerDetails.matches(':popover-open')) return;
   if (event.key === 'Escape' && !workspace.hidden && !document.querySelector('dialog[open]')) {
     event.preventDefault();
     if (workspace.classList.contains('expanded')) setWorkspaceExpanded(false);
@@ -1093,7 +1196,9 @@ function collectChatFindRanges() {
   const query = chatFindInput.value.trim().toLowerCase(), ranges = [];
   if (!query) return ranges;
   const walker = document.createTreeWalker(chat, NodeFilter.SHOW_TEXT, {
-    acceptNode(node) { return node.nodeValue.toLowerCase().includes(query) ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_REJECT; },
+    acceptNode(node) {
+      return node.nodeValue.toLowerCase().includes(query) && !node.parentElement?.closest('.answer-head') ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_REJECT;
+    },
   });
   let node;
   while ((node = walker.nextNode()) && ranges.length < 500) {
@@ -1235,6 +1340,11 @@ function collapseActivity() {
   liveDetails.clear();
 }
 function resetChat() {
+  closeAnswerDetails();
+  activeAnswer = hoveredAnswer = undefined;
+  answerToolbar.hidden = true;
+  answerToolbar.remove();
+  $('answer-feedback').textContent = '';
   clearSearchJump();
   chatScroller.suspend();
   historySyntaxObserver.disconnect();
@@ -1565,6 +1675,7 @@ function showMessage(message, live = busy) {
       view.article.dataset.chatAnchor = messageAnchor(message, anchorOccurrences);
       if (view.markdown) view.markdown.update(text, true);
       else markdown(view.text, text, { codeBlocks: true, deferSyntax: Boolean(historyLoad) });
+      finishAnswerHeader(view, message, text);
       if (!view.article.isConnected) add(view.article);
     } else {
       view.markdown?.dispose();
