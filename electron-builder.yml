@@ -25,6 +25,7 @@ asarUnpack:
   - chat-sessions.cjs
   - chat-search-worker.cjs
   - chat-fulltext.cjs
+  - chat-entry-target.cjs
   - main/project-cwd.cjs
 npmRebuild: false
 directories:
@@ -45,6 +46,7 @@ files:
   - renderer/agent-templates.js
   - renderer/chat-position.js
   - renderer/chat-scroll.js
+  - renderer/search-jump.js
   - renderer/markdown-stream.js
   - renderer/tool-output.js
   - renderer/theme-selection.js
@@ -68,6 +70,7 @@ files:
   - chat-index.cjs
   - chat-search-worker.cjs
   - chat-fulltext.cjs
+  - chat-entry-target.cjs
   - '!node_modules/@highlightjs/cdn-assets/{es,languages,styles}/**'
 win:
   icon: pi.ico

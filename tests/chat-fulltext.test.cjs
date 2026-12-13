@@ -45,15 +45,21 @@ test('matches late visible messages, filters branches and hidden content, and ne
   const sourceBefore = fs.readFileSync(source, 'utf8');
   const result = await searchDesktopChats([a, b], ' late UNIQUE answer ');
   assert.deepEqual(result.hits.map(({ projectId, id }) => [projectId, id]), [[b.projectId, 'same-id'], [a.projectId, 'same-id']]);
-  assert.match(result.hits[1].preview, /Late Unique Answer/);
-  assert.ok(result.hits[1].preview.length <= 182);
+  const late = result.hits[1];
+  assert.equal(late.entryId, 'reply');
+  assert.equal(late.preview.slice(late.matchStart, late.matchStart + late.matchLength), 'Late Unique Answer');
+  assert.ok(late.preview.length <= 182);
   assert.equal(result.hits[1].name, a.titles['same-id']);
   for (const needle of ['abandoned branch marker', 'hidden summary marker', 'hidden tool marker', 'hidden thought marker', 'foreign project marker']) {
     assert.deepEqual((await searchDesktopChats([a, b], needle)).hits, [], needle);
   }
-  for (const needle of ['Local display title', 'Native title marker', 'Before compaction marker']) {
-    assert.equal((await searchDesktopChats([a, b], needle)).hits[0].id, 'same-id');
+  for (const needle of ['Local display title', 'Native title marker']) {
+    const hit = (await searchDesktopChats([a, b], needle)).hits[0];
+    assert.equal(hit.id, 'same-id');
+    assert.equal(hit.entryId, undefined);
+    assert.equal(hit.preview.slice(hit.matchStart, hit.matchStart + hit.matchLength), needle);
   }
+  assert.equal((await searchDesktopChats([a, b], 'Before compaction marker')).hits[0].entryId, 'active');
   assert.equal(fs.readFileSync(source, 'utf8'), sourceBefore);
   fs.unlinkSync(source);
   assert.deepEqual((await searchDesktopChats([a], 'late unique answer')).hits, []);

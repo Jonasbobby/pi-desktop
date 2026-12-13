@@ -26,6 +26,7 @@
   <script defer src="renderer/markdown-stream.js"></script>
   <script defer src="renderer/tool-output.js"></script>
   <script defer src="renderer/theme-selection.js"></script>
+  <script defer src="renderer/search-jump.js"></script>
   <script defer src="renderer.js"></script>
 </head>
 <body>
@@ -76,7 +77,8 @@
         <button id="chat-more" class="secondary icon-button" type="button" aria-haspopup="menu" aria-controls="context-menu" aria-label="Weitere Aktionen" title="Weitere Aktionen"><span aria-hidden="true">⋯</span></button>
       </div>
     </header>
-    <p id="temporary-notice" class="temporary-notice" hidden><strong>Wird lokal nicht gespeichert.</strong> Beim Verlassen verfallen Chat, Entwurf und Anhänge. Gesendete Inhalte unterliegen weiterhin den Datenrichtlinien des Modellanbieters.</p>
+    <p id="temporary-notice" class="chat-banner" hidden><strong>Wird lokal nicht gespeichert.</strong> Beim Verlassen verfallen Chat, Entwurf und Anhänge. Gesendete Inhalte unterliegen weiterhin den Datenrichtlinien des Modellanbieters.</p>
+    <p id="search-jump-status" class="chat-banner" role="status" hidden></p>
     <div id="chat-find-bar" class="chat-find" hidden>
       <label><span>Im Chat suchen</span> <input id="chat-find-input" type="search" placeholder="Text suchen …" autocomplete="off"></label>
       <output id="chat-find-count" role="status"></output>

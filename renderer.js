@@ -887,9 +887,14 @@ function scheduleChatSearch(keepHits = false) {
       searchList.replaceChildren(...hits.map(hit => {
         const button = mk('button', 'secondary chat-search-hit');
         button.type = 'button';
+        const excerpt = mk('span', '');
+        const start = hit.matchStart, end = start + hit.matchLength;
+        if (Number.isInteger(start) && start >= 0 && end > start && end <= hit.preview.length) {
+          excerpt.append(hit.preview.slice(0, start), mk('mark', '', hit.preview.slice(start, end)), hit.preview.slice(end));
+        } else excerpt.textContent = hit.preview;
         button.append(mk('span', 'chat-title', hit.name || 'Unbenannter Chat'),
-          mk('span', 'chat-preview', hit.projectLabel), mk('span', '', hit.preview));
-        button.onclick = () => runChange(() => api['chat-search-open'](hit.projectId, hit.id), true);
+          mk('span', 'chat-preview', hit.projectLabel), excerpt);
+        button.onclick = () => runChange(() => api['chat-search-open'](hit.projectId, hit.id, hit.entryId, query), true);
         return button;
       }));
       const count = hits.length === 1 ? '1 Chat gefunden.' : `${hits.length} Chats gefunden.`;
@@ -911,7 +916,7 @@ function openChatRename(item) {
   renameDialog.showModal();
   $('chat-name').select();
 }
-chatSearch.oninput = () => scheduleChatSearch();
+chatSearch.oninput = () => { clearSearchJump(); scheduleChatSearch(); };
 $('chat-rename-cancel').onclick = () => renameDialog.close();
 renameDialog.addEventListener('cancel', event => { if ($('chat-rename-save').disabled) event.preventDefault(); });
 async function withChatActions(action) {
@@ -1069,10 +1074,12 @@ async function refreshGitBranch() {
   } catch { /* No branch chip outside a repository or without Git. */ }
 }
 const chatFindBar = $('chat-find-bar'), chatFindInput = $('chat-find-input'), chatFindCount = $('chat-find-count');
-const chatFindHighlight = new Highlight(), chatFindCurrentHighlight = new Highlight();
+const chatFindHighlight = new Highlight(), chatFindCurrentHighlight = new Highlight(), searchJumpHighlight = new Highlight();
+let searchJumpView;
 try {
   CSS.highlights.set('chat-find', chatFindHighlight);
   CSS.highlights.set('chat-find-current', chatFindCurrentHighlight);
+  CSS.highlights.set('chat-search-jump', searchJumpHighlight);
 } catch { /* Search still counts matches without visual highlights. */ }
 let findRanges = [], findIndex = -1, findFrame;
 function clearChatFind() {
@@ -1107,6 +1114,40 @@ function scrollToFindRange(range) {
   if (rect.bottom < view.top || rect.top > view.bottom) {
     scroll.scrollTop += rect.top - view.top - view.height / 2 + rect.height / 2;
   }
+}
+function clearSearchJump() {
+  searchJumpView?.observer.disconnect();
+  searchJumpView?.article.classList.remove('search-jump-target');
+  searchJumpView = undefined;
+  searchJumpHighlight.clear();
+  $('search-jump-status').hidden = true;
+  $('search-jump-status').textContent = '';
+}
+function searchJumpHint(message) {
+  $('search-jump-status').textContent = message;
+  $('search-jump-status').hidden = false;
+}
+function jumpToSearchHit(jump, view) {
+  if (!jump) return;
+  if (!view?.article.isConnected) { searchJumpHint('Die Fundstelle ist in diesem Chatverlauf nicht mehr sichtbar.'); return; }
+  const { article, text } = view;
+  article.classList.add('search-jump-target');
+  const paint = () => {
+    searchJumpHighlight.clear();
+    const range = findSearchJumpRange(text, jump.query);
+    if (range) searchJumpHighlight.add(range);
+    return range;
+  };
+  const range = paint();
+  if (range) scrollToFindRange(range);
+  else {
+    searchJumpHint('Nachricht gefunden; der Suchtext lässt sich darin nicht markieren.');
+    scroll.scrollTop += article.getBoundingClientRect().top - scroll.getBoundingClientRect().top;
+  }
+  // Lazy syntax highlighting may replace text nodes. Repaint without restoring the jump.
+  const observer = new MutationObserver(paint);
+  observer.observe(text, { childList: true, subtree: true, characterData: true });
+  searchJumpView = { article, observer };
 }
 function applyChatFind(mode = 'keep') {
   if (historyLoad) return;
@@ -1194,6 +1235,7 @@ function collapseActivity() {
   liveDetails.clear();
 }
 function resetChat() {
+  clearSearchJump();
   chatScroller.suspend();
   historySyntaxObserver.disconnect();
   clearTimeout(syntaxTimer);
@@ -1220,6 +1262,10 @@ function endHistoryLoad() {
   return cancelled;
 }
 const yieldForHistory = () => globalThis.scheduler?.yield?.() ?? new Promise(resolve => setTimeout(resolve, 0));
+function renderSnapshotMessage(messages, index, load) {
+  const view = showMessage(messages[index], false);
+  if (index === load.searchIndex) load.searchView = view;
+}
 async function renderLargeHistory(messages, load) {
   // Don't lay out or search a growing partial transcript. The saved position is
   // restored only after the last batch, when the complete geometry is available.
@@ -1236,7 +1282,7 @@ async function renderLargeHistory(messages, load) {
     let next = 0;
     while (next < messages.length) {
       const deadline = performance.now() + 10;
-      do { showMessage(messages[next++], false); }
+      do { renderSnapshotMessage(messages, next++, load); }
       while (next < messages.length && performance.now() < deadline);
       if (next < messages.length) {
         await yieldForHistory();
@@ -1254,7 +1300,7 @@ async function apply(state) {
   const generation = state.chatGeneration;
   if (Number.isSafeInteger(generation) && generation <= latestGeneration && generation !== displayedGeneration) return false;
   projects = state.projects || projects;
-  let buffered;
+  let buffered, load;
   if (state.cwd) {
     const previousLoad = endHistoryLoad();
     buffered = previousLoad && previousLoad.generation === generation ? previousLoad.events : [];
@@ -1276,12 +1322,12 @@ async function apply(state) {
     renderModels();
     updateCommands();
     resetChat();
+    load = { generation, events: buffered, searchIndex: state.searchJump?.index };
     if (state.messages.length >= 160) {
-      const load = { generation, events: buffered };
       if (!await renderLargeHistory(state.messages, load) || historyLoad !== load) return false;
       endHistoryLoad();
       ready = true;
-    } else for (const message of state.messages) showMessage(message, false);
+    } else state.messages.forEach((_message, index) => renderSnapshotMessage(state.messages, index, load));
   }
   if (state.startupError) notice(state.startupError, true);
   displayPath();
@@ -1292,6 +1338,7 @@ async function apply(state) {
   if (state.cwd) {
     refreshGitBranch();
     chatPosition.open(state);
+    jumpToSearchHit(state.searchJump, load.searchView);
     chatScroller.activate();
     const matching = pendingTranscript.filter(event => event.chatGeneration === displayedGeneration);
     pendingTranscript = pendingTranscript.filter(event => event.chatGeneration > latestGeneration);
@@ -1525,6 +1572,7 @@ function showMessage(message, live = busy) {
     }
     if (message.errorMessage && message.stopReason !== 'aborted') notice(message.errorMessage, true);
     for (const block of content || []) if (block.type === 'toolCall') showTool(block.id, block.name, block.arguments, live);
+    return text ? view : undefined;
   } else if (role === 'user' || (role === 'custom' && message.display)) {
     const view = card('user', role === 'user' ? 'DU' : 'EXTENSION');
     view.article.dataset.chatAnchor = messageAnchor(message, anchorOccurrences);
@@ -1532,6 +1580,7 @@ function showMessage(message, live = busy) {
     view.text.textContent = textOf(content) || (images.length ? '' : '[Anhang]');
     if (images.length) { const strip = mk('div', 'attachments'); strip.append(...images); view.text.append(strip); }
     add(view.article);
+    return view;
   } else if (role === 'toolResult') {
     toolResult(message.toolCallId, message.toolName, content, message.isError, live, message.details);
   }
@@ -2992,6 +3041,7 @@ function receiveEvent(event) {
     }
     case 'snapshot': void apply(event.state).catch(error => notice(error.message, true)); return;
     case 'disconnected':
+      clearSearchJump();
       if (endHistoryLoad() || temporary) resetChat();
       if (temporary) selectChatDraft({}, true);
       chatPosition.leave();

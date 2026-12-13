@@ -20,6 +20,8 @@ const { providerRuntime, providerList, AuthFlow } = require('./provider-auth.cjs
 const { chatManager, normalizedChatName } = require('./chat-sessions.cjs');
 const { createChatIndex } = require('./chat-index.cjs');
 const { createChatSearch } = require('./chat-search-worker.cjs');
+const { chatMessageChecksum } = require('./chat-entry-target.cjs');
+const { chatMessageMatches } = require('./chat-fulltext.cjs');
 const { windowIconPixels } = require('./app-icon.cjs');
 const { normalizePolicy } = require(path.join(extensionDir, 'subagent-routing.cjs'));
 const bridge = path.join(extensionDir, 'desktop-bridge.ts');
@@ -186,7 +188,19 @@ function projectReference(identity) {
   const { projectId, legacyProjectPath } = identity;
   return { projectId, legacyProjectPath, ...(isTemporary(identity) && { temporary: true }) };
 }
-async function snapshot(client = backend, project = cwd, isGeneral = general, identity = projectIdentity) {
+async function locateSearchHit(client, messages, { entryId, query }) {
+  const unavailable = { index: null, query };
+  if (!entryId) return unavailable;
+  try {
+    const { entries, leafId } = await client.request('get_entries', {}, 15000);
+    const match = await chatIndex.locateEntry(managedPi(agentDir).packageDir, entries, leafId, entryId);
+    const message = match?.count === messages.length && messages[match.index];
+    // The RPC snapshot and the projection must agree at the native entry's exact position.
+    if (message && chatMessageMatches(message, query) && chatMessageChecksum(message) === match.checksum) return { index: match.index, query };
+  } catch { /* Older runtimes and changed branches can still open the chat. */ }
+  return unavailable;
+}
+async function snapshot(client = backend, project = cwd, isGeneral = general, identity = projectIdentity, search) {
   if (!client) throw new Error('Bitte zuerst ein Projekt öffnen.');
   const stateRequest = client.request('get_state');
   const [state, { messages }, models, { commands }, thinking] = await Promise.all([
@@ -197,13 +211,14 @@ async function snapshot(client = backend, project = cwd, isGeneral = general, id
   if (temporary && state.sessionFile) throw new Error('Pi hat keine temporäre Sitzung bestätigt.');
   const sessionSaved = Boolean(state.sessionFile && fs.existsSync(state.sessionFile));
   const availableCommands = commandList(commands.filter(command => !internal(command.name)));
-  return { cwd: project, general: isGeneral, ...projectReference(identity), messages, projects: projects.filter(item => item !== generalProject), sessionId: state.sessionId, sessionName: state.sessionName, sessionSaved, activeTemplate: publicActiveTemplate(client, state.sessionId), chatGeneration: client.chatGeneration, model: modelInfo(state.model), thinking, models, commands: temporary ? availableCommands.filter(command => !temporaryUnavailableCommands.has(command.name)) : availableCommands, busy };
+  const searchJump = search && await locateSearchHit(client, messages, search);
+  return { cwd: project, general: isGeneral, ...projectReference(identity), messages, ...(searchJump && { searchJump }), projects: projects.filter(item => item !== generalProject), sessionId: state.sessionId, sessionName: state.sessionName, sessionSaved, activeTemplate: publicActiveTemplate(client, state.sessionId), chatGeneration: client.chatGeneration, model: modelInfo(state.model), thinking, models, commands: temporary ? availableCommands.filter(command => !temporaryUnavailableCommands.has(command.name)) : availableCommands, busy };
 }
 function sessionDir(identity = projectIdentity) {
   if (isTemporary(identity)) throw new Error('Temporäre Chats haben keinen Sitzungsordner.');
   return path.join(app.getPath('userData'), 'sessions', identity.sessionKey);
 }
-async function openProject(directory, { reload = false, sessionFile, keepExisting = false, expectedProjectId, expectedChatId } = {}) {
+async function openProject(directory, { reload = false, sessionFile, keepExisting = false, expectedProjectId, expectedChatId, search } = {}) {
   if (changing || busy || promptPending || stopping || questions.size || quitting) throw new Error('Bitte zuerst die laufende Aktion beenden.');
   changing = true;
   try {
@@ -256,7 +271,7 @@ async function openProject(directory, { reload = false, sessionFile, keepExistin
     if (!keepExisting) backend = client;
     let state;
     try {
-      state = await snapshot(client, project, isGeneral, identity);
+      state = await snapshot(client, project, isGeneral, identity, search);
       if (expectedChatId && state.sessionId !== expectedChatId) throw new Error('Pi hat den gesuchten Chat nicht geöffnet.');
       assertProjectLocation(identity, projects);
       if (client.ended) throw new Error('Pi wurde beim Start beendet.');
@@ -300,27 +315,33 @@ function searchLocations() {
     return [{ identity, projectId: identity.projectId, project, label, directory: path.join(profile, 'sessions', identity.sessionKey) }];
   });
 }
-async function openChat(id) {
+async function openChat(id, search) {
   const client = idleProjectClient();
   if (isTemporary()) throw new Error('Öffne zuerst Allgemein oder das zugehörige Projekt.');
   let sessionFile;
   changing = true;
   try {
     const state = await client?.request('get_state');
-    if (state?.sessionId === id) return null;
+    if (state?.sessionId === id) return search ? await snapshot(client, cwd, general, projectIdentity, search) : null;
     sessionFile = await chatIndex.resolve(managedPi(agentDir).packageDir, cwd, sessionDir(), id);
     if (client) {
-      const { state: opened } = await switchTranscript(client, () => client.request('switch_session', { sessionPath: sessionFile }, 900000));
+      const { state: opened } = await switchTranscript(client, () => client.request('switch_session', { sessionPath: sessionFile }, 900000), search);
       return opened;
     }
   } finally { changing = false; }
-  return openProject(currentProject(), { reload: true, sessionFile });
+  return openProject(currentProject(), { reload: true, sessionFile, search });
 }
-async function openSearchHit(projectId, id) {
+async function openSearchHit(projectId, id, entryId, query) {
+  let search;
+  if (entryId !== undefined) {
+    if ((entryId !== null && (typeof entryId !== 'string' || !entryId || entryId.length > 128)) ||
+        typeof query !== 'string' || query.length > 120 || query.trim().length < 2) throw new Error('Die Fundstelle ist ungültig. Starte die Suche erneut.');
+    search = { entryId, query };
+  }
   if (changing || busy || promptPending || stopping || questions.size || quitting) throw new Error('Bitte zuerst die laufende Aktion beenden.');
   const source = searchLocations().find(location => location.projectId === projectId);
   if (!source) throw new Error('Das Projekt ist nicht mehr in der Liste.');
-  if (source.projectId === projectIdentity?.projectId && backend) return openChat(id);
+  if (source.projectId === projectIdentity?.projectId && backend) return openChat(id, search);
   let sessionFile;
   changing = true;
   try {
@@ -330,7 +351,7 @@ async function openSearchHit(projectId, id) {
     if (!current || current.directory !== source.directory || current.project !== source.project) throw new Error('Die Zuordnung hat sich geändert. Starte die Suche erneut.');
   } finally { changing = false; }
   const directory = source.projectId === generalProject ? generalProject : source.project;
-  return openProject(directory, { reload: true, sessionFile, expectedProjectId: projectId, expectedChatId: id });
+  return openProject(directory, { reload: true, sessionFile, expectedProjectId: projectId, expectedChatId: id, search });
 }
 async function relocateSelectedProject(identity, { manual = false, move, oldPathBlocked = false } = {}) {
   const userData = app.getPath('userData');
@@ -424,7 +445,7 @@ function activateTranscript(client, state) {
   client.activeTemplate = undefined;
   return { ...state, activeTemplate: null, chatGeneration: client.chatGeneration };
 }
-async function switchTranscript(client, action) {
+async function switchTranscript(client, action, search) {
   client.switchingTranscript = true;
   let switched = false;
   try {
@@ -432,7 +453,7 @@ async function switchTranscript(client, action) {
     const result = await action();
     if (result?.cancelled) return { result, state: null };
     switched = true;
-    const state = await snapshot(client);
+    const state = await snapshot(client, cwd, general, projectIdentity, search);
     if (client !== backend || client.ended) throw new Error('Der neue Chat ist nicht verfügbar.');
     checkActiveProject();
     return { result, state: activateTranscript(client, state) };
@@ -953,7 +974,7 @@ function handlers() {
       throw error;
     }
   });
-  handle('chat-open', openChat);
+  handle('chat-open', id => openChat(id));
   handle('chat-search', async query => {
     if (typeof query !== 'string' || query.length > 120 || query.trim().length < 2) throw new Error('Gib zwischen 2 und 120 Zeichen ein.');
     const locations = searchLocations();

@@ -1,13 +1,22 @@
 const { readdir } = require('node:fs/promises');
+const { join } = require('node:path');
+const { pathToFileURL } = require('node:url');
 const { Worker, parentPort, isMainThread } = require('node:worker_threads');
 const { chatManager, listDesktopChats, resolveDesktopChat } = require('./chat-sessions.cjs');
+const { locateChatEntry } = require('./chat-entry-target.cjs');
 
 // Importing the managed Pi SDK and parsing session journals must not run on
 // Electron's main thread, especially on the first launch with a cold disk cache.
 if (!isMainThread) {
   let runtime, manager;
-  parentPort.on('message', async ({ request, action, packageDir, project, directory, id, name }) => {
+  parentPort.on('message', async ({ request, action, packageDir, project, directory, id, name, entries, leafId, entryId }) => {
     try {
+      if (action === 'locateEntry') {
+        const { buildSessionProjection } = await import(pathToFileURL(join(packageDir, 'dist', 'index.js')).href);
+        const value = locateChatEntry(buildSessionProjection, entries, leafId, entryId);
+        parentPort.postMessage({ request, value });
+        return;
+      }
       if (runtime !== packageDir || !manager) {
         runtime = packageDir;
         manager = chatManager(packageDir);
@@ -36,7 +45,7 @@ function createChatIndex(entry = __filename) {
     for (const { reject } of pending.values()) reject(error);
     pending.clear();
   }
-  function send(action, packageDir, project, directory, id, name) {
+  function send(action, packageDir, payload) {
     if (closed) return Promise.reject(new Error('Chatliste geschlossen.'));
     if (!worker) {
       const current = worker = new Worker(entry);
@@ -55,7 +64,7 @@ function createChatIndex(entry = __filename) {
     return new Promise((resolve, reject) => {
       current.ref();
       pending.set(request, { resolve, reject });
-      try { current.postMessage({ request, action, packageDir, project, directory, id, name }); }
+      try { current.postMessage({ request, action, packageDir, ...payload }); }
       catch (error) { fail(current, error); void current.terminate(); }
     });
   }
@@ -66,10 +75,11 @@ function createChatIndex(entry = __filename) {
         throw error;
       });
       if (!names.some(name => name.endsWith('.jsonl'))) return [];
-      return send('list', packageDir, project, directory);
+      return send('list', packageDir, { project, directory });
     },
-    resolve: (packageDir, project, directory, id) => send('resolve', packageDir, project, directory, id),
-    rename: (packageDir, project, directory, id, name) => send('rename', packageDir, project, directory, id, name),
+    resolve: (packageDir, project, directory, id) => send('resolve', packageDir, { project, directory, id }),
+    rename: (packageDir, project, directory, id, name) => send('rename', packageDir, { project, directory, id, name }),
+    locateEntry: (packageDir, entries, leafId, entryId) => send('locateEntry', packageDir, { entries, leafId, entryId }),
     close() {
       closed = true;
       const current = worker;

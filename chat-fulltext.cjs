@@ -44,6 +44,15 @@ function messageText(content) {
   return parts.join(' ');
 }
 
+function phrasePattern(text) {
+  return new RegExp(compact(text).replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'iu');
+}
+
+function chatMessageMatches(message, query) {
+  return (message?.role === 'assistant' || message?.role === 'user') &&
+    phrasePattern(query).test(compact(messageText(message.content)));
+}
+
 function matchingPreview(text, pattern) {
   const normalized = compact(text);
   const match = pattern.exec(normalized);
@@ -51,7 +60,13 @@ function matchingPreview(text, pattern) {
   const before = Math.min(60, Math.max(0, PREVIEW_LENGTH - match[0].length));
   const start = Math.max(0, match.index - before);
   const end = start + PREVIEW_LENGTH;
-  return `${start ? '…' : ''}${normalized.slice(start, end).trim()}${end < normalized.length ? '…' : ''}`;
+  const excerpt = normalized.slice(start, end);
+  const leading = excerpt.length - excerpt.trimStart().length;
+  return {
+    preview: `${start ? '…' : ''}${excerpt.trim()}${end < normalized.length ? '…' : ''}`,
+    matchStart: match.index - start - leading + Number(start > 0),
+    matchLength: match[0].length,
+  };
 }
 
 function matchJournal({ text, mtime }, { projectId, project, titles }, pattern) {
@@ -94,17 +109,21 @@ function matchJournal({ text, mtime }, { projectId, project, titles }, pattern) 
   const { id } = header;
   const local = titles && Object.hasOwn(titles, id) ? titles[id] : undefined;
   const localTitle = typeof local === 'string' ? local.trim() : '';
-  let preview, updated = 0;
+  let excerpt, entryId, updated = 0;
   for (let key = leaf; key !== null;) {
     const entry = entries.get(key);
     if (Number.isFinite(entry.updated)) updated = Math.max(updated, entry.updated);
-    if (!preview && entry.body) preview = matchingPreview(entry.body, pattern);
+    if (!excerpt && entry.body) {
+      excerpt = matchingPreview(entry.body, pattern);
+      if (excerpt) entryId = typeof key === 'string' ? key : null;
+    }
     key = entry.parent;
   }
-  preview ??= matchingPreview(localTitle, pattern) ?? matchingPreview(journalTitle, pattern);
-  if (!preview) return;
+  excerpt ??= matchingPreview(localTitle, pattern) ?? matchingPreview(journalTitle, pattern);
+  if (!excerpt) return;
   const created = Date.parse(header.timestamp);
-  return { projectId, id, name: (localTitle || journalTitle).slice(0, 200), preview, updated: updated || (Number.isFinite(created) ? created : mtime) };
+  return { projectId, id, name: (localTitle || journalTitle).slice(0, 200), ...excerpt,
+    ...(entryId !== undefined && { entryId }), updated: updated || (Number.isFinite(created) ? created : mtime) };
 }
 
 async function searchDesktopChats(locations, query, { signal } = {}) {
@@ -113,7 +132,7 @@ async function searchDesktopChats(locations, query, { signal } = {}) {
   const hits = [];
   let partial = false, capped = false;
   if (!needle) return { hits, partial, capped };
-  const pattern = new RegExp(needle.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'iu');
+  const pattern = phrasePattern(needle);
 
   // No SDK import is needed: the public parser skips malformed lines, and
   // SessionManager.open can repair journals. This scan must detect damage without writes.
@@ -164,4 +183,4 @@ async function searchDesktopChats(locations, query, { signal } = {}) {
   return { hits, partial, capped };
 }
 
-module.exports = { searchDesktopChats };
+module.exports = { searchDesktopChats, chatMessageMatches };
