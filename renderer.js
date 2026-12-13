@@ -447,6 +447,8 @@ function sync() {
   chatSearch.disabled = temporary || !ready;
   $('chat-more').hidden = temporary;
   $('new').disabled = !ready || unavailable;
+  $('temporary-open').disabled = unavailable;
+  $('temporary-open').setAttribute('aria-current', String(temporary && ready));
   $('context-open').hidden = false;
   $('context-open').disabled = !ready || (!general && !activeChat) || unavailable;
   $('provider-open').disabled = unavailable;
@@ -622,17 +624,6 @@ function workspaceSection(key, title, subtitle, isActive) {
   };
   return section;
 }
-function temporaryWorkspace() {
-  const row = mk('div', 'project-row');
-  const open = mk('button', 'project project-open-button');
-  open.id = 'temporary-open';
-  open.type = 'button';
-  if (temporary && ready) open.setAttribute('aria-current', 'true');
-  open.append(mk('span', 'project-name', 'Temporär'), mk('span', 'project-subtitle', 'Ohne Chatverlauf'));
-  open.onclick = () => runChange(() => api.temporary(), true);
-  row.append(open);
-  return row;
-}
 function listProjects() {
   const activeKey = activeWorkspaceKey();
   if (activeKey && activeKey !== lastActiveWorkspace) {
@@ -643,7 +634,6 @@ function listProjects() {
   const nav = $('projects');
   nav.replaceChildren(
     workspaceSection('general', 'Allgemein', 'Ohne Projektordner', activeKey === 'general' && ready),
-    temporaryWorkspace(),
     ...projects.map(project => workspaceSection(project, nameOf(project), '', activeKey === project && ready)),
   );
   sync();
@@ -1013,8 +1003,7 @@ function displayPath() {
   const projectLabel = temporary ? 'Temporär' : general ? 'Allgemein' : cwd ? nameOf(cwd) : 'Arbeitsbereich';
   const activeTitle = !temporary && activeChat && (chatOrgFor(activeChat).title || activeChatName);
   $('temporary-notice').hidden = !temporary;
-  const newLabel = temporary ? 'Neuer temporärer Chat' : 'Neuer Chat';
-  $('new').textContent = `＋ ${newLabel}`;
+  const newLabel = temporary ? 'Neuer Chat (temporär)' : 'Neuer Chat';
   $('new').title = newLabel;
   $('new').setAttribute('aria-label', newLabel);
   $('title').textContent = activeTitle ? `${projectLabel} / ${activeTitle}` : projectLabel;
@@ -1669,6 +1658,7 @@ function clearQuestionCards() {
 ask.addEventListener('cancel', event => { event.preventDefault(); finishQuestion(null); });
 $('open').onclick = () => runChange(() => api.choose(), true);
 $('new').onclick = () => runChange(() => api.new(), true);
+$('temporary-open').onclick = () => runChange(() => api.temporary(), true);
 async function stopRequest(mode) {
   if (!busy || stopping) return;
   setFooterPanel(undefined, draft.disabled ? scroll : draft);

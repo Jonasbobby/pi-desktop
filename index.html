@@ -32,7 +32,12 @@
   <span id="icon-palette" hidden></span>
   <aside id="navigation" class="sidebar" aria-label="Projekte und Chats" tabindex="-1" hidden>
     <div class="brand"><div class="logo" aria-hidden="true">π</div><div>Pi Desktop <small>CODE-ASSISTENT</small></div></div>
-    <button id="new" class="project-open nav-primary" type="button" aria-label="Neuer Chat" title="Neuer Chat" disabled>＋ Neuer Chat</button>
+    <div class="nav-chat-actions">
+      <button id="new" class="project-open nav-primary" type="button" aria-label="Neuer Chat" title="Neuer Chat" disabled>＋ Neuer Chat</button>
+      <button id="temporary-open" class="secondary icon-button" type="button" aria-label="Temporären Chat öffnen" title="Temporären Chat öffnen (ohne lokalen Verlauf)" disabled>
+        <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 11h18M6 11l1.5-6a1.5 1.5 0 0 1 2-1L12 5l2.5-1a1.5 1.5 0 0 1 2 1l1.5 6M10.5 16.5h3"/><circle cx="7.5" cy="16.5" r="3"/><circle cx="16.5" cy="16.5" r="3"/></svg>
+      </button>
+    </div>
     <input id="chat-search" type="search" aria-label="Chats im aktuellen Projekt nach Titel oder Vorschau suchen" placeholder="Chats suchen …" autocomplete="off" disabled>
     <button id="open" class="secondary nav-action" type="button">＋ Projekt öffnen</button>
     <button id="context-open" class="instructions-button" type="button" aria-haspopup="dialog" title="Projektanweisungen (AGENTS.md)" disabled>

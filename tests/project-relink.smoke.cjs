@@ -72,7 +72,7 @@ async function verify() {
     const detail = await run("return $('ask-message').textContent;");
     assert.ok(detail.includes(from) && detail.includes(to) && detail.includes('Arbeitsverzeichnis'));
   };
-  await until('Allgemein and inactive project did not load', () => run("return $('title').textContent === 'Allgemein' && !document.querySelector('.project-open-button')?.disabled && document.querySelectorAll('.project-open-button:not(#temporary-open)').length === 2;"));
+  await until('Allgemein and inactive project did not load', () => run("return $('title').textContent === 'Allgemein' && !document.querySelector('.project-open-button')?.disabled && document.querySelectorAll('.project-open-button').length === 2;"));
   await selectFolder();
   await ask('Abbrechen');
   await until('Cancellation did not unlock the project menu', () => run("return !$('ask').open && [...document.querySelectorAll('.project-open-button')].every(b => !b.disabled);"));

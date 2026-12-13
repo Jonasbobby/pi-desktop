@@ -92,7 +92,22 @@ if (!process.versions.electron) {
       ${script}
     })()`, true);
     const workspace = label => until(`${label} did not become ready`, () => run(`return $('title').textContent === '${label}' && !$('new').disabled;`));
-    const openTemporary = async () => { await run("$('temporary-open').click();"); await workspace('Temporär'); };
+    const openTemporary = async (keyboard = false) => {
+      if (keyboard) {
+        window.focus();
+        await run("if ($('navigation').hidden) $('navigation-toggle').click(); $('new').focus();");
+        const press = keyCode => {
+          window.webContents.sendInputEvent({ type: 'keyDown', keyCode });
+          if (keyCode === 'Enter') window.webContents.sendInputEvent({ type: 'char', keyCode: '\r' });
+          window.webContents.sendInputEvent({ type: 'keyUp', keyCode });
+        };
+        press('Tab');
+        await until('Tab did not focus the temporary chat button', () => run("return document.activeElement === $('temporary-open');"));
+        press('Enter');
+      } else await run("$('temporary-open').click();");
+      await workspace('Temporär');
+      assert.equal(await run("return $('temporary-open').getAttribute('aria-current');"), 'true');
+    };
     const send = async text => {
       await run(`input(${JSON.stringify(text)}); if ($('send').disabled) throw new Error('Fixture model not ready'); $('send').click();`);
       await until('Chat did not settle with a model reply', () => run(`return $('chat').textContent.includes('Fixture reply ${text}') && !$('new').disabled;`));
@@ -104,7 +119,7 @@ if (!process.versions.electron) {
     if (phase === 'write') {
       await send(normalText);
       await run(`input('${normalDraft}');`);
-      await openTemporary();
+      await openTemporary(true);
       assert.deepEqual(await clean(), [0, '', 0]);
       assert.deepEqual(await run("return [!$('temporary-notice').hidden, $('chat-search').hidden, $('chat-more').hidden, (await window.pi.chats()).chats.length];"), [true, true, true, 0]);
       const submittedBefore = requests;

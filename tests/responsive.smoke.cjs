@@ -222,6 +222,11 @@ app.whenReady().then(async () => {
   assert.equal(navigationOpen.chat, chat, 'narrow navigation must not resize the chat');
   assert.ok(navigationOpen.chatList >= 100, 'navigation has room for multiple chats');
   assert.deepEqual(await inPage(`
+    const next = $('new').getBoundingClientRect(), icon = $('temporary-open').getBoundingClientRect();
+    return [icon.width === 34, next.right < icon.left, next.top === icon.top, next.height === icon.height,
+      $('temporary-open').disabled, !$('projects').contains($('temporary-open'))];
+  `), [true, true, true, true, true, true], 'temporary chat stays alongside New Chat in narrow navigation');
+  assert.deepEqual(await inPage(`
     escape('navigation');
     return [$('navigation').hidden, document.activeElement.id];
   `), [true, 'navigation-toggle']);
