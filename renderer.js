@@ -1140,6 +1140,16 @@ function syncActivity() {
   }
   activityToggle.hidden = !labels.length;
 }
+const subagentSelectionLabels = new Map([
+  ['single-fit', 'Einziges verfügbares, freigegebenes Modell, das zur Aufgabe passt.'],
+  ['reasoning', 'Für die komplexe Aufgabe wurde ein Modell mit Denkfunktion bevorzugt.'],
+  ['current-model', 'Für die komplexe Aufgabe wurde das passende, freigegebene Hauptmodell bevorzugt.'],
+  ['estimated-price', 'Niedrigste Schätzung unter den passenden Modellen mit bekannten Katalogpreisen. Das ist keine Abrechnung.'],
+  ['known-price', 'Für dieses passende Modell liegt ein Katalogpreis vor. Unbekannte Preise gelten nicht als kostenlos.'],
+  ['low-effort', 'Für die einfache Aufgabe wurde ein Modell ohne separate Denkfunktion bevorzugt. Der Preis ist nicht bekannt.'],
+  ['catalog-hint', 'Für die einfache Aufgabe deutet der Katalogname auf eine kleinere Variante hin. Der Preis ist nicht bekannt.'],
+  ['compatible', 'Das Modell passt zum Textauftrag und ist freigegeben.'],
+]);
 function renderSubagentCard(agent) {
   const active = activeSubagents.has(agent);
   const catalogName = models.find(model => model.provider === agent.provider && model.id === agent.modelId)?.name;
@@ -1166,13 +1176,15 @@ function startSubagentCard(args, live) {
   const heading = mk('h3', 'subagent-title'), meta = mk('span', 'subagent-meta'), task = mk('p', 'subagent-task');
   const more = mk('details'), disclosure = mk('summary', '', 'Details');
   const assignment = mk('pre', '', typeof args?.task === 'string' ? args.task : 'Kein Auftragstext verfügbar.');
+  const reason = mk('p', 'usage-note subagent-model-reason');
   const activity = mk('p', 'usage-note'), result = mk('div');
+  reason.hidden = true;
   result.append(mk('p', 'subagent-detail-label', 'Ergebnis'));
   const output = createToolOutput(result);
   result.hidden = true;
-  more.append(disclosure, mk('p', 'subagent-detail-label', 'Auftrag'), assignment, activity, result);
+  more.append(disclosure, reason, mk('p', 'subagent-detail-label', 'Auftrag'), assignment, activity, result);
   card.append(heading, meta, task, more);
-  const agent = { subagent: true, card, heading, meta, task, activity, result, output, role: args?.role || 'Unbekannt',
+  const agent = { subagent: true, card, heading, meta, task, reason, activity, result, output, role: args?.role || 'Unbekannt',
     caption: compactSubagentSummary(args?.summary), phase: live ? 'waiting' : 'recorded' };
   if (live) {
     const listItem = mk('li'), button = mk('button', 'secondary');
@@ -1201,6 +1213,11 @@ function updateSubagentCard(agent, details, content, phase) {
     agent.provider = details.provider;
     agent.modelId = details.model;
     if (typeof details.modelName === 'string') agent.modelName = details.modelName;
+    const reason = subagentSelectionLabels.get(details.selectionReason);
+    if (reason) {
+      agent.reason.textContent = `Modellwahl: ${reason}`;
+      agent.reason.hidden = false;
+    }
   }
   // Earlier Desktop versions recorded the chosen model in the tool's first output line.
   if (!agent.modelId) {

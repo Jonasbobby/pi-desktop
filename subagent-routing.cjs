@@ -43,11 +43,15 @@ function routeSubagent(models, current, policy, task) {
   let candidates = models.filter(model => (policy.mode === 'all' || (policy.mode === 'selected'
     ? allowed.has(modelKey(model)) : model.provider === current.provider)) && fitsTask(model, work));
   if (!candidates.length) return undefined;
+  if (candidates.length === 1) return { model: candidates[0], reason: 'single-fit' };
+  let reasoningPreferred = false;
   if (complex) {
     const reasoning = candidates.filter(model => model.reasoning === true);
+    if (reasoning.length === 1) return { model: reasoning[0], reason: 'reasoning' };
+    reasoningPreferred = reasoning.length > 0 && reasoning.length < candidates.length;
     if (reasoning.length) candidates = reasoning;
     const active = candidates.find(model => modelKey(model) === currentKey);
-    if (active) return active;
+    if (active) return { model: active, reason: 'current-model' };
   }
 
   const noReasoning = model => model.reasoning === false;
@@ -58,13 +62,21 @@ function routeSubagent(models, current, policy, task) {
   const nameHint = (a, b) => (complex ? -1 : 1) * (Number(compact(b)) - Number(compact(a)));
   const withCost = candidates.map(model => ({ model, price: estimatedPrice(model, work) }));
   const priced = withCost.filter(item => item.price !== undefined).sort((a, b) => a.price - b.price ||
-    (complex ? 0 : effort(a.model, b.model)) || preferCurrent(a.model, b.model) || nameHint(a.model, b.model) || keyOrder(a.model, b.model))[0]?.model;
+    (complex ? 0 : effort(a.model, b.model)) || preferCurrent(a.model, b.model) || nameHint(a.model, b.model) || keyOrder(a.model, b.model));
+  const best = priced[0];
   const unpriced = withCost.filter(item => item.price === undefined).map(item => item.model).sort((a, b) =>
     (complex ? 0 : effort(a, b)) || nameHint(a, b) || preferCurrent(a, b) || keyOrder(a, b))[0];
-  // An unknown price does not cancel the comparison between known prices. Only
-  // prefer an unpriced model here if there is a concrete simple-task advantage.
-  if (!complex && unpriced && noReasoning(unpriced) && (!priced || !noReasoning(priced))) return unpriced;
-  return priced ?? unpriced;
+  // Unknown prices don't cancel the comparison of known prices. For simple
+  // work an unpriced model can still win on a concrete model characteristic.
+  if (!complex && unpriced && noReasoning(unpriced) && (!best || !noReasoning(best.model)) && candidates.some(model => !noReasoning(model))) {
+    return { model: unpriced, reason: 'low-effort' };
+  }
+  if (best) return { model: best.model, reason: priced.some(item => item.price > best.price) ? 'estimated-price'
+    : unpriced ? 'known-price' : reasoningPreferred ? 'reasoning' : 'compatible' };
+  if (!complex && compact(unpriced) && candidates.some(model => noReasoning(model) === noReasoning(unpriced) && !compact(model))) {
+    return { model: unpriced, reason: 'catalog-hint' };
+  }
+  return { model: unpriced, reason: reasoningPreferred ? 'reasoning' : 'compatible' };
 }
 
 function subagentThinkingLevel(levels, parentLevel, complexity) {

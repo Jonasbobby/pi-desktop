@@ -47,9 +47,10 @@ export function registerDesktopSubagent(pi: ExtensionAPI) {
     }),
     async execute(_id, args, signal, onUpdate, ctx) {
       let selectedModel: { provider: string; id: string; name?: string } | undefined;
+      let selectionReason: string | undefined;
       const answer = (text: string, failed = false, phase = signal?.aborted ? 'aborted' : failed ? 'failed' : 'done', tool?: string) => ({
         content: [{ type: 'text' as const, text }],
-        details: { role: args.role, provider: selectedModel?.provider, model: selectedModel?.id, modelName: selectedModel?.name, phase, tool, failed },
+        details: { role: args.role, provider: selectedModel?.provider, model: selectedModel?.id, modelName: selectedModel?.name, selectionReason, phase, tool, failed },
       });
       if (ctx.mode !== 'rpc') return answer('Subagent-Routing ist nur in Pi Desktop verfügbar.', true);
       if (signal?.aborted) return answer('Subagent abgebrochen.', true);
@@ -64,13 +65,15 @@ export function registerDesktopSubagent(pi: ExtensionAPI) {
         policy = normalizePolicy(undefined);
       }
       const prompt = `${roles[args.role]}\nKeep the result concise. Do not start further subagents.\n\nTask: ${args.task}`;
-      const model = routeSubagent(ctx.modelRegistry.getAvailable(), ctx.model, policy, {
+      const decision = routeSubagent(ctx.modelRegistry.getAvailable(), ctx.model, policy, {
         complexity: args.complexity, prompt, systemPrompt: ctx.getSystemPrompt(),
       });
-      if (!model) return answer('Kein verfügbares, freigegebenes Subagent-Modell passt zur Aufgabe (Texteingabe und Kontextgröße). Prüfe Einstellungen → Subagenten. Es wurde keine Anfrage gestartet.', true);
+      if (!decision) return answer('Kein verfügbares, freigegebenes Subagent-Modell passt zur Aufgabe (Texteingabe und Kontextgröße). Prüfe Einstellungen → Subagenten. Es wurde keine Anfrage gestartet.', true);
       const cli = process.argv[1];
       if (!cli) return answer('Pi konnte den Subagent-Prozess nicht starten.', true);
+      const { model, reason } = decision;
       selectedModel = model;
+      selectionReason = reason;
       const chosen = `${model.provider}/${model.id}`;
       const taskTitle = `${args.role} → ${chosen}`;
       const usageMessages: AssistantMessage[] = [];

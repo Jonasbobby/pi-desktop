@@ -36,7 +36,8 @@ test('highlights common Markdown markers without altering the input', () => {
   assert.equal(tokens.map(([text]) => text).join(''), source);
   assert.deepEqual(tokens.filter(([, kind]) => kind).map(([text]) => text), ['#', '-', '[ ]', '`<tag>`', '```', '```']);
 });
-const { modelKey, normalizePolicy, routeSubagent, subagentThinkingLevel } = require('./subagent-routing.cjs');
+const { modelKey, normalizePolicy, routeSubagent: decideSubagent, subagentThinkingLevel } = require('./subagent-routing.cjs');
+const routeSubagent = (...args) => decideSubagent(...args)?.model;
 const routingModel = (id, fields = {}) => ({ provider: 'one', id, name: 'Same display name', api: 'openai-completions',
   input: ['text'], contextWindow: 32000, maxTokens: 4096, reasoning: true, ...fields });
 const mainModel = routingModel('parent', { cost: { input: 12, output: 48 } });
@@ -92,6 +93,28 @@ test('prefers reasoning and an eligible current model on complex tasks before co
     assert.equal(routeSubagent(models, mainModel, allModels, complexTask), a);
     assert.equal(routeSubagent(models, mainModel, allModels, simpleTask), a);
   }
+});
+
+test('returns the reason from the actual subagent routing decision', () => {
+  const budget = routingModel('budget', { reasoning: false, cost: { input: 1, output: 1 } });
+  const unknown = routingModel('mystery', { cost: { input: 0, output: 0 } });
+  const lightweight = routingModel('lightweight', { reasoning: false });
+  const compact = routingModel('catalog-mini');
+  const cases = [
+    [[mainModel], mainModel, simpleTask, mainModel, 'single-fit'],
+    [[budget, unknown], budget, complexTask, unknown, 'reasoning'],
+    [[mainModel, unknown], mainModel, complexTask, mainModel, 'current-model'],
+    [[mainModel, unknown, budget], mainModel, simpleTask, budget, 'estimated-price'],
+    [[mainModel, unknown], mainModel, simpleTask, mainModel, 'known-price'],
+    [[mainModel, lightweight], mainModel, simpleTask, lightweight, 'low-effort'],
+    [[unknown, compact], mainModel, simpleTask, compact, 'catalog-hint'],
+    [[unknown, routingModel('z')], mainModel, simpleTask, unknown, 'compatible'],
+  ];
+  for (const [pool, parent, task, model, reason] of cases) {
+    assert.deepEqual(decideSubagent(pool, parent, allModels, task), { model, reason });
+    assert.deepEqual(decideSubagent([...pool].reverse(), parent, allModels, task), { model, reason });
+  }
+  assert.equal(decideSubagent([unknown], mainModel, { mode: 'selected', allowed: [] }, simpleTask), undefined);
 });
 
 test('uses the child’s supported thinking levels for simple and complex tasks', () => {

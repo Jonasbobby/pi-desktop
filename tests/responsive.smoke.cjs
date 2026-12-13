@@ -184,6 +184,13 @@ app.whenReady().then(async () => {
     return [$('activity-panel').hidden, document.activeElement.tagName, document.activeElement.parentElement.open];
   `), [true, 'SUMMARY', true]);
   assert.deepEqual(await inPage(`
+    emitTestEvent({ type: 'tool_execution_update', toolCallId: 'one', toolName: 'desktop_subagent', partialResult: { details: {
+      provider: 'offline', model: 'test', selectionReason: 'estimated-price', phase: 'running' } } });
+    const open = document.activeElement.parentElement.querySelector('.subagent-model-reason');
+    const untouched = document.querySelectorAll('.subagent-model-reason')[1];
+    return [!open.hidden, open.textContent.includes('Niedrigste Schätzung'), untouched.hidden];
+  `), [true, true, true], 'live cards explain a routing choice only when the runtime provided one');
+  assert.deepEqual(await inPage(`
     $('navigation-toggle').click();
     return [$('navigation').hidden, document.activeElement.id, $('navigation-toggle').getAttribute('aria-expanded')];
   `), [false, 'navigation', 'true']);
@@ -199,8 +206,9 @@ app.whenReady().then(async () => {
     $('scroll').scrollTop = 90;
     const before = $('scroll').scrollTop;
     emitTestEvent({ type: 'tool_execution_end', toolCallId: 'one', toolName: 'desktop_subagent', result: { content: [] } });
-    return [$('scroll').scrollTop === before, $('activity-label').textContent, !$('activity-panel').hidden];
-  `), [true, '1 Subagent aktiv · 2 Nachrichten warten', true]);
+    return [$('scroll').scrollTop === before, $('activity-label').textContent, !$('activity-panel').hidden,
+      !document.querySelector('.subagent-model-reason').hidden];
+  `), [true, '1 Subagent aktiv · 2 Nachrichten warten', true, true]);
   assert.equal(await inPage(`
     $('draft').value = 'Zeile\\n'.repeat(100);
     $('draft').dispatchEvent(new Event('input'));
@@ -514,6 +522,18 @@ app.whenReady().then(async () => {
     document.querySelector('.footer-row').contains($('model')), document.querySelector('.footer-row').contains($('usage-open')),
     $('model').getBoundingClientRect().width <= 242];`),
   [true, true, false, true, true], 'model and thinking live in the composer while usage stays below');
+  assert.deepEqual(await inPage(`
+    const historical = ['single-fit', undefined, 'not-a-known-reason'].map((selectionReason, index) => ({
+      role: 'toolResult', toolName: 'desktop_subagent', toolCallId: 'historic-' + index,
+      content: [{ type: 'text', text: 'scout → offline/test\\nFixture' }],
+      details: { provider: 'offline', model: 'test', role: 'scout', selectionReason }
+    }));
+    emitTestEvent({ type: 'snapshot', state: { cwd: 'C:/layout-fixture/main', projects: [], sessionId: 'historical',
+      sessionSaved: true, messages: historical, models: [], commands: [], busy: false } });
+    const reasons = Array.from(document.querySelectorAll('.subagent-model-reason'));
+    reasons[0].closest('details').open = true;
+    return [reasons.length, !reasons[0].hidden && reasons[0].textContent.includes('Einziges'), reasons[1].hidden, reasons[2].hidden];
+  `), [3, true, true, true], 'saved decisions are restored, without inventing a reason for old or unknown metadata');
   assert.deepEqual(pageErrors, []);
   console.log('Responsive layout, model availability, composer and settings smoke test passed');
   app.exit(0);
