@@ -97,8 +97,8 @@ async function copySession(manager, source, copy, work, from, to, occupied) {
   return { stamp: stamp(stat), digest };
 }
 
-async function relocateProject(userData, manager, move, { cancelled = () => false } = {}) {
-  const { identity } = verifiedMove(userData, move);
+async function relocateProject(userData, manager, move, { cancelled = () => false, manual = false } = {}) {
+  const { identity } = verifiedMove(userData, move, { manual });
   const profile = await fs.realpath(userData);
   const sessions = path.join(profile, 'sessions'), source = path.join(sessions, identity.sessionKey);
   const sessionKey = randomBytes(32).toString('hex'), destination = path.join(sessions, sessionKey);
@@ -131,7 +131,7 @@ async function relocateProject(userData, manager, move, { cancelled = () => fals
         const stat = lstatSync(path.join(source, file), { bigint: true });
         if (!stat.isFile() || stamp(stat) !== initial.stamp) throw new Error('Eine Chatdatei wurde während der Übernahme verändert.');
       }
-    });
+    }, manual);
     committed = true;
     return updated;
   } finally {

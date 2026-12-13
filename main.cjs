@@ -10,7 +10,7 @@ const unpackedApp = app.isPackaged ? path.join(process.resourcesPath, 'app.asar.
 const { Rpc, managedPi } = require(path.join(extensionDir, 'rpc.cjs'));
 const { createRuntimeUpdates } = require('./main/updates.cjs');
 const { loadAgentTemplates, saveAgentTemplate, deleteAgentTemplate, agentTemplateRevision } = require(path.join(extensionDir, 'main', 'agent-templates.cjs'));
-const { assertProjectLocation, projectIdentityFor, ProjectMovedError, recentProjectPaths, startupProject, verifiedMove } = require('./main/project-identity.cjs');
+const { assertProjectLocation, manualMoveFor, projectIdentityFor, ProjectMovedError, ProjectUnavailableError, recentProjectPaths, startupProject, verifiedMove } = require('./main/project-identity.cjs');
 const { relocateProject } = require('./main/project-relocation.cjs');
 const { builtins, commandList, parseCommand, modelInfo, findModel } = require('./commands.cjs');
 const { contextFiles, readContext, saveContext, projectContextDraft, createProjectContext } = require('./context-files.cjs');
@@ -258,9 +258,51 @@ async function openProject(directory, { reload = false, sessionFile, keepExistin
     return activateTranscript(client, { ...state, projects: projects.filter(item => item !== generalProject) });
   } finally { changing = false; }
 }
+async function relinkProject(identity) {
+  const userData = app.getPath('userData');
+  if (changing || busy || promptPending || stopping || questions.size || quitting) throw new Error('Bitte zuerst die laufende Aktion beenden.');
+  changing = true;
+  let destination;
+  try {
+    const confirmed = await askDesktop({ method: 'confirm', title: 'Projekt erneut verknüpfen?',
+      message: `Bisheriger Ordner: ${identity.directory}\n\n` +
+        'Wähle danach den neuen Ordner. Die Chats werden kopiert, die Projektkennung bleibt gleich und die Originale bleiben als Sicherung erhalten.',
+      confirmLabel: 'Ordner wählen', cancelLabel: 'Abbrechen' });
+    if (!confirmed || quitting) return null;
+    const choice = await dialog.showOpenDialog(window, { title: 'Neuen Projektordner wählen',
+      properties: ['openDirectory'], defaultPath: path.dirname(identity.directory) });
+    if (choice.canceled || quitting) return null;
+    destination = fs.realpathSync(choice.filePaths[0]);
+    if (!fs.statSync(destination).isDirectory()) throw new Error('Bitte einen Ordner auswählen.');
+    const move = { identity, destination };
+    verifiedMove(userData, move, { manual: true });
+    const confirmedMove = await askDesktop({ method: 'confirm', title: 'Verknüpfung übernehmen?',
+      message: `Alter Ordner: ${identity.directory}\nNeuer Ordner: ${destination}\n\n` +
+        'Pi Desktop übernimmt die Chats in den neuen Ordner und behält die Originale als Sicherung. Absolute Pfade im Verlauf bleiben unverändert.',
+      confirmLabel: 'Verknüpfen', cancelLabel: 'Abbrechen' });
+    if (!confirmedMove || quitting) return null;
+    if (backend && projectIdentity?.projectId === identity.projectId) {
+      const previous = backend;
+      disconnectBackend(previous, 'Pi wird für die Projektverknüpfung getrennt.');
+      await previous.stop();
+    }
+    await invalidProjectStop;
+    if (quitting) return null;
+    const manager = await chatManager(managedPi(agentDir).packageDir);
+    if (typeof manager.forkFrom !== 'function') throw new Error('Diese Pi-Version unterstützt die Übernahme von Chats nicht.');
+    await relocateProject(userData, manager, move, { cancelled: () => quitting, manual: true });
+    projects = recentProjectPaths(userData, projects);
+  } finally { changing = false; }
+  if (!destination || quitting) return null;
+  try { return await openProject(destination); }
+  catch (error) {
+    return { projects: projects.filter(item => item !== generalProject), startupError: `Projekt verknüpft, aber Pi konnte nicht starten. ${error.message}` };
+  }
+}
 async function openSelectedProject(directory) {
   try { return await openProject(directory); }
   catch (error) {
+    if (error instanceof ProjectUnavailableError) return relinkProject(error.identity);
     if (!(error instanceof ProjectMovedError)) throw error;
     const userData = app.getPath('userData'), move = error.move;
     verifiedMove(userData, move);

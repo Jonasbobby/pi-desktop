@@ -105,9 +105,14 @@ class ProjectMovedError extends Error {
     this.move = { identity, destination };
   }
 }
+class ProjectUnavailableError extends Error {
+  constructor(identity) {
+    super('Der Projektordner fehlt oder wurde ersetzt. Alte Chats werden dort nicht geöffnet.');
+    this.identity = identity;
+  }
+}
 function movedProjectError(identity, destination) {
-  return destination ? new ProjectMovedError(identity, destination)
-    : new Error('Der Projektordner fehlt oder wurde ersetzt. Alte Chats werden dort nicht geöffnet.');
+  return destination ? new ProjectMovedError(identity, destination) : new ProjectUnavailableError(identity);
 }
 
 function assertProjectLocation(identity, recent = []) {
@@ -135,32 +140,44 @@ function startupProject(userData, recent) {
   return recent.find(item => item === generalPath || entries.some(entry => pathMatches(entry.directory, item)) || fs.existsSync(item));
 }
 
-function verifiedMove(userData, { identity: expected, destination }) {
+function manualMoveFor(userData, directory) {
+  return readProjects(userData).find(item => pathMatches(item.directory, directory));
+}
+
+function verifiedMove(userData, { identity: expected, destination }, { manual = false } = {}) {
   const entries = readProjects(userData);
   const identity = entries.find(item => item.projectId === expected.projectId);
-  if (!identity || !expected.folderId || !pathMatches(identity.directory, expected.directory) ||
-      identity.folderId !== expected.folderId || identity.sessionKey !== expected.sessionKey) {
+  if (!identity || !pathMatches(identity.directory, expected.directory) || identity.sessionKey !== expected.sessionKey ||
+      (!manual && (!expected.folderId || identity.folderId !== expected.folderId))) {
     throw new Error('Die Projektzuordnung hat sich geändert. Öffne das Projekt erneut.');
   }
-  let oldPathMissing = false;
-  try { fs.lstatSync(identity.directory); } catch (error) { oldPathMissing = error.code === 'ENOENT'; }
-  if (!oldPathMissing) throw new Error('Der alte Projektpfad ist noch belegt oder nicht prüfbar. Die Chats wurden nicht übernommen.');
+  if (!manual) {
+    let oldPathMissing = false;
+    try { fs.lstatSync(identity.directory); } catch (error) { oldPathMissing = error.code === 'ENOENT'; }
+    if (!oldPathMissing) throw new Error('Der alte Projektpfad ist noch belegt oder nicht prüfbar. Die Chats wurden nicht übernommen.');
+  }
+  const destinationFolder = folderAt(destination);
   if (pathMatches(destination, identity.directory) || entries.some(item => item !== identity && pathMatches(item.directory, destination)) ||
-      folderAt(destination).folderId !== identity.folderId || !pathMatches(fs.realpathSync(destination), destination)) {
-    throw new Error('Der neue Ordner lässt sich nicht mehr eindeutig zuordnen. Die Chats wurden nicht übernommen.');
+      (!manual && destinationFolder.folderId !== identity.folderId) ||
+      (manual && destinationFolder.folderId && entries.some(item => item !== identity && item.folderId === destinationFolder.folderId)) ||
+      !pathMatches(fs.realpathSync(destination), destination)) {
+    throw new Error(manual
+      ? 'Der gewählte Ordner gehört bereits zu einem anderen Projekt oder lässt sich nicht eindeutig zuordnen. Die Chats wurden nicht übernommen.'
+      : 'Der neue Ordner lässt sich nicht mehr eindeutig zuordnen. Die Chats wurden nicht übernommen.');
   }
   return { entries, identity };
 }
 
-function commitProjectMove(userData, move, sessionKey, verifyOriginals) {
-  const { entries, identity } = verifiedMove(userData, move);
+function commitProjectMove(userData, move, sessionKey, verifyOriginals, manual = false) {
+  const { entries, identity } = verifiedMove(userData, move, { manual });
   if (!validSessionKey(sessionKey) || entries.some(item => item.sessionKey === sessionKey ||
       item.previousLocations?.some(previous => previous.sessionKey === sessionKey))) throw new Error('Ungültiger Sitzungsordner für den Projektumzug.');
   const previous = { directory: identity.directory, sessionKey: identity.sessionKey };
-  const updated = { ...identity, directory: move.destination, sessionKey, previousLocations: [...(identity.previousLocations || []), previous] };
+  const updated = { ...identity, directory: move.destination, sessionKey, folderId: folderAt(move.destination).folderId,
+    previousLocations: [...(identity.previousLocations || []), previous] };
   writeProjects(userData, entries.map(item => item === identity ? updated : item), () => {
     verifyOriginals();
-    verifiedMove(userData, move);
+    verifiedMove(userData, move, { manual });
   });
   return updated;
 }
@@ -193,4 +210,4 @@ function projectIdentityFor(userData, location, { general = false, recent = [] }
   return identity;
 }
 
-module.exports = { assertProjectLocation, commitProjectMove, projectIdentityFor, ProjectMovedError, recentProjectPaths, startupProject, verifiedMove };
+module.exports = { assertProjectLocation, commitProjectMove, manualMoveFor, projectIdentityFor, ProjectMovedError, ProjectUnavailableError, recentProjectPaths, startupProject, verifiedMove };

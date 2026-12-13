@@ -127,3 +127,34 @@ test('rejects a replacement directory and refuses to discard malformed or duplic
   assert.equal(body(data(copied)), `${body(complete)}\n`);
   assert.equal(data(f.logs[0].file), complete);
 });
+
+test('manually relinks a copy to a different folder after explicit confirmation data', async t => {
+  const f = await fixture(t);
+  if (!f) return;
+  const root = path.dirname(f.profile);
+  const copy = path.join(root, 'copy-on-other-drive');
+  fs.cpSync(f.to, copy, { recursive: true });
+  const move = { identity: f.identity, destination: copy };
+  await assert.rejects(relocateProject(f.profile, f.manager, move), /eindeutig zuordnen/);
+  const foreign = path.join(root, 'foreign-project');
+  fs.mkdirSync(foreign);
+  projectIdentityFor(f.profile, foreign);
+  const registryBefore = data(f.registry);
+  await assert.rejects(relocateProject(f.profile, f.manager, { identity: f.identity, destination: foreign }, { manual: true }), /anderen Projekt/);
+  assert.equal(data(f.registry), registryBefore);
+  const updated = await relocateProject(f.profile, f.manager, move, { manual: true });
+  assert.equal(updated.directory, copy);
+  assert.equal(updated.projectId, f.identity.projectId);
+  assert.equal(updated.legacyProjectPath, f.identity.legacyProjectPath);
+  assert.equal(updated.previousLocations.length, 1);
+  assert.equal(updated.previousLocations[0].directory, f.from);
+  assert.deepEqual(f.logs.map(log => data(log.file)), f.originals);
+  const destination = path.join(f.sessionRoot, updated.sessionKey);
+  assert.deepEqual(await listDesktopChats(f.manager, copy, destination), f.rows);
+  // The old path may be occupied again (a copy); a manual relink still works explicitly.
+  fs.mkdirSync(f.from);
+  const back = await relocateProject(f.profile, f.manager, { identity: updated, destination: f.to }, { manual: true });
+  assert.equal(back.directory, f.to);
+  assert.equal(back.previousLocations.length, 2);
+  assert.deepEqual(f.logs.map(log => data(log.file)), f.originals);
+});

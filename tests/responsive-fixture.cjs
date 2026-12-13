@@ -45,6 +45,7 @@ contextBridge.exposeInMainWorld('pi', {
   },
   'agent-template-delete': async id => { agentTemplates = agentTemplates.filter(item => item.id !== id); return agentTemplates; },
   'project-remove': async project => { removedProjects.push(project); return state.projects.filter(item => item !== project); },
+  'project-relink': async () => null,
   'git-branch': async () => 'feature/demo',
   'set-model': async (provider, id) => ({
     model: availableModels.find(item => item.provider === provider && item.id === id), thinking: state.thinking

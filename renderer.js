@@ -685,6 +685,10 @@ function openWorkspaceMenu(event, key, trigger) {
   });
   if (key !== 'general') {
     items.push({
+      label: 'Projekt erneut verknüpfen…', disabled: unavailable || isActive,
+      action: () => runChange(() => api['project-relink'](key), true),
+    });
+    items.push({
       label: 'Aus Liste entfernen', danger: true, disabled: unavailable || isActive,
       action: () => removeProjectFromList(key),
     });
