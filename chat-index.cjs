@@ -1,0 +1,81 @@
+const { readdir } = require('node:fs/promises');
+const { Worker, parentPort, isMainThread } = require('node:worker_threads');
+const { chatManager, listDesktopChats, resolveDesktopChat } = require('./chat-sessions.cjs');
+
+// Importing the managed Pi SDK and parsing session journals must not run on
+// Electron's main thread, especially on the first launch with a cold disk cache.
+if (!isMainThread) {
+  let runtime, manager;
+  parentPort.on('message', async ({ request, action, packageDir, project, directory, id, name }) => {
+    try {
+      if (runtime !== packageDir || !manager) {
+        runtime = packageDir;
+        manager = chatManager(packageDir);
+      }
+      const loading = manager;
+      const sdk = await loading.catch(error => { if (manager === loading) manager = undefined; throw error; });
+      let value;
+      if (action === 'list') value = await listDesktopChats(sdk, project, directory);
+      else {
+        const file = resolveDesktopChat(sdk, project, directory, id);
+        if (action === 'resolve') value = file;
+        else if (action === 'rename') sdk.open(file, directory).appendSessionInfo(name);
+        else throw new Error('Unbekannte Chataktion.');
+      }
+      parentPort.postMessage({ request, value });
+    } catch (error) { parentPort.postMessage({ request, error: error.message }); }
+  });
+}
+
+function createChatIndex(entry = __filename) {
+  let worker, closed = false, sequence = 0;
+  const pending = new Map();
+  function fail(current, error) {
+    if (worker !== current) return;
+    worker = undefined;
+    for (const { reject } of pending.values()) reject(error);
+    pending.clear();
+  }
+  function send(action, packageDir, project, directory, id, name) {
+    if (closed) return Promise.reject(new Error('Chatliste geschlossen.'));
+    if (!worker) {
+      const current = worker = new Worker(entry);
+      current.on('error', error => fail(current, error));
+      current.on('exit', () => fail(current, new Error('Chatliste konnte nicht geladen werden.')));
+      current.on('message', ({ request, value, error }) => {
+        const job = pending.get(request);
+        if (!job || worker !== current) return;
+        pending.delete(request);
+        if (!pending.size) current.unref();
+        if (error) job.reject(new Error(error));
+        else job.resolve(value);
+      });
+    }
+    const request = ++sequence, current = worker;
+    return new Promise((resolve, reject) => {
+      current.ref();
+      pending.set(request, { resolve, reject });
+      try { current.postMessage({ request, action, packageDir, project, directory, id, name }); }
+      catch (error) { fail(current, error); void current.terminate(); }
+    });
+  }
+  return {
+    async list(packageDir, project, directory) {
+      const names = await readdir(directory).catch(error => {
+        if (error.code === 'ENOENT') return [];
+        throw error;
+      });
+      if (!names.some(name => name.endsWith('.jsonl'))) return [];
+      return send('list', packageDir, project, directory);
+    },
+    resolve: (packageDir, project, directory, id) => send('resolve', packageDir, project, directory, id),
+    rename: (packageDir, project, directory, id, name) => send('rename', packageDir, project, directory, id, name),
+    close() {
+      closed = true;
+      const current = worker;
+      if (current) { fail(current, new Error('Chatliste geschlossen.')); return current.terminate(); }
+    },
+  };
+}
+
+module.exports = { createChatIndex };

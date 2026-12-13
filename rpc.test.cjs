@@ -78,7 +78,8 @@ test('reads Codex account windows from stream events without forwarding unrelate
   assert.equal(codexUsageEvent({ ...data, rate_limits: { primary: { used_percent: '40' } } }), null);
 });
 const { quotaDeadline, counterDeadline, quotaWindowLabels, countdown, stale } = require('./usage-time.js');
-const { chatManager, listDesktopChats, resolveDesktopChat, normalizedChatName } = require('./chat-sessions.cjs');
+const { chatManager, listDesktopChats, normalizedChatName } = require('./chat-sessions.cjs');
+const { createChatIndex } = require('./chat-index.cjs');
 const { assertProjectLocation, projectIdentityFor, startupProject } = require('./main/project-identity.cjs');
 
 const legacySessionKey = project => createHash('sha256').update(project.toLowerCase()).digest('hex');
@@ -150,7 +151,8 @@ test('detects an actual move without opening the replacement or rewriting the re
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
 
-test('lists saved Desktop chats for one project and renames a chat without changing its messages', async () => {
+test('lists, opens and renames project-scoped chats through the background index', async () => {
+  const index = createChatIndex();
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pi-desktop-chats-'));
   try {
     const project = fs.realpathSync(dir);
@@ -171,18 +173,23 @@ test('lists saved Desktop chats for one project and renames a chat without chang
     fs.copyFileSync(original, backup);
     const identity = projectIdentityFor(profile, project);
     const registeredSessions = path.join(profile, 'sessions', identity.sessionKey);
-    const rows = await listDesktopChats(manager, project, registeredSessions);
+    const rows = await index.list(packageDir, project, registeredSessions);
+    assert.deepEqual(await index.list(packageDir, project, path.join(profile, 'missing')), []);
+    assert.deepEqual(rows, await listDesktopChats(manager, project, registeredSessions));
     assert.deepEqual(fs.readFileSync(original), fs.readFileSync(backup));
     assert.deepEqual(rows.map(({ id, preview }) => ({ id, preview })), [{ id, preview: 'First message' }]);
-    const file = resolveDesktopChat(manager, project, sessions, id);
+    const file = await index.resolve(packageDir, project, sessions, id);
     assert.equal(file, fs.realpathSync(own.getSessionFile()));
-    assert.throws(() => resolveDesktopChat(manager, project, sessions, otherId), /nicht mehr verfügbar/);
-    manager.open(file, sessions).appendSessionInfo(normalizedChatName(' Renamed\nchat '));
+    await assert.rejects(index.resolve(packageDir, project, sessions, otherId), /nicht mehr verfügbar/);
+    await index.rename(packageDir, project, sessions, id, normalizedChatName(' Renamed\nchat '));
     const renamed = manager.open(file, sessions);
     assert.equal(renamed.getSessionName(), 'Renamed chat');
     assert.equal(renamed.getSessionId(), id);
     assert.deepEqual(renamed.getEntries().filter(entry => entry.type === 'message'), own.getEntries().filter(entry => entry.type === 'message'));
-  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  } finally {
+    await index.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test('calculates quota deadlines from the actual response time and never assumes a refill', () => {

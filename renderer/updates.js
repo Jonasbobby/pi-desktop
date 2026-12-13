@@ -64,7 +64,7 @@ function createRuntimeUpdateView({ api, apply, setLocked, onChange }) {
     onChange();
     try {
       const { state, version, warning } = await api['pi-update-install']();
-      apply(state);
+      await apply(state);
       result = { status: 'current', current: version };
       $('pi-update-title').textContent = 'Pi aktualisiert';
       notice = bannerStatus.textContent = warning || `Pi ${version} ist installiert.`;

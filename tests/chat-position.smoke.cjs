@@ -9,7 +9,7 @@ else {
   const { spawnSync } = require('node:child_process');
   const profile = mkdtempSync(join(tmpdir(), 'pi-desktop-chat-position-'));
   try {
-    for (const phase of ['write', 'reopen', 'live']) {
+    for (const phase of ['write', 'reopen', 'live', 'batch']) {
       const result = spawnSync(require('electron'), [__filename, profile, phase], { stdio: 'inherit', timeout: 30000 });
       if (result.error) throw result.error;
       assert.equal(result.status, 0, `chat-position phase ${phase}`);
@@ -95,7 +95,77 @@ function runElectron() {
       assert.equal(noMessageText, true);
       assert.equal(removed, true);
       console.log(`Restored positions after restart: ${errorA} px, ${errorB} px deviation`);
-    } else await require('./live-scroll.cjs').verifyLiveScroll(window, run);
+    } else if (phase === 'live') await require('./live-scroll.cjs').verifyLiveScroll(window, run);
+    else {
+      window.showInactive();
+      assert.deepEqual(await run(`
+        const indicator = document.getElementById('chat-loading');
+        const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
+        const until = async predicate => {
+          const deadline = performance.now() + 6000;
+          while (!predicate()) {
+            if (performance.now() > deadline) throw new Error('Timed out waiting for batched history');
+            await wait(15);
+          }
+        };
+        function holdOneBatch() {
+          let resume, started = false;
+          const pending = new Promise(resolve => { resume = resolve; });
+          const normal = scheduler.yield;
+          scheduler.yield = () => { scheduler.yield = normal; started = true; return pending; };
+          return { started: () => started, resume };
+        }
+        const first = holdOneBatch();
+        testScrollState('Large', 1, 960, 'main', true);
+        await until(first.started);
+        const responsive = !indicator.hidden && transcript.hidden && document.getElementById('send').disabled;
+        event(1, 'Live während Verlauf A'); event(1, 'Live während Verlauf B');
+        const queued = !transcript.textContent.includes('Live während Verlauf A');
+        first.resume();
+        await until(() => indicator.hidden);
+        const completed = !transcript.hidden && transcript.childElementCount === 1042 &&
+          transcript.lastElementChild.textContent.includes('Live während Verlauf B') &&
+          transcript.lastElementChild.previousElementSibling.textContent.includes('Live während Verlauf A');
+        const codes = transcript.querySelectorAll('pre code');
+        await until(() => codes[codes.length - 1].querySelector('.hljs-keyword'));
+        const offscreenPlain = !codes[0].childElementCount;
+        codes[0].closest('article').scrollIntoView();
+        const range = document.createRange(), selection = getSelection();
+        range.selectNodeContents(codes[0]);
+        selection.addRange(range);
+        await wait(180);
+        const selectionKept = !codes[0].childElementCount && selection.toString().includes('const fixture');
+        selection.removeAllRanges();
+        await until(() => codes[0].querySelector('.hljs-keyword'));
+        const lazyHighlight = offscreenPlain && selectionKept && !!codes[0].querySelector('.hljs-keyword');
+        move('Large#24', -13);
+        const previousOffset = offset('Large#24');
+        testScrollState('Other', 2);
+        testScrollState('Large', 3, 960, 'main', true);
+        await until(() => indicator.hidden);
+        const anchorRestored = Math.abs(offset('Large#24') - previousOffset) <= 2;
+
+        const second = holdOneBatch();
+        testScrollState('Discard', 4, 1200);
+        await until(second.started);
+        testScrollState('Replacement', 4);
+        second.resume();
+        await wait(25);
+        const replaced = indicator.hidden && transcript.childElementCount === 80 && !transcript.textContent.includes('Discard');
+
+        const third = holdOneBatch();
+        testScrollState('Disconnecting', 5, 1200);
+        await until(third.started);
+        emitTestEvent({ type: 'disconnected', chatGeneration: 4, reason: 'Veraltete Verbindung' });
+        const staleKeptLoading = !indicator.hidden;
+        emitTestEvent({ type: 'disconnected', chatGeneration: 5, reason: 'Testverbindung beendet' });
+        third.resume();
+        await wait(25);
+        const cancelled = !transcript.hidden && indicator.hidden && transcript.textContent.includes('Testverbindung beendet')
+          && !transcript.textContent.includes('Disconnecting');
+        return [responsive, queued, completed, lazyHighlight, anchorRestored, replaced, staleKeptLoading, cancelled];
+      `), [true, true, true, true, true, true, true, true]);
+    }
     const closed = new Promise(resolve => window.once('closed', resolve));
     window.close();
     await closed;

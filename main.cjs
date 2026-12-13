@@ -5,7 +5,9 @@ const path = require('node:path');
 const { homedir } = require('node:os');
 const { randomUUID } = require('node:crypto');
 const { pathToFileURL } = require('node:url');
-const { Rpc, managedPi } = require('./rpc.cjs');
+const extensionDir = app.isPackaged ? path.join(process.resourcesPath, 'pi-extension') : __dirname;
+const unpackedApp = app.isPackaged ? path.join(process.resourcesPath, 'app.asar.unpacked') : __dirname;
+const { Rpc, managedPi } = require(path.join(extensionDir, 'rpc.cjs'));
 const { createRuntimeUpdates } = require('./main/updates.cjs');
 const { assertProjectLocation, projectIdentityFor, ProjectMovedError, recentProjectPaths, startupProject, verifiedMove } = require('./main/project-identity.cjs');
 const { relocateProject } = require('./main/project-relocation.cjs');
@@ -13,12 +15,13 @@ const { builtins, commandList, parseCommand, modelInfo, findModel } = require('.
 const { contextFiles, readContext, saveContext, projectContextDraft, createProjectContext } = require('./context-files.cjs');
 const { promptImages } = require('./images.cjs');
 const { providerRuntime, providerList, AuthFlow } = require('./provider-auth.cjs');
-const { chatManager, listDesktopChats, resolveDesktopChat, normalizedChatName } = require('./chat-sessions.cjs');
+const { chatManager, normalizedChatName } = require('./chat-sessions.cjs');
+const { createChatIndex } = require('./chat-index.cjs');
 const { windowIconPixels } = require('./app-icon.cjs');
-const { normalizePolicy } = require('./subagent-routing.cjs');
-const extensionDir = app.isPackaged ? path.join(process.resourcesPath, 'pi-extension') : __dirname;
+const { normalizePolicy } = require(path.join(extensionDir, 'subagent-routing.cjs'));
 const bridge = path.join(extensionDir, 'desktop-bridge.ts');
-const cwdGuard = path.join(extensionDir, app.isPackaged ? 'project-cwd.cjs' : 'main/project-cwd.cjs');
+const cwdGuard = path.join(unpackedApp, 'main', 'project-cwd.cjs');
+const chatIndex = createChatIndex(path.join(unpackedApp, 'chat-index.cjs'));
 const internal = name => name?.startsWith('desktop-internal-');
 
 const appId = 'Pi.Desktop.Local';
@@ -225,6 +228,7 @@ async function openProject(directory, { reload = false, sessionFile, keepExistin
       projectIdentity = identity;
       general = isGeneral;
       await previous?.stop();
+      if (backend !== client || client.ended) throw new Error('Pi wurde beim Start beendet.');
     }
     const selected = currentProject();
     projects = [selected, ...projects.filter(item => item.toLowerCase() !== selected.toLowerCase())].slice(0, 12);
@@ -669,10 +673,14 @@ function handlers() {
   handle('chats', async () => {
     const project = cwd, client = backend, identity = projectIdentity;
     if (!project) return null;
-    const manager = await chatManager(managedPi(agentDir).packageDir);
-    const [state, chats] = await Promise.all([client?.request('get_state'), listDesktopChats(manager, project, sessionDir(identity))]);
-    if (client !== backend || project !== cwd || identity !== projectIdentity) return null;
-    return { chats, activeId: state?.sessionId, activeName: state?.sessionName };
+    try {
+      const [state, chats] = await Promise.all([client?.request('get_state'), chatIndex.list(managedPi(agentDir).packageDir, project, sessionDir(identity))]);
+      if (client !== backend || project !== cwd || identity !== projectIdentity) return null;
+      return { chats, activeId: state?.sessionId, activeName: state?.sessionName };
+    } catch (error) {
+      if (quitting || client !== backend || project !== cwd) return null;
+      throw error;
+    }
   });
   handle('chat-open', async id => {
     const client = idleProjectClient();
@@ -681,8 +689,7 @@ function handlers() {
     try {
       const state = await client?.request('get_state');
       if (state?.sessionId === id) return null;
-      const manager = await chatManager(managedPi(agentDir).packageDir);
-      sessionPath = resolveDesktopChat(manager, cwd, sessionDir(), id);
+      sessionPath = await chatIndex.resolve(managedPi(agentDir).packageDir, cwd, sessionDir(), id);
       if (client) {
         const { state } = await switchTranscript(client, () => client.request('switch_session', { sessionPath }, 900000));
         return state;
@@ -696,11 +703,7 @@ function handlers() {
     try {
       const state = await client?.request('get_state');
       if (state && state.sessionId === id) await client.request('set_session_name', { name });
-      else {
-        const manager = await chatManager(managedPi(agentDir).packageDir);
-        const dir = sessionDir();
-        manager.open(resolveDesktopChat(manager, cwd, dir, id), dir).appendSessionInfo(name);
-      }
+      else await chatIndex.rename(managedPi(agentDir).packageDir, cwd, sessionDir(), id, name);
       return name;
     } finally { changing = false; }
   });
@@ -711,9 +714,9 @@ function handlers() {
       const current = await client?.request('get_state');
       const isActive = Boolean(current && current.sessionId === id);
       const dir = sessionDir();
-      const manager = await chatManager(managedPi(agentDir).packageDir);
+      const packageDir = managedPi(agentDir).packageDir;
       const saved = !isActive || Boolean(current.sessionFile && fs.existsSync(current.sessionFile));
-      if (saved) resolveDesktopChat(manager, cwd, dir, id);
+      if (saved) await chatIndex.resolve(packageDir, cwd, dir, id);
       const confirmed = await askDesktop({
         method: 'confirm', title: 'Chat löschen', danger: true, cancelLabel: 'Abbrechen',
         message: `${saved ? 'Diesen Chat in den Papierkorb verschieben?' : 'Diesen ungespeicherten Chat verwerfen?'}\n\n${isActive ? 'Es wird kein neuer Chat geöffnet.' : client ? 'Der aktuell geöffnete Chat bleibt unverändert.' : 'Die Chatliste bleibt geöffnet.'}`,
@@ -728,7 +731,7 @@ function handlers() {
         state = { cwd, general, ...projectReference(projectIdentity), projects: projects.filter(item => item !== generalProject), chatGeneration: ++chatGeneration, messages: [], models: [], commands: [], busy: false };
       }
       try {
-        if (saved) await shell.trashItem(resolveDesktopChat(manager, cwd, dir, id));
+        if (saved) await shell.trashItem(await chatIndex.resolve(packageDir, cwd, dir, id));
       } catch {
         return { state, warning: 'Der Chat konnte nicht in den Papierkorb verschoben werden. Die App hat ihn nicht gelöscht.' };
       }
@@ -861,6 +864,12 @@ if (isSetup) {
     createWindow();
   });
   app.on('window-all-closed', () => app.quit());
+  app.once('will-quit', event => {
+    const closing = chatIndex.close();
+    if (!closing) return;
+    event.preventDefault();
+    void closing.then(() => app.quit(), () => app.quit());
+  });
   app.on('before-quit', event => {
     if (readyToQuit) return;
     // Let the renderer finish or cancel an editor save before stopping Pi.

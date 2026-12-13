@@ -3,6 +3,14 @@ globalThis.chatBenchmark = (() => {
   const frame = () => new Promise(resolve => requestAnimationFrame(resolve));
   const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
   async function painted() { await frame(); await frame(); }
+  async function waitForHistory() {
+    const indicator = document.getElementById('chat-loading');
+    const deadline = performance.now() + 15000;
+    while (indicator && !indicator.hidden) {
+      if (performance.now() > deadline) throw new Error('Chat history did not finish loading.');
+      await frame();
+    }
+  }
 
   function assets() {
     const canvas = document.createElement('canvas');
@@ -69,6 +77,7 @@ globalThis.chatBenchmark = (() => {
     const meter = measure();
     benchmarkFixture.snapshot('measured', messages);
     const synchronous = performance.now() - meter.start;
+    await waitForHistory();
     await Promise.all(Array.from(transcript.querySelectorAll('img'), image => image.decode().catch(() => undefined)));
     return { ...await meter.finish(), synchronous, rendered: transcript.childElementCount };
   }
@@ -88,6 +97,7 @@ globalThis.chatBenchmark = (() => {
     const original = offset(target());
     benchmarkFixture.snapshot('other', history(32));
     benchmarkFixture.snapshot('measured', messages);
+    await waitForHistory();
     await painted();
     const reopenDrift = Math.abs(offset(target()) - original);
 

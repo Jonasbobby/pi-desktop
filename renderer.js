@@ -4,7 +4,7 @@ const api = window.pi, commandMenu = $('commands');
 const chatPosition = createChatPosition(scroll, chat, () => localStorage), anchorOccurrences = new Map();
 const chatScroller = createChatScroller(scroll, chat, $('chat-jump-end'));
 window.addEventListener('beforeunload', chatPosition.save);
-let displayedGeneration, latestGeneration = 0, pendingTranscript = [];
+let displayedGeneration, latestGeneration = 0, pendingTranscript = [], historyLoad;
 let cwd, general = false, ready = false, busy = false, locked = false, projects = [], partial, frame, activeQuestion;
 let models = [], currentModel, activeThinking, commands = [], suggestions = [], selectedCommand = 0, commandNavigated = false;
 const hiddenModelsKey = 'pi-desktop-hidden-models';
@@ -74,7 +74,7 @@ md.use({ renderer: {
   // Read-only markers without widening the sanitizer to input elements.
   checkbox: ({ checked }) => checked ? '☑ ' : '☐ ',
 } });
-function markdownFragment(html, { codeBlocks = false, streaming = false } = {}) {
+function markdownFragment(html, { codeBlocks = false, streaming = false, deferSyntax = false } = {}) {
   if (!html) return document.createDocumentFragment();
   const fragment = DOMPurify.sanitize(html, {
     RETURN_DOM_FRAGMENT: true,
@@ -89,7 +89,7 @@ function markdownFragment(html, { codeBlocks = false, streaming = false } = {}) 
       link.href = url.href;
     } catch { link.removeAttribute('href'); }
   }
-  if (codeBlocks) decorateCodeBlocks(fragment, streaming);
+  if (codeBlocks) decorateCodeBlocks(fragment, streaming, deferSyntax);
   return fragment;
 }
 function markdown(node, text, options) {
@@ -119,7 +119,43 @@ function renderMarkdownToken(token, complete) {
   }
   return { fragment, needsFinal, appendCode };
 }
-function decorateCodeBlocks(fragment, streaming) {
+function highlightCode(code, source, syntax) {
+  try {
+    const highlighted = hljs.highlight(source, { language: syntax, ignoreIllegals: true }).value;
+    code.replaceChildren(DOMPurify.sanitize(highlighted, {
+      RETURN_DOM_FRAGMENT: true, ALLOWED_TAGS: ['span'], ALLOWED_ATTR: ['class'], ALLOW_DATA_ATTR: false, ALLOW_ARIA_ATTR: false,
+    }));
+  } catch { /* Leave the plain source intact if the grammar fails. */ }
+}
+const deferredSyntax = new WeakMap(), nearSyntax = new Set();
+let syntaxTimer;
+function scheduleHistorySyntax() {
+  clearTimeout(syntaxTimer);
+  if (!nearSyntax.size || busy || partial || (!chatFindBar.hidden && chatFindInput.value.trim())) return;
+  syntaxTimer = setTimeout(() => {
+    if (busy || partial || (!chatFindBar.hidden && chatFindInput.value.trim())) return;
+    const selection = getSelection(), deadline = performance.now() + 8;
+    for (const code of nearSyntax) {
+      if (selection && !selection.isCollapsed && selection.containsNode(code, true)) continue;
+      historySyntaxObserver.unobserve(code);
+      nearSyntax.delete(code);
+      const syntax = deferredSyntax.get(code);
+      deferredSyntax.delete(code);
+      if (syntax && code.isConnected) highlightCode(code, code.textContent, syntax);
+      if (performance.now() > deadline) { scheduleHistorySyntax(); break; }
+    }
+  }, 80); // Wait for a pause in scrolling before changing visible code.
+}
+const historySyntaxObserver = new IntersectionObserver(entries => {
+  for (const { target, isIntersecting } of entries) {
+    if (isIntersecting && deferredSyntax.has(target)) nearSyntax.add(target);
+    else nearSyntax.delete(target);
+  }
+  scheduleHistorySyntax();
+}, { root: scroll, rootMargin: '180px 0px' });
+scroll.addEventListener('scroll', () => { if (nearSyntax.size) scheduleHistorySyntax(); }, { passive: true });
+document.addEventListener('selectionchange', () => { if (nearSyntax.size) scheduleHistorySyntax(); });
+function decorateCodeBlocks(fragment, streaming, deferSyntax) {
   for (const code of fragment.querySelectorAll('pre > code')) {
     const pre = code.parentElement;
     const hint = (code.getAttribute('class') || '').match(/^language-(\S+)$/)?.[1];
@@ -134,12 +170,10 @@ function decorateCodeBlocks(fragment, streaming) {
     code.removeAttribute('class');
     code.textContent = source;
     if (!streaming && grammar && source.length <= 50_000) {
-      try {
-        const highlighted = hljs.highlight(source, { language: syntax, ignoreIllegals: true }).value;
-        code.replaceChildren(DOMPurify.sanitize(highlighted, {
-          RETURN_DOM_FRAGMENT: true, ALLOWED_TAGS: ['span'], ALLOWED_ATTR: ['class'], ALLOW_DATA_ATTR: false, ALLOW_ARIA_ATTR: false,
-        }));
-      } catch { /* Leave the plain source intact if the grammar fails. */ }
+      if (deferSyntax) {
+        deferredSyntax.set(code, syntax);
+        historySyntaxObserver.observe(code);
+      } else highlightCode(code, source, syntax);
     }
     const block = mk('div', 'code-block'), header = mk('div', 'code-block-header');
     const label = mk('span', 'code-block-language', chart ? 'Diagrammdaten' : prototype ? 'HTML-Prototyp' : plain ? 'Klartext' : grammar?.name || hint);
@@ -222,7 +256,7 @@ function notice(text, error = false) {
 }
 let currentStatus = 'Projekt auswählen';
 function renderStatus() {
-  const text = ready && !currentModel && !busy
+  const text = historyLoad ? 'Chatverlauf wird geladen …' : ready && !currentModel && !busy
     ? (models.length ? 'Kein Modell ausgewählt' : 'Kein Modell verfügbar')
     : currentStatus;
   const status = $('status');
@@ -398,7 +432,7 @@ document.addEventListener('keydown', event => {
   }
 });
 function sync() {
-  const unavailable = locked || busy || sending || stopping;
+  const unavailable = locked || Boolean(historyLoad) || busy || sending || stopping;
   $('open').disabled = unavailable;
   runtimeUpdateView.syncControls(unavailable || loadingImages);
   for (const button of $('projects').querySelectorAll('button')) {
@@ -609,7 +643,7 @@ contextMenu.addEventListener('keydown', event => {
 });
 function openWorkspaceMenu(event, key, trigger) {
   const isActive = key === activeWorkspaceKey();
-  const unavailable = locked || busy || sending || stopping;
+  const unavailable = locked || Boolean(historyLoad) || busy || sending || stopping;
   const items = [{
     label: 'Öffnen',
     disabled: unavailable || (isActive && ready),
@@ -751,7 +785,7 @@ $('chat-delete').onclick = () => withChatActions(async id => {
       saveDraft();
     } else writeDraft(deletedScope, '', []);
   }
-  if (result.state) apply(result.state);
+  if (result.state) await apply(result.state);
   else void refreshChats();
   if (result.warning) notice(result.warning, true);
 });
@@ -870,6 +904,7 @@ function scrollToFindRange(range) {
   }
 }
 function applyChatFind(mode = 'keep') {
+  if (historyLoad) return;
   findRanges = collectChatFindRanges();
   chatFindHighlight.clear();
   chatFindCurrentHighlight.clear();
@@ -897,6 +932,7 @@ function setChatFindOpen(open) {
   } else {
     clearChatFind();
     chatFindInput.value = '';
+    scheduleHistorySyntax();
     $('chat-find-toggle').focus({ preventScroll: true });
   }
 }
@@ -904,13 +940,13 @@ $('chat-find-toggle').onclick = () => setChatFindOpen(chatFindBar.hidden);
 $('chat-find-close').onclick = () => setChatFindOpen(false);
 $('chat-find-prev').onclick = () => applyChatFind('prev');
 $('chat-find-next').onclick = () => applyChatFind('next');
-chatFindInput.oninput = () => applyChatFind('first');
+chatFindInput.oninput = () => { applyChatFind('first'); scheduleHistorySyntax(); };
 chatFindInput.onkeydown = event => {
   if (event.key === 'Enter') { event.preventDefault(); applyChatFind(event.shiftKey ? 'prev' : 'next'); }
   else if (event.key === 'Escape') { event.preventDefault(); setChatFindOpen(false); }
 };
 new MutationObserver(() => {
-  if (chatFindBar.hidden || !chatFindInput.value || findFrame !== undefined) return;
+  if (historyLoad || chatFindBar.hidden || !chatFindInput.value || findFrame !== undefined) return;
   findFrame = requestAnimationFrame(() => { findFrame = undefined; applyChatFind('keep'); });
 }).observe(chat, { childList: true, subtree: true, characterData: true });
 async function runHeaderCommand(command) {
@@ -953,6 +989,9 @@ function collapseActivity() {
 }
 function resetChat() {
   chatScroller.suspend();
+  historySyntaxObserver.disconnect();
+  clearTimeout(syntaxTimer);
+  nearSyntax.clear();
   chat.replaceChildren();
   anchorOccurrences.clear();
   $('empty').hidden = false;
@@ -965,12 +1004,54 @@ function resetChat() {
   partial?.markdown.dispose();
   partial = undefined;
 }
-function apply(state) {
-  if (!state) return;
+function endHistoryLoad() {
+  if (!historyLoad) return;
+  const cancelled = historyLoad;
+  historyLoad = undefined;
+  chat.hidden = false;
+  chat.removeAttribute('aria-busy');
+  $('chat-loading').hidden = true;
+  return cancelled;
+}
+const yieldForHistory = () => globalThis.scheduler?.yield?.() ?? new Promise(resolve => setTimeout(resolve, 0));
+async function renderLargeHistory(messages, load) {
+  // Don't lay out or search a growing partial transcript. The saved position is
+  // restored only after the last batch, when the complete geometry is available.
+  historyLoad = load;
+  ready = false;
+  chat.hidden = true;
+  chat.setAttribute('aria-busy', 'true');
+  $('empty').hidden = true;
+  $('chat-loading').hidden = false;
+  clearChatFind();
+  displayPath();
+  sync();
+  try {
+    let next = 0;
+    while (next < messages.length) {
+      const deadline = performance.now() + 10;
+      do { showMessage(messages[next++], false); }
+      while (next < messages.length && performance.now() < deadline);
+      if (next < messages.length) {
+        await yieldForHistory();
+        if (historyLoad !== load) return false;
+      }
+    }
+  } catch (error) {
+    if (historyLoad === load) { endHistoryLoad(); resetChat(); sync(); }
+    throw error;
+  }
+  return true;
+}
+async function apply(state) {
+  if (!state) return false;
   const generation = state.chatGeneration;
-  if (Number.isSafeInteger(generation) && generation <= latestGeneration && generation !== displayedGeneration) return;
+  if (Number.isSafeInteger(generation) && generation <= latestGeneration && generation !== displayedGeneration) return false;
   projects = state.projects || projects;
+  let buffered;
   if (state.cwd) {
+    const previousLoad = endHistoryLoad();
+    buffered = previousLoad && previousLoad.generation === generation ? previousLoad.events : [];
     chatPosition.leave();
     displayedGeneration = generation;
     if (Number.isSafeInteger(generation)) latestGeneration = Math.max(latestGeneration, generation);
@@ -989,7 +1070,12 @@ function apply(state) {
     renderModels();
     updateCommands();
     resetChat();
-    for (const message of state.messages) showMessage(message, false);
+    if (state.messages.length >= 160) {
+      const load = { generation, events: buffered };
+      if (!await renderLargeHistory(state.messages, load) || historyLoad !== load) return false;
+      endHistoryLoad();
+      ready = true;
+    } else for (const message of state.messages) showMessage(message, false);
   }
   if (state.startupError) notice(state.startupError, true);
   displayPath();
@@ -1004,16 +1090,19 @@ function apply(state) {
     const matching = pendingTranscript.filter(event => event.chatGeneration === displayedGeneration);
     pendingTranscript = pendingTranscript.filter(event => event.chatGeneration > latestGeneration);
     for (const event of matching) receiveEvent(event);
+    for (const event of buffered) receiveEvent(event);
+    if (state.messages.length >= 160 && !chatFindBar.hidden && chatFindInput.value) applyChatFind('keep');
   }
+  return true;
 }
 async function runChange(action, fromNavigation = false) {
-  if (busy || locked || sending || stopping) return;
+  if (busy || locked || historyLoad || sending || stopping) return;
   locked = true;
   sync();
   try {
     const state = await action();
-    apply(state);
-    if (fromNavigation && state?.cwd && narrowWindow.matches && !navigation.hidden) setNavigation(false, true);
+    const applied = await apply(state);
+    if (fromNavigation && applied && state?.cwd && narrowWindow.matches && !navigation.hidden) setNavigation(false, true);
   }
   catch (error) { notice(error.message, true); }
   finally { locked = false; if (!ready) showStatus('Projekt auswählen'); sync(); }
@@ -1184,7 +1273,7 @@ function showMessage(message, live = busy) {
     if (text) {
       view.article.dataset.chatAnchor = messageAnchor(message, anchorOccurrences);
       if (view.markdown) view.markdown.update(text, true);
-      else markdown(view.text, text, { codeBlocks: true });
+      else markdown(view.text, text, { codeBlocks: true, deferSyntax: Boolean(historyLoad) });
       if (!view.article.isConnected) add(view.article);
     } else {
       view.markdown?.dispose();
@@ -1996,7 +2085,7 @@ async function providerAction(action, provider, method) {
   providerStatus(action === 'auth-start' ? `Anmeldung für ${provider.name} …` : `Melde ${provider.name} ab …`);
   try {
     const result = await api[action](provider.id, method);
-    if (result.state) apply(result.state);
+    if (result.state) await apply(result.state);
     if (!result.error && !result.cancelled) {
       // A settings refresh failure does not invalidate a completed sign-in.
       try { providers = await api.providers(); } catch { /* Leave the last list in view. */ }
@@ -2386,7 +2475,7 @@ async function sendPrompt(queueMode) {
     const response = await api.prompt(message, queueMode, images.map(({ mimeType, data }) => ({ mimeType, data })));
     clearSubmittedDraft(submittedScope, text, images);
     if (response?.disposition === 'handled') {
-      if (response.state) apply(response.state);
+      if (response.state && !await apply(response.state)) return;
       if (!ready) return;
       if (typeof response.draft === 'string' && !draft.value) {
         draft.value = response.draft;
@@ -2396,7 +2485,7 @@ async function sendPrompt(queueMode) {
       if (Object.hasOwn(response, 'model')) currentModel = response.model;
       if (response.thinking) activeThinking = response.thinking;
       renderModels();
-      busy = Boolean(response.busy ?? response.state?.busy);
+      if (!response.state?.cwd) busy = Boolean(response.busy ?? response.state?.busy);
       showStatus(busy ? 'Pi arbeitet …' : 'Bereit');
       if (response.text) notice(response.text);
       if (response.authDialog) void openProviderPanel(response.authDialog);
@@ -2432,8 +2521,14 @@ function receiveEvent(event) {
     if (generation > latestGeneration && pendingTranscript.length < 512) pendingTranscript.push(event);
     return;
   }
+  if (historyLoad && (event.type === 'queue_update' || /^(message_|tool_execution_|agent_|compaction_|auto_retry_)/.test(event.type) ||
+      event.type === 'extension_ui_request' && event.method === 'set_editor_text')) {
+    historyLoad.events.push(event);
+    return;
+  }
   switch (event.type) {
     case 'opening': {
+      endHistoryLoad();
       chatPosition.leave();
       displayedGeneration = undefined;
       saveDraft();
@@ -2459,8 +2554,9 @@ function receiveEvent(event) {
       resetChat(); displayPath(); listProjects(); showStatus('Projekt wird geladen …');
       break;
     }
-    case 'snapshot': apply(event.state); return;
+    case 'snapshot': void apply(event.state).catch(error => notice(error.message, true)); return;
     case 'disconnected':
+      if (endHistoryLoad()) resetChat();
       chatPosition.leave();
       displayedGeneration = undefined;
       saveDraft();
@@ -2501,6 +2597,7 @@ function receiveEvent(event) {
       collapseActivity();
       finishActiveSubagents(event.aborted ? 'aborted' : 'interrupted');
       showStatus(event.aborted ? 'Gestoppt' : 'Bereit'); sync(); void refreshUsage(); void refreshChats(); refreshGitBranch();
+      scheduleHistorySyntax();
       break;
     case 'limits_updated': recordQuota(event.provider, event.report); void refreshUsage(); break;
     case 'session_info_changed': void refreshChats(); break;
@@ -2520,6 +2617,7 @@ function receiveEvent(event) {
     case 'message_end':
       if (event.message?.role === 'user' || event.message?.role === 'assistant') promoteChatDraft();
       showMessage(event.message);
+      if (event.message?.role === 'assistant') scheduleHistorySyntax();
       break;
     case 'tool_execution_start': {
       const tool = showTool(event.toolCallId, event.toolName, event.args);

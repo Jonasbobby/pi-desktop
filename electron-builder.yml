@@ -1,7 +1,7 @@
 appId: Pi.Desktop.Local
 productName: Pi Desktop
 asar: true
-# Pi loads the extension and startup guard from its own Node process, outside Electron's ASAR support.
+# The managed Pi process loads extensions outside Electron's ASAR.
 extraResources:
   - from: desktop-bridge.ts
     to: pi-extension/desktop-bridge.ts
@@ -13,8 +13,11 @@ extraResources:
     to: pi-extension/subagent-routing.cjs
   - from: rpc.cjs
     to: pi-extension/rpc.cjs
-  - from: main/project-cwd.cjs
-    to: pi-extension/project-cwd.cjs
+# Worker and --require entries must also be ordinary files on disk.
+asarUnpack:
+  - chat-index.cjs
+  - chat-sessions.cjs
+  - main/project-cwd.cjs
 npmRebuild: false
 directories:
   output: dist
@@ -47,14 +50,13 @@ files:
   - artifact-chart.js
   - artifact-preview.js
   - usage-time.js
-  - rpc.cjs
   - pi-update.cjs
   - commands.cjs
   - context-files.cjs
   - images.cjs
   - provider-auth.cjs
   - chat-sessions.cjs
-  - subagent-routing.cjs
+  - chat-index.cjs
   - '!node_modules/@highlightjs/cdn-assets/{es,languages,styles}/**'
 win:
   icon: pi.ico

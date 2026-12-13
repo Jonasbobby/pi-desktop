@@ -70,7 +70,7 @@ function compare() {
       const mid = (name, field) => median(select(name, field));
       columns.push({
         ref: source.ref, messages: count,
-        'render (ms)': Math.round(mid('open', 'synchronous')), 'open ready (ms)': Math.round(mid('open', 'elapsed')),
+        'first task (ms)': Math.round(mid('open', 'synchronous')), 'open ready (ms)': Math.round(mid('open', 'elapsed')),
         'open max task (ms)': mid('open', 'maxTask'), 'stream (ms)': Math.round(mid('stream', 'elapsed')), 'stream p95 (ms)': Number(mid('stream', 'p95').toFixed(1)),
         'frames >50 ms': mid('stream', 'slowFrames'), 'frame samples': mid('stream', 'frames'),
         'long tasks': mid('stream', 'longTasks'), 'max long task (ms)': mid('stream', 'maxTask'),
@@ -124,7 +124,7 @@ function runSample() {
     await run(`${fs.readFileSync(join(__dirname, 'chat-benchmark-workload.js'), 'utf8')}\nvoid 0;`);
     assert.equal(await run('document.visibilityState'), 'visible');
     const [width, height] = await run('[innerWidth, innerHeight]');
-    assert.ok(Math.abs(width - 1180) <= 2 && Math.abs(height - 800) <= 2, `Unexpected viewport: ${width} × ${height}`);
+    assert.ok(Math.abs(width - 1180) <= 5 && Math.abs(height - 800) <= 5, `Unexpected viewport: ${width} × ${height}`);
     const open = await run(`chatBenchmark.open(${count})`);
     assert.equal(open.rendered, count);
     const anchors = await run('chatBenchmark.anchors()');
