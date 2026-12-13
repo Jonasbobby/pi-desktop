@@ -57,7 +57,7 @@ Unter **⚙ Einstellungen → Darstellung** wählst du Design und Akzentfarbe ge
 
 ## Agentenvorlagen
 
-Unter **Einstellungen → Agentenvorlagen** kannst du Name, Modell inklusive Anbieter, Denkstufe und eine optionale eigene Anweisung lokal speichern, bearbeiten oder löschen. Es werden nur die für das gewählte Modell verfügbaren Denkstufen angeboten, ohne das Chatmodell zu ändern. Fällt ein Modell aus dem Katalog, bleibt die Vorlage erhalten und du kannst sie bearbeiten. Das Verwenden einer Vorlage im Hauptchat folgt separat; Projektanweisungen und Subagenten bleiben unverändert.
+Unter **Einstellungen → Agentenvorlagen** kannst du Name, Modell inklusive Anbieter, Denkstufe und eine optionale eigene Anweisung lokal speichern, bearbeiten oder löschen. Es werden nur die für das gewählte Modell verfügbaren Denkstufen angeboten, ohne das Chatmodell zu ändern. Fällt ein Modell aus dem Katalog, bleibt die Vorlage erhalten und du kannst sie bearbeiten. Im Modellmenü erscheinen die Vorlagen als eigene Gruppe. Beim Anwenden werden Modell und Denkstufe geprüft; ein Anbieterwechsel fragt vorher. Die Vorlage gilt danach nur im gerade geöffneten Chat und endet beim Chatwechsel, Neustart oder manuellem Modell- beziehungsweise Denkstufenwechsel. Sie wird nicht als Chatnachricht gespeichert und nicht automatisch an Subagenten übergeben. Projektanweisungen bleiben unverändert erhalten.
 
 ## Subagenten
 

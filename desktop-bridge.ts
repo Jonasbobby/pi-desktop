@@ -2,6 +2,7 @@ import { Type, getSupportedThinkingLevels } from '@earendil-works/pi-ai';
 import { getAgentDir, type ExtensionAPI } from '@earendil-works/pi-coding-agent';
 import { usageHeaders, codexUsageEvent } from './usage-headers.cjs';
 import { registerDesktopSubagent } from './desktop-subagent.ts';
+import { registerDesktopTemplates } from './desktop-template-session.ts';
 
 // RPC only supports the standard extension dialogs. Encode the structured question
 // in an editor request; Pi Desktop renders it as a choice card instead of an editor.
@@ -14,6 +15,7 @@ const artifactInstructions = [
 
 export default function (pi: ExtensionAPI) {
   registerDesktopSubagent(pi);
+  registerDesktopTemplates(pi);
   pi.on('before_agent_start', (event, ctx) => {
     if (ctx.mode !== 'rpc') return;
     event.systemPromptOptions.sections.desktop_artifacts = artifactInstructions;

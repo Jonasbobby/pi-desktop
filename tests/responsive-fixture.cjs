@@ -31,6 +31,12 @@ contextBridge.exposeInMainWorld('pi', {
   'subagent-policy': async () => subagentPolicy,
   'subagent-policy-save': async policy => { subagentPolicy = policy; savedSubagentPolicies.push(policy); return policy; },
   'agent-templates-list': async () => agentTemplates,
+  'agent-templates-summary': async () => agentTemplates.map(({ instructions, ...template }) => template),
+  'agent-template-apply': async id => {
+    const { instructions, ...activeTemplate } = agentTemplates.find(template => template.id === id);
+    return { activeTemplate, model: { ...model, provider: activeTemplate.provider, id: activeTemplate.modelId }, thinking: { level: activeTemplate.thinkingLevel, levels: ['off'] } };
+  },
+  'agent-template-clear': async () => {},
   'agent-template-models': async () => [{ ...model, levels: ['off', 'high'] }, { ...model, provider: 'alternative', levels: ['off'] }],
   'agent-template-save': async draft => {
     const id = draft.id ?? 'fixture-template';
@@ -91,7 +97,7 @@ contextBridge.exposeInMainWorld('testScrollState', (sessionId, chatGeneration, l
 contextBridge.exposeInMainWorld('testComposerState', supportsImages => {
   const active = { ...model, supportsImages };
   onEvent({ type: 'snapshot', state: {
-    ...state, models: [active], model: active,
+    ...state, models: [active, { ...model, provider: 'alternative' }], model: active,
     commands: ['copy', 'compact', 'session'].map(name => ({ name, source: 'desktop' }))
   } });
 });

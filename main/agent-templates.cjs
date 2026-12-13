@@ -1,6 +1,6 @@
 const fs = require('node:fs');
 const path = require('node:path');
-const { randomUUID } = require('node:crypto');
+const { createHash, randomUUID } = require('node:crypto');
 
 const VERSION = 1;
 const MAX_TEMPLATES = 100;
@@ -119,4 +119,6 @@ function deleteAgentTemplate(file, id) {
   return remaining;
 }
 
-module.exports = { loadAgentTemplates, saveAgentTemplate, deleteAgentTemplate };
+const agentTemplateRevision = template => createHash('sha256').update(JSON.stringify(template)).digest('hex');
+
+module.exports = { loadAgentTemplates, saveAgentTemplate, deleteAgentTemplate, agentTemplateRevision };

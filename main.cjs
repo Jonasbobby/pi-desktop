@@ -9,7 +9,7 @@ const extensionDir = app.isPackaged ? path.join(process.resourcesPath, 'pi-exten
 const unpackedApp = app.isPackaged ? path.join(process.resourcesPath, 'app.asar.unpacked') : __dirname;
 const { Rpc, managedPi } = require(path.join(extensionDir, 'rpc.cjs'));
 const { createRuntimeUpdates } = require('./main/updates.cjs');
-const { loadAgentTemplates, saveAgentTemplate, deleteAgentTemplate } = require('./main/agent-templates.cjs');
+const { loadAgentTemplates, saveAgentTemplate, deleteAgentTemplate, agentTemplateRevision } = require(path.join(extensionDir, 'main', 'agent-templates.cjs'));
 const { assertProjectLocation, projectIdentityFor, ProjectMovedError, recentProjectPaths, startupProject, verifiedMove } = require('./main/project-identity.cjs');
 const { relocateProject } = require('./main/project-relocation.cjs');
 const { builtins, commandList, parseCommand, modelInfo, findModel } = require('./commands.cjs');
@@ -112,6 +112,18 @@ function eventFrom(client, event) {
     if (pending && event.message.startsWith(pending.marker)) pending.data = event.message.slice(pending.marker.length);
     return;
   }
+  if (event.type === 'extension_ui_request' && event.method === 'notify' && event.message?.startsWith('pi-desktop:template-action:')) {
+    const pending = client.templateAction;
+    if (pending && event.message.startsWith(pending.marker)) pending.data = event.message.slice(pending.marker.length);
+    return;
+  }
+  if (event.type === 'extension_ui_request' && event.method === 'notify' && event.message?.startsWith('pi-desktop:template-deactivated:')) {
+    try {
+      const { id, sessionId } = JSON.parse(event.message.slice('pi-desktop:template-deactivated:'.length));
+      if (client.activeTemplate?.id === id && client.activeTemplate?.sessionId === sessionId) forgetActiveTemplate(client);
+    } catch { /* Ignore incomplete notifications. */ }
+    return;
+  }
   if (event.type === 'extension_ui_request' && event.method === 'notify' && event.message?.startsWith('pi-desktop:usage:')) {
     try {
       const { provider, limits } = JSON.parse(event.message.slice('pi-desktop:usage:'.length));
@@ -154,11 +166,13 @@ async function changeThinking(client, level) {
   const { levels } = await client.request('get_available_thinking_levels');
   if (!levels.includes(level)) throw new Error(`Verfügbare Denkstufen: ${levels.join(', ')}.`);
   await client.request('set_thinking_level', { level });
+  await clearActiveTemplate(client);
   return { level: (await client.request('get_state')).thinkingLevel, levels };
 }
 async function switchModelAndReadThinking(client, provider, id) {
   const model = modelInfo(await client.request('set_model', { provider, modelId: id }, 900000));
-  return { model, thinking: await thinkingProfile(client) };
+  await clearActiveTemplate(client);
+  return { model, thinking: await thinkingProfile(client), activeTemplate: null };
 }
 function projectReference({ projectId, legacyProjectPath }) { return { projectId, legacyProjectPath }; }
 async function snapshot(client = backend, project = cwd, isGeneral = general, identity = projectIdentity) {
@@ -169,7 +183,7 @@ async function snapshot(client = backend, project = cwd, isGeneral = general, id
   ]);
   client.extensionCommands = new Set(commands.filter(command => command.source === 'extension').map(command => command.name));
   const sessionSaved = Boolean(state.sessionFile && fs.existsSync(state.sessionFile));
-  return { cwd: project, general: isGeneral, ...projectReference(identity), messages, projects: projects.filter(item => item !== generalProject), sessionId: state.sessionId, sessionName: state.sessionName, sessionSaved, chatGeneration: client.chatGeneration, model: modelInfo(state.model), thinking, models, commands: commandList(commands.filter(command => !internal(command.name))), busy };
+  return { cwd: project, general: isGeneral, ...projectReference(identity), messages, projects: projects.filter(item => item !== generalProject), sessionId: state.sessionId, sessionName: state.sessionName, sessionSaved, activeTemplate: publicActiveTemplate(client, state.sessionId), chatGeneration: client.chatGeneration, model: modelInfo(state.model), thinking, models, commands: commandList(commands.filter(command => !internal(command.name))), busy };
 }
 function sessionDir(identity = projectIdentity) {
   return path.join(app.getPath('userData'), 'sessions', identity.sessionKey);
@@ -211,7 +225,7 @@ async function openProject(directory, { reload = false, sessionFile, keepExistin
     ] : [];
     const guardArgs = identity.folderId ? ['--require', cwdGuard] : [];
     const client = new Rpc(nodeExecutable(), [...guardArgs, cli, '--mode', 'rpc', ...generalArgs, '--extension', bridge, '--session-dir', sessions, ...sessionArgs], {
-      cwd: project, env: { ...process.env, PI_MANAGED_INSTALL_ROOT: root, PI_DESKTOP_EXPECTED_FOLDER_ID: identity.folderId || '', PI_DESKTOP_GENERAL_WORKSPACE: isGeneral ? '1' : '', PI_DESKTOP_SUBAGENT_POLICY_FILE: isGeneral ? '' : subagentPolicyFile() },
+      cwd: project, env: { ...process.env, PI_MANAGED_INSTALL_ROOT: root, PI_DESKTOP_EXPECTED_FOLDER_ID: identity.folderId || '', PI_DESKTOP_GENERAL_WORKSPACE: isGeneral ? '1' : '', PI_DESKTOP_AGENT_TEMPLATES_FILE: agentTemplatesFile(), PI_DESKTOP_SUBAGENT_POLICY_FILE: isGeneral ? '' : subagentPolicyFile() },
     }, event => eventFrom(client, event), reason => disconnectBackend(client, reason));
     if (!keepExisting) backend = client;
     let state;
@@ -310,7 +324,8 @@ function watchActiveProject() {
 function activateTranscript(client, state) {
   client.chatGeneration = ++chatGeneration;
   client.chatSessionId = state.sessionId;
-  return { ...state, chatGeneration: client.chatGeneration };
+  client.activeTemplate = undefined;
+  return { ...state, activeTemplate: null, chatGeneration: client.chatGeneration };
 }
 async function switchTranscript(client, action) {
   client.switchingTranscript = true;
@@ -376,7 +391,7 @@ async function runBuiltin(client, name, args) {
       }
       case 'thinking': {
         const thinking = args ? await changeThinking(client, args) : await thinkingProfile(client);
-        return { thinking, text: `Denkstufe: ${thinking.level}. Verfügbar: ${thinking.levels.join(', ')}.` };
+        return { thinking, ...(args && { activeTemplate: null }), text: `Denkstufe: ${thinking.level}. Verfügbar: ${thinking.levels.join(', ')}.` };
       }
       case 'new': return { state: await newChat(client) };
       case 'resume': return { chatList: true };
@@ -457,6 +472,79 @@ async function availableTemplateModels() {
       .filter(model => model.levels.length);
   } finally { client.templateQuery = undefined; changing = false; }
 }
+const summarizeTemplate = ({ id, name, provider, modelId, thinkingLevel }) => ({ id, name, provider, modelId, thinkingLevel });
+function publicActiveTemplate(client, sessionId = client.chatSessionId) {
+  const active = client.activeTemplate;
+  return active && active.sessionId === sessionId ? summarizeTemplate(active) : null;
+}
+function forgetActiveTemplate(client) {
+  client.activeTemplate = undefined;
+  if (backend === client) send({ type: 'template_changed', activeTemplate: null, chatGeneration: client.chatGeneration });
+}
+async function requestTemplateAction(client, action, sessionId, suffix = '') {
+  const nonce = randomUUID(), pending = { marker: `pi-desktop:template-action:${nonce}:` };
+  client.templateAction = pending;
+  try {
+    const session = Buffer.from(sessionId).toString('base64url');
+    const result = await client.request('prompt', { message: `/desktop-internal-template ${nonce} ${action} ${session}${suffix}` });
+    const report = JSON.parse(pending.data ?? 'null');
+    if (client !== backend || result?.disposition !== 'handled' || !(report?.ok === true || typeof report?.error === 'string')) {
+      throw new Error('Pi hat den Vorlagenzustand nicht bestätigt.');
+    }
+    return report;
+  } finally { client.templateAction = undefined; }
+}
+async function disconnectUnconfirmedTemplate(client) {
+  forgetActiveTemplate(client);
+  disconnectBackend(client, 'Pi wurde getrennt, weil der Vorlagenzustand nicht bestätigt werden konnte. Öffne den Chat erneut.');
+  await client.stop();
+}
+async function clearActiveTemplate(client) {
+  const active = client.activeTemplate;
+  if (!active) return;
+  try {
+    const result = await requestTemplateAction(client, 'clear', active.sessionId);
+    if (!result.ok) throw new Error(result.error);
+  } catch (error) {
+    await disconnectUnconfirmedTemplate(client);
+    throw error;
+  }
+  if (client.activeTemplate) forgetActiveTemplate(client);
+}
+async function applyAgentTemplate(id) {
+  const client = idleChatClient();
+  const template = loadAgentTemplates(agentTemplatesFile()).find(item => item.id === id);
+  if (!template) return { error: 'Diese Agentenvorlage ist nicht mehr vorhanden.', repair: true };
+  if (!client.extensionCommands?.has('desktop-internal-template')) throw new Error('Pi unterstützt das Anwenden von Agentenvorlagen nicht.');
+  changing = true;
+  try {
+    const before = await client.request('get_state');
+    if (!modelInfo(before.model)) return { error: 'Wähle zuerst ein Modell direkt aus, bevor du eine Vorlage anwendest.' };
+    if (before.model.provider !== template.provider) {
+      const confirmed = await askDesktop({ method: 'confirm', title: 'Modellanbieter wechseln?',
+        message: `Die Vorlage „${template.name}“ verwendet ${template.provider} statt ${before.model.provider}. Neue Nachrichten gehen an den gewählten Anbieter.`,
+        confirmLabel: 'Vorlage anwenden', cancelLabel: 'Abbrechen' });
+      if (!confirmed) return null;
+    }
+    if (quitting || client !== backend || client.chatSessionId !== before.sessionId) return null;
+    checkActiveProject();
+    try {
+      const result = await requestTemplateAction(client, 'apply', before.sessionId, ` ${template.id} ${agentTemplateRevision(template)}`);
+      if (result.unsafe) throw new Error(result.error);
+      if (!result.ok) return { error: result.error, repair: result.repair === true };
+      const after = await client.request('get_state');
+      if (after.sessionId !== before.sessionId || after.model?.provider !== template.provider || after.model?.id !== template.modelId ||
+          after.thinkingLevel !== template.thinkingLevel) throw new Error('Pi hat den Modellwechsel nicht bestätigt.');
+      const thinking = await thinkingProfile(client, after);
+      if (client !== backend || quitting) return null;
+      client.activeTemplate = { ...summarizeTemplate(template), sessionId: after.sessionId };
+      return { model: modelInfo(after.model), thinking, activeTemplate: publicActiveTemplate(client) };
+    } catch (error) {
+      await disconnectUnconfirmedTemplate(client);
+      throw error;
+    }
+  } finally { changing = false; }
+}
 function contextClient() {
   if (general) throw new Error('„Allgemein“ hat keine Projektdateien.');
   return idleChatClient();
@@ -482,6 +570,7 @@ async function reloadEditedContext(client) {
   changing = true;
   const reload = client.internalReload = {};
   try {
+    await clearActiveTemplate(client);
     const result = await client.request('prompt', { message: '/desktop-internal-reload' }, 900000);
     if (result?.disposition !== 'handled' || reload.error) throw new Error(reload.error || 'Pi hat das Neuladen nicht bestätigt.');
     const { models, commands, model, thinking } = await snapshot();
@@ -579,7 +668,23 @@ function handlers() {
     const catalog = sameModel ? null : await availableTemplateModels();
     return saveAgentTemplate(file, draft, catalog);
   });
-  handle('agent-template-delete', id => deleteAgentTemplate(agentTemplatesFile(), id));
+  handle('agent-template-delete', async id => {
+    if (backend?.activeTemplate?.id === id) {
+      const client = idleChatClient();
+      changing = true;
+      try { await clearActiveTemplate(client); }
+      finally { changing = false; }
+    }
+    return deleteAgentTemplate(agentTemplatesFile(), id);
+  });
+  handle('agent-templates-summary', () => loadAgentTemplates(agentTemplatesFile()).map(summarizeTemplate));
+  handle('agent-template-apply', applyAgentTemplate);
+  handle('agent-template-clear', async () => {
+    const client = idleChatClient();
+    changing = true;
+    try { await clearActiveTemplate(client); }
+    finally { changing = false; }
+  });
   handle('subagent-policy', () => normalizePolicy(json(subagentPolicyFile(), null)));
   handle('subagent-policy-save', value => {
     if (busy || changing || promptPending || stopping || quitting) throw new Error('Warte, bis Pi fertig ist, bevor du die Modellauswahl änderst.');
@@ -666,7 +771,7 @@ function handlers() {
         const state = await client.request('get_state').catch(() => null);
         if (!wasBusy) busy = Boolean(state?.isStreaming || state?.isCompacting);
         const thinking = state && await thinkingProfile(client, state).catch(() => undefined);
-        return { ...result, busy, ...(state && { model: modelInfo(state.model) ?? null, thinking }) };
+        return { ...result, busy, ...(state && { model: modelInfo(state.model) ?? null, thinking, activeTemplate: publicActiveTemplate(client, state.sessionId) }) };
       }
       return result;
     } catch (error) { if (!wasBusy) busy = false; throw error; }

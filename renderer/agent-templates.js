@@ -1,4 +1,4 @@
-function createAgentTemplatesPanel({ api, confirmAction, thinkingLabels }) {
+function createAgentTemplatesPanel({ api, confirmAction, thinkingLabels, onChange }) {
   const $ = id => document.getElementById(id);
   const list = $('template-select'), form = $('template-form'), name = $('template-name');
   const thinking = $('template-thinking'), instructions = $('template-instructions');
@@ -8,7 +8,7 @@ function createAgentTemplatesPanel({ api, confirmAction, thinkingLabels }) {
   const blank = () => ({ id: null, name: '', provider: '', modelId: '', thinkingLevel: '', instructions: '' });
   const sameModel = (a, b) => a.provider === b.provider && a.modelId === b.modelId && a.thinkingLevel === b.thinkingLevel;
   let templates = [], catalog = [], baseline, selectedModel, listLoaded = false, catalogError = '';
-  let loading, writing, confirming = false;
+  let loading, writing, confirming = false, repairId;
 
   const modelPicker = createPicker($('template-model'), {
     label: 'Modell für die Vorlage', placeholder: 'Modelle durchsuchen …', emptyBrowse: 'Keine verfügbaren Modelle',
@@ -126,6 +126,7 @@ function createAgentTemplatesPanel({ api, confirmAction, thinkingLabels }) {
       status('Vorlage wird gespeichert …');
       const result = await api['agent-template-save'](draft);
       templates = result.templates;
+      onChange(templates);
       fill(templates.find(template => template.id === result.id));
       status('Vorlage gespeichert.');
       return true;
@@ -138,24 +139,28 @@ function createAgentTemplatesPanel({ api, confirmAction, thinkingLabels }) {
     void perform(async () => {
       if (!await confirmAction('Agentenvorlage löschen?', `„${template.name}“ wird aus deinen Vorlagen entfernt. Chats und Projektanweisungen bleiben erhalten.`, 'Löschen', true)) return false;
       templates = await api['agent-template-delete'](template.id);
+      onChange(templates);
       fill(templates[0]);
       status('Vorlage gelöscht.');
       return true;
     });
   };
 
-  function open() {
+  function open(id) {
+    if (typeof id === 'string') repairId = id;
     if (writing || loading) return;
     status('Vorlagen werden geladen …');
     loading = Promise.allSettled([api['agent-templates-list'](), api['agent-template-models']()]).then(([saved, choices]) => {
-      if (saved.status === 'fulfilled') { templates = saved.value; listLoaded = true; }
+      if (saved.status === 'fulfilled') { templates = saved.value; listLoaded = true; onChange(templates); }
       else listLoaded = false;
       catalog = choices.status === 'fulfilled' ? choices.value : [];
       catalogError = choices.status === 'rejected' ? choices.reason.message : '';
       if (!isDirty() && listLoaded) {
+        const repair = repairId && templates.find(template => template.id === repairId);
         const existing = templates.find(template => template.id === baseline?.id);
-        fill(existing ?? (baseline?.id === null ? baseline : templates[0]));
+        fill(repair || existing || (baseline?.id === null ? baseline : templates[0]));
       } else { renderList(); renderOptions(thinking.value); }
+      repairId = undefined;
       status(saved.status === 'rejected' ? saved.reason.message : isDirty() ? 'Änderungen nicht gespeichert.' : '');
     }).finally(() => { loading = undefined; sync(); });
     sync();

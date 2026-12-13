@@ -6,7 +6,8 @@ const chatScroller = createChatScroller(scroll, chat, $('chat-jump-end'));
 window.addEventListener('beforeunload', chatPosition.save);
 let displayedGeneration, latestGeneration = 0, pendingTranscript = [], historyLoad;
 let cwd, general = false, ready = false, busy = false, locked = false, projects = [], partial, frame, activeQuestion;
-let models = [], currentModel, activeThinking, commands = [], suggestions = [], selectedCommand = 0, commandNavigated = false;
+let models = [], currentModel, activeThinking, activeTemplate, commands = [], suggestions = [], selectedCommand = 0, commandNavigated = false;
+let templateChoices = [], templateRead = 0;
 const hiddenModelsKey = 'pi-desktop-hidden-models';
 const modelKey = model => JSON.stringify([model.provider, model.id]);
 let hiddenModels = new Set();
@@ -59,7 +60,8 @@ const mk = (tag, cls, text) => {
 };
 const modelPicker = createPicker($('model'), {
   label: 'KI-Modell', placeholder: 'Alle Modelle durchsuchen …',
-  emptyBrowse: 'Keine Modelle eingeblendet. Über die Suche findest du alle verfügbaren Modelle.', onSelect: switchModel,
+  emptyBrowse: 'Keine Modelle eingeblendet. Über die Suche findest du alle verfügbaren Modelle.',
+  onSelect: id => typeof id === 'number' ? switchModel(id) : chooseChatTemplate(id),
 });
 const thinkingPicker = createPicker($('thinking'), { label: 'Denkaufwand', placeholder: 'Denkstufe suchen …', onSelect: switchThinking });
 const askPickerRoot = mk('div', 'picker ask-picker');
@@ -470,6 +472,18 @@ function sync() {
 function isLocalCommand(command) {
   return command?.source === 'desktop' && !command.unavailable && command.name !== 'compact';
 }
+function setTemplateChoices(templates) {
+  templateRead++;
+  templateChoices = templates.map(({ id, name, provider, modelId, thinkingLevel }) => ({ id, name, provider, modelId, thinkingLevel }));
+  renderModels();
+}
+async function refreshTemplateChoices() {
+  const read = ++templateRead;
+  try {
+    const templates = await api['agent-templates-summary']();
+    if (read === templateRead) setTemplateChoices(templates);
+  } catch { /* A missing or unreadable list must not block opening a chat. */ }
+}
 function renderModels() {
   const index = models.findIndex(item => item.provider === currentModel?.provider && item.id === currentModel?.id);
   if (index < 0) currentModel = undefined;
@@ -479,12 +493,24 @@ function renderModels() {
     const key = JSON.stringify([provider, name]);
     providerNames.set(key, (providerNames.get(key) || 0) + 1);
   }
-  modelPicker.set(models.map((model, id) => {
+  const templateRows = templateChoices.map(template => {
+    const model = models.find(item => item.provider === template.provider && item.id === template.modelId);
+    const active = activeTemplate?.id === template.id;
+    return { id: `template:${template.id}`, group: 'Agentenvorlagen', label: template.name,
+      selectedLabel: `Vorlage: ${active ? activeTemplate.name : template.name}`,
+      detail: `${template.provider}/${template.modelId} · Denken: ${thinkingLabels[template.thinkingLevel] || template.thinkingLevel}`,
+      badge: model ? undefined : 'Nicht verfügbar' };
+  });
+  if (activeTemplate) templateRows.push({ id: 'template-clear', group: 'Agentenvorlagen', label: 'Vorlage lösen', detail: 'Modell und Denkstufe beibehalten' });
+  const modelRows = models.map((model, id) => {
     const keywords = `${model.provider}/${model.id}`;
     const sharedProvider = providerNames.get(JSON.stringify([model.provider, model.name])) > 1;
     const detail = names.get(model.name) > 1 ? (sharedProvider ? keywords : model.provider) : undefined;
-    return { id, label: model.name, keywords, detail, searchOnly: !modelVisible(model) };
-  }), index, { label: models.length ? 'Modell auswählen' : 'Kein Modell verfügbar' });
+    return { id, label: model.name, keywords, detail, searchOnly: !modelVisible(model), group: templateRows.length ? 'Einzelmodelle' : '' };
+  });
+  const fallback = activeTemplate ? { label: `Vorlage: ${activeTemplate.name}`, detail: `${activeTemplate.provider}/${activeTemplate.modelId}` }
+    : { label: models.length ? 'Modell auswählen' : 'Kein Modell verfügbar' };
+  modelPicker.set([...templateRows, ...modelRows], activeTemplate ? `template:${activeTemplate.id}` : index, fallback);
   if (settingsPanelActive('models') && pendingHiddenModels) renderModelVisibility();
   if (settingsPanelActive('subagents') && subagentDraft) renderSubagentPolicy();
   renderThinking();
@@ -1065,6 +1091,7 @@ async function apply(state) {
     busy = state.busy;
     currentModel = state.model;
     activeThinking = state.thinking;
+    activeTemplate = state.activeTemplate ?? null;
     models = state.models;
     commands = state.commands;
     renderModels();
@@ -1875,7 +1902,7 @@ $('usage-open').onclick = () => {
 };
 $('usage-close').onclick = () => usageDialog.close();
 const providerPanel = settingsPanels.providers, visibilitySearch = $('models-search');
-const templateView = createAgentTemplatesPanel({ api, confirmAction, thinkingLabels });
+const templateView = createAgentTemplatesPanel({ api, confirmAction, thinkingLabels, onChange: setTemplateChoices });
 function settingsSwitchBlocked(panel) {
   return subagentSaving || templateView.pending() || runtimeUpdateView.isInstalling()
     || (activeSettingsPanel === 'providers' && providerBusy && panel !== 'providers');
@@ -2193,12 +2220,41 @@ $('templates-open').onclick = () => openSettings('templates');
 $('model-connect').onclick = () => { providerOpenedWithinSettings = false; openProviderPanel(); };
 $('runtime-open').onclick = () => { runtimeUpdateView.renderSettings(); selectSettingsPanel('runtime'); };
 $('provider-close').onclick = closeProviderPanel;
+async function chooseChatTemplate(choice) {
+  if (!ready || !activeChat || locked || historyLoad || busy || sending || stopping) return;
+  const id = typeof choice === 'string' && choice.startsWith('template:') ? choice.slice('template:'.length) : '';
+  const clear = choice === 'template-clear';
+  if (!clear && !id) return;
+  locked = true;
+  sync();
+  let repair;
+  try {
+    if (clear) { await api['agent-template-clear'](); activeTemplate = null; }
+    else {
+      const result = await api['agent-template-apply'](id);
+      if (result?.error) {
+        notice(result.error, true);
+        if (result.repair) repair = result.error;
+      } else if (result) {
+        ({ model: currentModel, thinking: activeThinking, activeTemplate } = result);
+      }
+    }
+  } catch (error) { notice(error.message, true); }
+  finally { locked = false; renderModels(); sync(); }
+  if (repair && await confirmAction('Agentenvorlage prüfen?', repair, 'Vorlage bearbeiten')) {
+    openSettings('templates');
+    templateView.open(id);
+  }
+}
 async function switchModel(index) {
   const model = models[index];
   if (!model || locked || busy || sending || stopping || !ready) return;
   locked = true;
   sync();
-  try { ({ model: currentModel, thinking: activeThinking } = await api['set-model'](model.provider, model.id)); }
+  try {
+    ({ model: currentModel, thinking: activeThinking } = await api['set-model'](model.provider, model.id));
+    activeTemplate = null;
+  }
   catch (error) { notice(error.message, true); }
   finally { locked = false; renderModels(); sync(); }
 }
@@ -2206,9 +2262,9 @@ async function switchThinking(level) {
   if (!ready || locked || busy || sending || stopping || !activeThinking?.levels.includes(level) || activeThinking.level === level) return;
   locked = true;
   sync();
-  try { activeThinking = await api['set-thinking'](level); }
+  try { activeThinking = await api['set-thinking'](level); activeTemplate = null; }
   catch (error) { notice(error.message, true); }
-  finally { locked = false; renderThinking(); sync(); }
+  finally { locked = false; renderModels(); sync(); }
 }
 draft.oninput = () => { queueDraftSave(); updateCommands(); sync(); };
 draft.onfocus = () => { updateCommands(); sync(); };
@@ -2517,6 +2573,7 @@ async function sendPrompt(queueMode) {
       if (response.models) models = response.models;
       if (Object.hasOwn(response, 'model')) currentModel = response.model;
       if (response.thinking) activeThinking = response.thinking;
+      if (Object.hasOwn(response, 'activeTemplate')) activeTemplate = response.activeTemplate;
       renderModels();
       if (!response.state?.cwd) busy = Boolean(response.busy ?? response.state?.busy);
       showStatus(busy ? 'Pi arbeitet …' : 'Bereit');
@@ -2578,6 +2635,7 @@ function receiveEvent(event) {
       chatRead++;
       chatEntries = [];
       activeChat = activeChatName = chatListError = undefined;
+      activeTemplate = null;
       chatLoaded = false;
       if (renameDialog.open) renameDialog.close();
       renderChats();
@@ -2594,6 +2652,7 @@ function receiveEvent(event) {
       displayedGeneration = undefined;
       saveDraft();
       ready = busy = false;
+      activeTemplate = null;
       $('git-branch').hidden = true;
       models = []; currentModel = activeThinking = undefined; commands = [];
       quotaReports.clear();
@@ -2634,6 +2693,10 @@ function receiveEvent(event) {
       break;
     case 'limits_updated': recordQuota(event.provider, event.report); void refreshUsage(); break;
     case 'session_info_changed': void refreshChats(); break;
+    case 'template_changed':
+      activeTemplate = event.activeTemplate ?? null;
+      renderModels(); sync();
+      break;
     case 'thinking_level_changed':
       if (activeThinking && typeof event.level === 'string') {
         activeThinking = { ...activeThinking, level: event.level };
@@ -2685,4 +2748,5 @@ api.onEvent(receiveEvent);
 renderModels();
 sync();
 runChange(() => api.init());
+void refreshTemplateChoices();
 void runtimeUpdateView.check();

@@ -169,8 +169,11 @@ app.whenReady().then(async () => {
   const inPage = script => run(`(() => {
     const $ = id => document.getElementById(id);
     const escape = id => $(id).dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
-    ${script}
-  })()`);
+    try { ${script} } catch (error) { return { __error: error.stack || String(error) }; }
+  })()`).then(result => {
+    if (result?.__error) throw new Error(result.__error);
+    return result;
+  });
   assert.deepEqual(await inPage(`
     escape('queue-later');
     const queueClosed = $('queue-choice').hidden && document.activeElement === $('draft');
@@ -563,6 +566,34 @@ app.whenReady().then(async () => {
   assert.deepEqual(await inPage(`return [$('template-select').value, $('template-model').textContent.includes('alternative'),
     $('template-instructions').value, $('template-save').disabled];`),
   ['fixture-template', true, 'Kurze, eigene Testanweisung.', true]);
+  assert.deepEqual(await inPage(`
+    $('settings-close').click();
+    testComposerState(true);
+    $('model').querySelector('.picker-trigger').click();
+    const search = $('model').querySelector('.picker-search');
+    search.value = 'test';
+    search.dispatchEvent(new Event('input'));
+    const groups = Array.from($('model').querySelectorAll('.picker-group'), heading => heading.textContent);
+    Array.from($('model').querySelectorAll('[role=option]')).find(option => option.textContent.includes('Testvorlage')).click();
+    return groups;
+  `), ['Agentenvorlagen', 'Einzelmodelle'], 'templates are searchable and grouped separately from models');
+  for (let attempt = 0; attempt < 100; attempt++) {
+    if (await inPage(`return !locked && activeTemplate?.id === 'fixture-template';`)) break;
+    await new Promise(resolve => setTimeout(resolve, 20));
+    assert.ok(attempt < 99, 'agent template did not apply');
+  }
+  assert.deepEqual(await inPage(`return [currentModel.provider, activeThinking.level, $('model').querySelector('.picker-value').textContent];`),
+    ['alternative', 'off', 'Vorlage: Testvorlage']);
+  await inPage(`
+    $('model').querySelector('.picker-trigger').click();
+    Array.from($('model').querySelectorAll('[role=option]')).find(option => option.textContent.includes('Vorlage lösen')).click();
+  `);
+  for (let attempt = 0; attempt < 100; attempt++) {
+    if (await inPage(`return !locked && !activeTemplate;`)) break;
+    await new Promise(resolve => setTimeout(resolve, 20));
+    assert.ok(attempt < 99, 'agent template was not detached');
+  }
+  assert.deepEqual(await inPage(`return [currentModel.provider, activeThinking.level];`), ['alternative', 'off']);
   assert.deepEqual(pageErrors, []);
   console.log('Responsive layout, model availability, composer and settings smoke test passed');
   app.exit(0);

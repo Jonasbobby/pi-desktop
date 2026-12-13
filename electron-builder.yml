@@ -9,6 +9,10 @@ extraResources:
     to: pi-extension/usage-headers.cjs
   - from: desktop-subagent.ts
     to: pi-extension/desktop-subagent.ts
+  - from: desktop-template-session.ts
+    to: pi-extension/desktop-template-session.ts
+  - from: main/agent-templates.cjs
+    to: pi-extension/main/agent-templates.cjs
   - from: subagent-routing.cjs
     to: pi-extension/subagent-routing.cjs
   - from: rpc.cjs
@@ -26,7 +30,6 @@ files:
   - LICENSE
   - main.cjs
   - main/updates.cjs
-  - main/agent-templates.cjs
   - main/project-identity.cjs
   - main/project-relocation.cjs
   - main/project-cwd.cjs

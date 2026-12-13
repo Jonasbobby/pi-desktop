@@ -36,12 +36,12 @@ function createPicker(root, { label, placeholder, emptyBrowse = 'Keine Treffer',
   panel.append(search, list, empty);
   root.append(trigger, panel);
 
-  let items = [], visible = [], selected, active = -1;
+  let items = [], visible = [], optionNodes = [], selected, active = -1;
   function highlight(index) {
-    const previous = list.children[active];
+    const previous = optionNodes[active];
     previous?.classList.remove('picker-active');
     active = index;
-    const current = list.children[active];
+    const current = optionNodes[active];
     if (!current) { search.removeAttribute('aria-activedescendant'); return; }
     current.classList.add('picker-active');
     search.setAttribute('aria-activedescendant', current.id);
@@ -61,7 +61,7 @@ function createPicker(root, { label, placeholder, emptyBrowse = 'Keine Treffer',
       ? terms.every(term => `${item.label} ${item.detail || ''} ${item.keywords || ''}`.toLowerCase().includes(term))
       : !item.searchOnly);
     empty.textContent = terms.length ? 'Keine Treffer' : emptyBrowse;
-    list.replaceChildren(...visible.map((item, index) => {
+    optionNodes = visible.map((item, index) => {
       const li = node('li', 'picker-option');
       li.id = `${list.id}-${index}`;
       li.setAttribute('role', 'option');
@@ -74,7 +74,18 @@ function createPicker(root, { label, placeholder, emptyBrowse = 'Keine Treffer',
       li.onmousedown = event => event.preventDefault();
       li.onclick = () => choose(index);
       return li;
-    }));
+    });
+    const rows = [];
+    for (const [index, item] of visible.entries()) {
+      if (item.group && item.group !== visible[index - 1]?.group) {
+        const heading = node('li', 'picker-group', item.group);
+        heading.setAttribute('role', 'presentation');
+        rows.push(heading);
+      }
+      if (item.group) optionNodes[index].setAttribute('aria-label', [item.group, item.label, item.detail, item.badge].filter(Boolean).join(' · '));
+      rows.push(optionNodes[index]);
+    }
+    list.replaceChildren(...rows);
     empty.hidden = visible.length > 0;
     active = -1;
     list.scrollTop = 0;

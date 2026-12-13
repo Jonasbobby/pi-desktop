@@ -80,7 +80,7 @@ export function registerDesktopSubagent(pi: ExtensionAPI) {
       let complete!: (error?: string) => void;
       const settled = new Promise<string | undefined>(resolve => { complete = resolve; });
       const child = new Rpc(process.execPath, [cli, '--mode', 'rpc', '--no-session', '--no-approve', '--no-mcp', '--tools', args.role === 'worker' ? writeTools : readOnlyTools], {
-        cwd: ctx.cwd, env: { ...process.env, PI_DESKTOP_SUBAGENT_POLICY_FILE: '' },
+        cwd: ctx.cwd, env: { ...process.env, PI_DESKTOP_SUBAGENT_POLICY_FILE: '', PI_DESKTOP_AGENT_TEMPLATES_FILE: '' },
       }, event => {
         if (event.type === 'message_end' && event.message?.role === 'assistant') usageMessages.push(event.message);
         if (event.type === 'tool_execution_start') onUpdate?.(answer(`${taskTitle}\nTool: ${event.toolName}`, false, 'running', event.toolName));
