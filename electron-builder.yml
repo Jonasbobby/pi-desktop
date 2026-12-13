@@ -67,6 +67,7 @@ files:
   - pi-update.cjs
   - commands.cjs
   - images.cjs
+  - prompt-attachments.cjs
   - provider-auth.cjs
   - chat-sessions.cjs
   - chat-index.cjs

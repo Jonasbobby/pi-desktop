@@ -545,6 +545,9 @@ dialog .actions { margin-top: 12px; flex-wrap: wrap; }
 .attachment { position: relative; }
 .attachment img { width: 92px; height: 66px; background: var(--base); }
 .attachment-remove { position: absolute; top: 3px; right: 3px; padding: 0 6px; background: var(--base); border-color: var(--line); }
+.attachment-chip { display: flex; align-items: center; gap: 7px; max-width: 250px; padding: 7px 30px 7px 10px; border: 1px solid var(--line); border-radius: 7px; background: var(--base); font-size: 12px; }
+.attachment-kind { flex: none; padding: 1px 6px; border-radius: 4px; background: var(--tint); color: var(--tint-text); font-weight: 700; }
+.attachment-name { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .attachment-error { margin: 0; color: var(--danger-text); font-size: 12px; overflow-wrap: anywhere; max-height: 3.2em; overflow-y: auto; }
 .attachment-error:not(:empty) { margin: 3px 4px 6px; }
 #attach { display: grid; place-items: center; width: 34px; height: 34px; margin-right: auto; padding: 0; color: var(--accent); font-size: 22px; line-height: 1; }

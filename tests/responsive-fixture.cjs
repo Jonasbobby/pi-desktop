@@ -10,7 +10,7 @@ const state = {
 };
 let onEvent, fixtureSessionId = state.sessionId, pendingPrompt, releaseRuntimeCheck, checks = 0, installs = 0;
 let runtimeReply = { status: 'error', current: '1.10.0' }, holdRuntimeCheck = false;
-const stops = [], prompts = [], replies = [], copiedCode = [], copiedAnswers = [], savedSubagentPolicies = [], removedProjects = [];
+const stops = [], prompts = [], promptCalls = [], replies = [], copiedCode = [], copiedAnswers = [], savedSubagentPolicies = [], removedProjects = [];
 let subagentPolicy = { mode: 'selected', allowed: [JSON.stringify(['offline', 'test'])] };
 let agentTemplates = [];
 const favoriteOrdinalsFixture = new Set();
@@ -78,7 +78,9 @@ contextBridge.exposeInMainWorld('pi', {
   'set-model': async (provider, id) => ({
     model: availableModels.find(item => item.provider === provider && item.id === id), thinking: state.thinking
   }),
-  prompt: async text => {
+  prompt: async (...args) => {
+    promptCalls.push(args);
+    const text = args[0];
     prompts.push(text);
     if (text.startsWith('Draft submission: ')) {
       await new Promise((resolve, reject) => {
@@ -95,6 +97,7 @@ contextBridge.exposeInMainWorld('testPrompts', () => prompts.slice());
 contextBridge.exposeInMainWorld('testReplies', () => replies.slice());
 contextBridge.exposeInMainWorld('testCopiedCode', () => copiedCode.slice());
 contextBridge.exposeInMainWorld('testCopiedAnswers', () => copiedAnswers.slice());
+contextBridge.exposeInMainWorld('testPromptCalls', () => promptCalls.slice());
 contextBridge.exposeInMainWorld('testSubagentPolicies', () => savedSubagentPolicies.slice());
 contextBridge.exposeInMainWorld('testRemovedProjects', () => removedProjects.slice());
 contextBridge.exposeInMainWorld('testRuntime', {

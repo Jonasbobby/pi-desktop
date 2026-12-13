@@ -61,7 +61,12 @@ if (!process.versions.electron) {
         assert.equal(body.model, 'local-test');
         assert.ok(!body.tools?.length, 'folderless sessions do not expose tools');
         assert.ok(raw.includes(globalText) && !raw.includes(folderText), 'only global instructions are included');
-        const input = raw.includes(tempText) ? tempText : normalText;
+        let input;
+        if (raw.includes('Bitte Datei prüfen')) {
+          assert.ok(raw.includes('Hallo Datei'), 'attached file text reaches the model');
+          assert.ok(raw.includes('Weblink: https://example.com/seite?x=1'), 'attached weblink reaches the model');
+          input = 'Bitte Datei prüfen';
+        } else input = raw.includes(tempText) ? tempText : normalText;
         assert.ok(raw.includes(input));
         if (input === tempText) assert.ok(!raw.includes(normalText));
         requests++;
@@ -148,6 +153,22 @@ if (!process.versions.electron) {
       await send(tempText);
       await run(`input('${tempDraft}');`);
       assert.equal(requests, 4);
+      await run(`{
+        const files = new DataTransfer();
+        files.items.add(new File(['Hallo Datei'], 'notiz.txt', { type: 'text/plain' }));
+        $('text-files').files = files.files;
+        $('text-files').dispatchEvent(new Event('change'));
+      }`);
+      await until('File attachment did not appear', () => run("return $('attachments').textContent.includes('notiz.txt');"));
+      await run("$('attach').click(); [...$('context-menu').querySelectorAll('button')].find(button => button.textContent === 'Weblink…').click();");
+      await until('Weblink dialog did not open', () => run("return $('link-attach').open;"));
+      await run("$('link-url').value = 'https://example.com/seite?x=1'; $('link-form').dispatchEvent(new Event('submit', { cancelable: true }));");
+      await until('Weblink chip did not appear', () => run("return $('attachments').textContent.includes('example.com');"));
+      assert.equal(await run("return $('chat-search').hidden;"), true, 'temporary chat has no chat search');
+      await run("input('Bitte Datei prüfen'); $('send').click();");
+      await until('Attachment reply did not arrive', () => run("return $('chat').textContent.includes('Fixture reply Bitte Datei prüfen') && !$('new').disabled;"));
+      assert.equal(requests, 5);
+      assert.deepEqual(await clean(), [4, '', 0], 'attachments were consumed by the temporary send');
     } else {
       assert.match(await run("return $('chat').textContent;"), new RegExp(normalText));
       assert.equal(await run("return $('draft').value;"), normalDraft);
@@ -161,7 +182,7 @@ if (!process.versions.electron) {
     const journals = journalContents();
     assert.equal(journals.length, 1);
     assert.match(journals[0], new RegExp(normalText));
-    assert.ok(!journals[0].includes(tempText) && !journals[0].includes(tempDraft));
+    assert.ok(!journals[0].includes(tempText) && !journals[0].includes(tempDraft) && !journals[0].includes('Hallo Datei'));
     const storage = await run('return Object.entries(localStorage);');
     assert.ok(!JSON.stringify(storage).includes(tempDraft));
     assert.ok(!storage.some(([key]) => (key.startsWith('pi-desktop-draft:') || key.startsWith('pi-desktop-chat-position:')) && key.includes('pi-desktop:temporary')));

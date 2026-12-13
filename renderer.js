@@ -17,7 +17,7 @@ try {
 } catch { /* A missing or invalid preference leaves all models visible. */ }
 const modelVisible = model => !hiddenModels.has(modelKey(model));
 const thinkingLabels = { off: 'Aus', minimal: 'Minimal', low: 'Niedrig', medium: 'Mittel', high: 'Hoch', xhigh: 'Sehr hoch', max: 'Maximum' };
-let sending = false, stopping = false, attachments = [], imageLoad;
+let sending = false, stopping = false, attachments = [], attachmentLoad;
 const imageTypes = ['image/png', 'image/jpeg', 'image/webp'];
 const chatSearch = $('chat-search'), renameDialog = $('chat-rename');
 const searchList = $('chat-search-list'), searchStatus = $('chat-search-status');
@@ -636,7 +636,7 @@ document.addEventListener('keydown', event => {
 function sync() {
   const unavailable = locked || Boolean(historyLoad) || busy || sending || stopping;
   $('open').disabled = unavailable;
-  runtimeUpdateView.syncControls(unavailable || Boolean(imageLoad));
+  runtimeUpdateView.syncControls(unavailable || Boolean(attachmentLoad));
   for (const button of $('projects').querySelectorAll('button')) {
     button.disabled = unavailable || (!ready && Boolean(button.closest('.project-chats')));
   }
@@ -662,10 +662,10 @@ function sync() {
   modelPicker.disable(!ready || unavailable || !models.length);
   thinkingPicker.disable(!ready || unavailable || !currentModel || (activeThinking?.levels.length ?? 0) <= 1);
   draft.readOnly = sending;
-  $('attach').disabled = !canReadScreenshots() || attachments.length >= 4;
+  $('attach').disabled = !canReadAttachments() || attachments.length >= 4;
   for (const button of $('attachments').querySelectorAll('button')) button.disabled = sending;
   const canSend = currentModel || (!busy && !attachments.length && isLocalCommand(promptCommand(draft.value)));
-  sendButton.disabled = !ready || !activeChat || !canSend || locked || sending || stopping || Boolean(imageLoad) || (!draft.value.trim() && !attachments.length);
+  sendButton.disabled = !ready || !activeChat || !canSend || locked || sending || stopping || Boolean(attachmentLoad) || (!draft.value.trim() && !attachments.length);
   renderStatus();
   const stopFocused = document.activeElement === stopButton;
   stopButton.hidden = !busy;
@@ -1209,7 +1209,7 @@ function selectChatDraft(state, resetTemporary = false) {
   saveDraft();
   const previous = draftScope, saved = composerDrafts.read(next);
   draftScope = next;
-  imageLoad = undefined;
+  attachmentLoad = undefined;
   setAttachmentError();
   if (previous.temporary || next.temporary) {
     chatFindInput.value = '';
@@ -2916,7 +2916,12 @@ function imagePreview(image) {
   return img;
 }
 function setAttachmentError(message = '') { $('attachment-error').textContent = message; }
-function canReadScreenshots() { return !draft.disabled && !locked && !sending && !imageLoad; }
+function canReadAttachments() { return !draft.disabled && !locked && !sending && !attachmentLoad; }
+function attachmentChip(kindLabel, name) {
+  const chip = mk('span', 'attachment-chip');
+  chip.append(mk('span', 'attachment-kind', kindLabel), mk('span', 'attachment-name', name));
+  return chip;
+}
 function renderAttachments() {
   const strip = $('attachments');
   strip.replaceChildren();
@@ -2926,55 +2931,108 @@ function renderAttachments() {
     remove.type = 'button';
     remove.setAttribute('aria-label', `${attachment.name} entfernen`);
     remove.onclick = () => { attachments.splice(index, 1); setAttachmentError(); renderAttachments(); sync(); };
-    item.append(imagePreview(attachment), remove);
-    item.title = attachment.name;
+    const preview = attachment.kind === 'file' ? attachmentChip('Datei', attachment.name)
+      : attachment.kind === 'link' ? attachmentChip('Weblink', attachment.name)
+      : imagePreview(attachment);
+    if (preview) item.append(preview);
+    item.append(remove);
+    item.title = attachment.kind === 'link' ? attachment.url : attachment.name;
     strip.append(item);
   }
   strip.hidden = !attachments.length;
 }
-async function addScreenshots(files) {
-  if (!files.length || !canReadScreenshots()) return;
+const textFileExtensions = new Set(['txt', 'md', 'markdown', 'json', 'csv', 'log', 'js', 'mjs', 'cjs', 'ts', 'tsx', 'jsx', 'py', 'rb', 'java', 'c', 'h', 'cpp', 'hpp', 'cs', 'go', 'rs', 'php', 'html', 'htm', 'css', 'xml', 'yml', 'yaml', 'toml', 'ini', 'sql', 'sh', 'ps1']);
+const maxTextAttachmentBytes = 128 * 1024;
+function supportedTextFile(file) {
+  const extension = file.name.toLowerCase().split('.').at(-1);
+  return textFileExtensions.has(extension) || file.type.startsWith('text/');
+}
+async function addAttachments(files) {
+  if (!files.length || !canReadAttachments()) return;
   const project = cwd, load = {};
-  const sameDraft = () => imageLoad === load && project === cwd;
+  const sameDraft = () => attachmentLoad === load && project === cwd;
   let error;
   setAttachmentError();
-  imageLoad = load;
+  attachmentLoad = load;
   sync();
   try {
     for (const file of files) {
       if (!sameDraft()) break;
-      if (attachments.length >= 4) { error = 'Pro Nachricht passen bis zu vier Screenshots.'; break; }
-      if (!imageTypes.includes(file.type) || !file.size || file.size > 5 * 1024 * 1024) {
-        error = 'Nur PNG, JPEG oder WebP bis 5 MB sind erlaubt.';
-        continue;
+      if (attachments.length >= 4) { error ??= 'Pro Nachricht passen bis zu vier Anhänge.'; break; }
+      if (imageTypes.includes(file.type)) {
+        if (!file.size || file.size > 5 * 1024 * 1024) { error ??= 'Nur PNG, JPEG oder WebP bis 5 MB sind erlaubt.'; continue; }
+        const data = await new Promise((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onload = () => resolve(reader.result.split(',')[1]);
+          reader.onerror = reject;
+          reader.readAsDataURL(file);
+        });
+        if (sameDraft()) attachments.push({ kind: 'image', name: file.name || 'Screenshot', mimeType: file.type, data });
+      } else if (supportedTextFile(file)) {
+        if (!file.size) { error ??= `${file.name} ist leer.`; continue; }
+        if (file.size > maxTextAttachmentBytes) { error ??= `${file.name} ist größer als 128 KiB.`; continue; }
+        const text = await file.text();
+        if (sameDraft()) attachments.push({ kind: 'file', name: file.name || 'Datei', text });
+      } else {
+        error ??= `Datei wird nicht unterstützt: ${file.name}. Erlaubt sind Bilder sowie Textdateien (.txt, .md, .json, .csv, .log und Code).`;
       }
-      const data = await new Promise((resolve, reject) => {
-        const reader = new FileReader();
-        reader.onload = () => resolve(reader.result.split(',')[1]);
-        reader.onerror = reject;
-        reader.readAsDataURL(file);
-      });
-      if (sameDraft()) attachments.push({ name: file.name || 'Screenshot', mimeType: file.type, data });
     }
-  } catch { error = 'Der Screenshot konnte nicht gelesen werden.'; }
+  } catch { error ??= 'Die Datei konnte nicht gelesen werden.'; }
   finally {
-    if (imageLoad === load) {
+    if (attachmentLoad === load) {
       if (sameDraft()) setAttachmentError(error);
-      imageLoad = undefined;
+      attachmentLoad = undefined;
       renderAttachments();
       sync();
     }
   }
 }
-$('attach').onclick = () => $('image-files').click();
-$('image-files').onchange = event => {
-  const files = Array.from(event.currentTarget.files);
-  event.currentTarget.value = '';
-  void addScreenshots(files);
+function openLinkAttach() {
+  $('link-url').value = '';
+  $('link-error').hidden = true;
+  $('link-attach').showModal();
+  $('link-url').focus();
+}
+$('link-cancel').onclick = () => $('link-attach').close();
+$('link-form').onsubmit = event => {
+  event.preventDefault();
+  const raw = $('link-url').value.trim();
+  const fail = message => { $('link-error').textContent = message; $('link-error').hidden = false; };
+  let url;
+  try { url = new URL(raw); }
+  catch { return fail('Gib eine gültige URL mit http:// oder https:// ein.'); }
+  if (!['http:', 'https:'].includes(url.protocol) || !url.hostname || url.username || url.password) {
+    return fail('Gib eine URL mit http:// oder https:// ohne Zugangsdaten ein.');
+  }
+  if (attachments.length >= 4) return fail('Pro Nachricht passen bis zu vier Anhänge.');
+  if (attachments.some(attachment => attachment.kind === 'link' && attachment.url === url.href)) {
+    return fail('Dieser Weblink ist bereits angehängt.');
+  }
+  attachments.push({ kind: 'link', name: url.hostname, url: url.href });
+  $('link-attach').close();
+  setAttachmentError();
+  renderAttachments();
+  sync();
+}
+$('attach').onclick = event => {
+  if ($('attach').disabled) return;
+  const full = attachments.length >= 4;
+  showContextMenu(event, [
+    { label: 'Bild', disabled: full, action: () => $('image-files').click() },
+    { label: 'Datei', disabled: full, action: () => $('text-files').click() },
+    { label: 'Weblink…', disabled: full, action: openLinkAttach },
+  ], $('attach'));
 };
+for (const input of [$('image-files'), $('text-files')]) {
+  input.onchange = event => {
+    const files = Array.from(event.currentTarget.files);
+    event.currentTarget.value = '';
+    void addAttachments(files);
+  };
+}
 draft.onpaste = event => {
-  const files = [...event.clipboardData.files].filter(file => file.type.startsWith('image/'));
-  if (files.length) { event.preventDefault(); void addScreenshots(files); }
+  const files = [...event.clipboardData.files];
+  if (files.length) { event.preventDefault(); void addAttachments(files); }
 };
 const dropArea = document.querySelector('main'), dropHint = $('drop-hint');
 let dragDepth = 0;
@@ -2984,12 +3042,12 @@ dropArea.addEventListener('dragenter', event => {
   if (!fileDrag(event)) return;
   event.preventDefault();
   dragDepth++;
-  dropHint.hidden = !canReadScreenshots();
+  dropHint.hidden = !canReadAttachments();
 });
 dropArea.addEventListener('dragover', event => {
   if (!fileDrag(event)) return;
   event.preventDefault();
-  const allowed = canReadScreenshots();
+  const allowed = canReadAttachments();
   event.dataTransfer.dropEffect = allowed ? 'copy' : 'none';
   dropHint.hidden = !allowed;
 });
@@ -3001,7 +3059,7 @@ dropArea.addEventListener('drop', event => {
   if (!fileDrag(event)) return;
   event.preventDefault();
   endImageDrag();
-  if (canReadScreenshots()) { void addScreenshots([...event.dataTransfer.files]); draft.focus({ preventScroll: true }); }
+  if (canReadAttachments()) { void addAttachments([...event.dataTransfer.files]); draft.focus({ preventScroll: true }); }
 });
 // File drops elsewhere in the window must not navigate away from the app.
 window.addEventListener('dragover', event => { if (fileDrag(event)) event.preventDefault(); });
@@ -3134,10 +3192,15 @@ applyThemeSelection(...Object.values(normalizeThemeSelection(storedDesign, store
 saveThemeSelection();
 async function sendPrompt(queueMode) {
   if (sendButton.disabled || (queueMode && !busy)) return;
-  const text = draft.value, images = attachments;
-  const message = text.trim() ? text : 'Schau dir den angehängten Screenshot an.';
+  const text = draft.value, allAttachments = attachments;
+  const images = allAttachments.filter(attachment => attachment.kind === 'image');
+  const textSections = allAttachments.filter(attachment => attachment.kind === 'file' || attachment.kind === 'link')
+    .map(attachment => attachment.kind === 'file'
+      ? { kind: 'file', name: attachment.name, text: attachment.text }
+      : { kind: 'link', url: attachment.url });
+  const message = text.trim() ? text : images.length ? 'Schau dir den angehängten Screenshot an.' : '';
   const source = promptCommand(message)?.source;
-  if (images.length && ['desktop', 'extension'].includes(source)) return setAttachmentError('Befehle können nicht zusammen mit Screenshots ausgeführt werden.');
+  if (allAttachments.length && ['desktop', 'extension'].includes(source)) return setAttachmentError('Befehle können nicht zusammen mit Anhängen ausgeführt werden.');
   if (images.length && currentModel?.supportsImages === false) return setAttachmentError('Das aktive Modell unterstützt keine Bilder. Wähle ein bildfähiges Modell.');
   if ((busy || queueMode) && ['desktop', 'extension'].includes(source)) {
     if (!queueChoice.hidden) setFooterPanel(undefined, draft);
@@ -3154,7 +3217,7 @@ async function sendPrompt(queueMode) {
   const leftTemporaryScope = () => submittedScope !== draftScope && (submittedScope.temporary || temporary);
   saveDraft();
   if (message.trim() === '/model' && models.length) {
-    clearSubmittedDraft(submittedScope, text, images);
+    clearSubmittedDraft(submittedScope, text, allAttachments);
     sync();
     modelPicker.open();
     return;
@@ -3168,8 +3231,8 @@ async function sendPrompt(queueMode) {
   }
   sync();
   try {
-    const response = await api.prompt(message, queueMode, images.map(({ mimeType, data }) => ({ mimeType, data })));
-    clearSubmittedDraft(submittedScope, text, images);
+    const response = await api.prompt(message, queueMode, images.map(({ mimeType, data }) => ({ mimeType, data })), textSections);
+    clearSubmittedDraft(submittedScope, text, allAttachments);
     if (response?.disposition === 'handled') {
       if (leftTemporaryScope()) return;
       if (response.state && !await apply(response.state)) return;
@@ -3205,7 +3268,7 @@ async function sendPrompt(queueMode) {
       saveDraft();
     }
     showStatus(busy ? 'Pi arbeitet …' : ready ? 'Bereit' : 'Verbindung getrennt');
-    if (images.length) setAttachmentError(error.message);
+    if (allAttachments.length) setAttachmentError(error.message);
     else notice(error.message, true);
   } finally { sending = false; sync(); }
 }

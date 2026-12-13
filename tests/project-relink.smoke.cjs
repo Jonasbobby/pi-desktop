@@ -126,6 +126,7 @@ async function verify() {
   assert.equal(read(source), original);
   await run(`
     const article = [...document.querySelectorAll('article.assistant')].find(node => node.textContent.includes('Original chat body'));
+    article.dispatchEvent(new PointerEvent('pointerover', { bubbles: true }));
     article.querySelector('.answer-head').focus();
   `);
   await until('Favorite was lost after relinking back', () => run("return [...document.querySelectorAll('article.assistant')].find(node => node.textContent.includes('Original chat body'))?.querySelector('.answer-favorite')?.textContent === '★';"));

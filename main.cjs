@@ -17,6 +17,7 @@ const { relocateProject } = require('./main/project-relocation.cjs');
 const { builtins, commandList, parseCommand, modelInfo, findModel } = require('./commands.cjs');
 const { contextFiles, readContext, saveContext, projectContextDraft, createProjectContext, createGlobalContext } = require(path.join(extensionDir, 'context-files.cjs'));
 const { promptImages } = require('./images.cjs');
+const { promptTextSections } = require('./prompt-attachments.cjs');
 const { providerRuntime, providerList, AuthFlow } = require('./provider-auth.cjs');
 const { chatManager, normalizedChatName } = require('./chat-sessions.cjs');
 const { createChatIndex } = require('./chat-index.cjs');
@@ -1053,10 +1054,12 @@ function handlers() {
     catch (error) { throw new Error(`Projektliste konnte nicht gespeichert werden: ${error.message}`); }
     return projects.filter(item => item !== generalProject);
   });
-  handle('prompt', async (message, queueMode, attachments) => {
+  handle('prompt', async (message, queueMode, attachments, textSections) => {
     if (!backend || changing || promptPending || stopping || quitting || (!queueMode && (busy || questions.size))) throw new Error('Pi ist noch nicht bereit.');
     checkActiveProject();
-    if (typeof message !== 'string' || !message.trim() || message.length > 200000) throw new Error('Ungültige oder zu lange Nachricht.');
+    if (typeof message !== 'string' || message.length > 200000) throw new Error('Ungültige oder zu lange Nachricht.');
+    const sections = promptTextSections(textSections);
+    if (!message.trim() && !sections.length) throw new Error('Ungültige oder zu lange Nachricht.');
     if (queueMode !== undefined && !['steer', 'followUp'].includes(queueMode)) throw new Error('Unbekannter Warteschlangenmodus.');
     if (queueMode && !busy) throw new Error('Der laufende Auftrag ist beendet. Prüfe deinen Entwurf und sende ihn bei Bedarf erneut.');
     const client = backend;
@@ -1065,13 +1068,15 @@ function handlers() {
     if (internal(command?.name)) throw new Error('Dieser Befehl ist für Pi Desktop reserviert.');
     const builtin = command && Object.hasOwn(builtins, command.name);
     const images = promptImages(attachments);
-    if (images.length && (builtin || client.extensionCommands?.has(command?.name))) throw new Error('Befehle können nicht zusammen mit Screenshots ausgeführt werden.');
+    if (images.length + sections.length > 4) throw new Error('Maximal vier Anhänge pro Nachricht.');
+    if ((images.length || sections.length) && (builtin || client.extensionCommands?.has(command?.name))) throw new Error('Befehle können nicht zusammen mit Anhängen ausgeführt werden.');
     if (queueMode && (builtin || client.extensionCommands?.has(command?.name))) throw new Error('Diesen Befehl erst ausführen, wenn Pi wieder bereit ist.');
     if (builtin) return { disposition: 'handled', ...await runBuiltin(client, command.name, command.args) };
     const wasBusy = busy;
     promptPending = busy = true;
     try {
-      const result = await client.request('prompt', { message, streamingBehavior: queueMode, ...(images.length && { images }) }, 900000);
+      const finalMessage = [message.trim() ? message : '', ...sections].filter(Boolean).join('\n\n');
+      const result = await client.request('prompt', { message: finalMessage, streamingBehavior: queueMode, ...(images.length && { images }) }, 900000);
       if (result?.disposition === 'handled') {
         const state = await client.request('get_state').catch(() => null);
         if (!wasBusy) busy = Boolean(state?.isStreaming || state?.isCompacting);

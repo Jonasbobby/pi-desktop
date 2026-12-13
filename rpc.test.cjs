@@ -9,6 +9,7 @@ const { Rpc, managedPi } = require('./rpc.cjs');
 const { commandList, parseCommand, findModel, modelInfo } = require('./commands.cjs');
 const { contextFiles, readContext, readContextPath, saveContext, projectContextDraft, createProjectContext, createGlobalContext } = require('./context-files.cjs');
 const { promptImages } = require('./images.cjs');
+const { promptTextSections } = require('./prompt-attachments.cjs');
 const { AuthFlow } = require('./provider-auth.cjs');
 const { usageHeaders, codexUsageEvent } = require('./usage-headers.cjs');
 const { windowIconPixels } = require('./app-icon.cjs');
@@ -313,6 +314,20 @@ test('validates screenshot type, size envelope and file signature', () => {
   assert.throws(() => promptImages(Array(5).fill(image)), /vier/);
   assert.throws(() => promptImages([{ ...image, mimeType: 'image/jpeg' }]), /Ungültiger Screenshot/);
   assert.throws(() => promptImages([{ ...image, mimeType: 'image/svg+xml' }]), /Nur PNG/);
+});
+
+test('validates text file and weblink prompt sections without fetching links', () => {
+  assert.deepEqual(promptTextSections([
+    { kind: 'file', name: 'a.txt', text: 'Hallo' },
+    { kind: 'link', url: 'https://example.com/x?y=1' },
+  ]), ['Datei: a.txt\n\nHallo', 'Weblink: https://example.com/x?y=1']);
+  assert.deepEqual(promptTextSections(undefined), []);
+  assert.throws(() => promptTextSections([{ kind: 'link', url: 'javascript:alert(1)' }]), /http/);
+  assert.throws(() => promptTextSections([{ kind: 'link', url: 'https://user:pass@example.com/' }]), /http/);
+  assert.throws(() => promptTextSections([{ kind: 'link', url: 'keine url' }]), /Ungültiger Weblink/);
+  assert.throws(() => promptTextSections([{ kind: 'file', name: 'big.txt', text: 'x'.repeat(128 * 1024 + 1) }]), /128 KiB/);
+  assert.throws(() => promptTextSections([{ kind: 'file', name: 'leer.txt', text: '  ' }]), /leerer/);
+  assert.throws(() => promptTextSections([{ kind: 'image', name: 'x.png' }]), /Ungültige Datei/);
 });
 
 test('keeps auth answers out of notifications and cancels outstanding input', async () => {

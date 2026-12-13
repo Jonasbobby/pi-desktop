@@ -165,8 +165,9 @@
         <p id="attachment-error" class="attachment-error" role="alert"></p>
         <p id="draft-warning" class="attachment-error" role="status"></p>
         <input id="image-files" type="file" accept="image/png,image/jpeg,image/webp" multiple hidden>
-        <div id="drop-hint" class="drop-hint" hidden>Screenshot hier ablegen</div>
-        <div class="compose-bottom"><button id="attach" type="button" class="secondary" aria-label="Screenshot anhängen" aria-describedby="attachment-error" title="Screenshot anhängen (auch mit Strg+V)">+</button><div id="thinking" class="picker picker-up"></div><div id="model" class="picker picker-up"></div><button id="model-connect" class="secondary" type="button" aria-haspopup="dialog" hidden>Anbieter verbinden</button><button id="stop" type="button" class="secondary" aria-controls="stop-choice" aria-expanded="false" hidden>Stoppen</button><button id="send" class="primary" aria-controls="queue-choice" aria-expanded="false" disabled>Senden <span aria-hidden="true">↑</span></button></div>
+        <input id="text-files" type="file" accept=".txt,.md,.markdown,.json,.csv,.log,.js,.mjs,.cjs,.ts,.tsx,.jsx,.py,.rb,.java,.c,.h,.cpp,.hpp,.cs,.go,.rs,.php,.html,.htm,.css,.xml,.yml,.yaml,.toml,.ini,.sql,.sh,.ps1" multiple hidden>
+        <div id="drop-hint" class="drop-hint" hidden>Anhang hier ablegen</div>
+        <div class="compose-bottom"><button id="attach" type="button" class="secondary" aria-haspopup="menu" aria-controls="context-menu" aria-label="Anhang hinzufügen" aria-describedby="attachment-error" title="Anhang hinzufügen (auch mit Strg+V oder Ziehen)">+</button><div id="thinking" class="picker picker-up"></div><div id="model" class="picker picker-up"></div><button id="model-connect" class="secondary" type="button" aria-haspopup="dialog" hidden>Anbieter verbinden</button><button id="stop" type="button" class="secondary" aria-controls="stop-choice" aria-expanded="false" hidden>Stoppen</button><button id="send" class="primary" aria-controls="queue-choice" aria-expanded="false" disabled>Senden <span aria-hidden="true">↑</span></button></div>
       </form>
       <div class="footer-row"><span id="status" role="status">Projekt auswählen</span><div class="footer-tools"><span id="quota-used" class="quota-used" title="Kein Kontingent gemeldet" aria-label="Kein Kontingent gemeldet">– %</span><button id="usage-open" type="button" class="secondary" aria-haspopup="dialog" disabled>Nutzung</button></div></div>
         </footer>
@@ -186,6 +187,18 @@
     <form method="dialog">
       <h2 id="ask-title"></h2><p id="ask-message"></p><div id="ask-body"></div>
       <div class="actions" id="ask-actions"></div>
+    </form>
+  </dialog>
+  <dialog id="link-attach" aria-labelledby="link-attach-heading">
+    <h2 id="link-attach-heading">Weblink anhängen</h2>
+    <form id="link-form">
+      <label>URL<input id="link-url" type="text" inputmode="url" autocomplete="off" spellcheck="false" placeholder="https://…" maxlength="2048"></label>
+      <p class="usage-note">Der Link wird nur als Text an die Nachricht angehängt und nicht abgerufen.</p>
+      <p id="link-error" class="attachment-error" role="alert" hidden></p>
+      <div class="actions">
+        <button id="link-cancel" type="button" class="secondary">Abbrechen</button>
+        <button id="link-save" type="submit" class="primary">Anhängen</button>
+      </div>
     </form>
   </dialog>
   <dialog id="chat-title" aria-labelledby="chat-title-heading">

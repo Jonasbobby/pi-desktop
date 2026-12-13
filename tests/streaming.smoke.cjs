@@ -151,6 +151,37 @@ app.whenReady().then(async () => {
   assert.equal(await run('return answerOrdinal;'), ordinalBeforeWhitespace, 'whitespace-only answers do not consume a favorite ordinal');
   await run("transcript.lastElementChild.querySelector('.answer-head').focus();");
   assert.equal(await run("return transcript.lastElementChild.querySelector('.answer-favorite').disabled;"), true, 'a whitespace-only answer cannot be starred');
+  await run("transcript.lastElementChild.querySelector('.answer-head').focus(); $('attach').click();");
+  assert.deepEqual(await run("return [...$('context-menu').querySelectorAll('button')].map(button => button.textContent);"),
+    ['Bild', 'Datei', 'Weblink…'], 'the plus menu offers exactly image, file and weblink');
+  await run("document.querySelector('#context-menu button')?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));");
+  await run(`{
+    const files = new DataTransfer();
+    files.items.add(new File(['Hallo Datei\\nZeile 2'], 'notiz.txt', { type: 'text/plain' }));
+    $('text-files').files = files.files;
+    $('text-files').dispatchEvent(new Event('change'));
+  }`);
+  await until("return $('attachments').textContent.includes('notiz.txt');", 'text file attachment did not appear');
+  await run("$('attach').click(); [...$('context-menu').querySelectorAll('button')].find(button => button.textContent === 'Weblink…').click();");
+  await until("return $('link-attach').open;", 'weblink dialog did not open');
+  await run("$('link-url').value = 'https://example.com/seite?x=1'; $('link-form').dispatchEvent(new Event('submit', { cancelable: true }));");
+  await until("return $('attachments').textContent.includes('example.com');", 'weblink chip did not appear');
+  await run(`{
+    const files = new DataTransfer();
+    files.items.add(new File(['x'], 'doc.pdf', { type: 'application/pdf' }));
+    $('text-files').files = files.files;
+    $('text-files').dispatchEvent(new Event('change'));
+  }`);
+  await until("return $('attachment-error').textContent.includes('wird nicht unterstützt');", 'unsupported file was not rejected clearly');
+  await run("[...document.querySelectorAll('.attachment')].find(item => item.textContent.includes('example.com'))?.querySelector('.attachment-remove').click();");
+  assert.equal(await run("return $('attachments').textContent.includes('example.com');"), false, 'weblink chip can be removed before sending');
+  await run("$('draft').value = 'Bitte Datei prüfen'; $('draft').dispatchEvent(new Event('input')); $('send').click();");
+  await until("return testPromptCalls().length >= 1;", 'prompt with attachments was not sent');
+  assert.deepEqual(await run("return testPromptCalls().at(-1)[3];"),
+    [{ kind: 'file', name: 'notiz.txt', text: 'Hallo Datei\nZeile 2' }], 'file section is sent with the prompt');
+  assert.deepEqual(await run("return [testPromptCalls().at(-1)[0], testPromptCalls().at(-1)[2]];"),
+    ['Bitte Datei prüfen', []], 'draft text and empty image list are sent unchanged');
+
   await run(`
     emitTestEvent({ type: 'agent_start' });
     for (const id of ['small', 'large']) emitTestEvent({ type: 'tool_execution_start', toolCallId: id, toolName: 'Fixture' });

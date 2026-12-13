@@ -124,8 +124,11 @@ if (!process.versions.electron) {
       await until('Favorite did not jump to the second duplicate', () => run("return $('title').textContent === 'alpha / Alpha Chat' && Boolean(document.querySelector('.search-jump-target')) && !$('new').disabled;"));
       assert.deepEqual(await run(`
         const target = document.querySelector('.search-jump-target');
+        const dup = answers('Gleicher Text')[1];
+        dup.dispatchEvent(new PointerEvent('pointerover', { bubbles: true }));
+        dup.querySelector('.answer-head').focus();
         return [target?.previousElementSibling?.querySelector('.text')?.textContent,
-          answers('Gleicher Text')[1].querySelector('.answer-head').focus() || answers('Gleicher Text')[1].querySelector('.answer-favorite')?.textContent];
+          dup.querySelector('.answer-favorite')?.textContent];
       `), ['Anker', '★']);
       const betaStore = path.join(profile, 'sessions', betaIdentity.sessionKey);
       const betaFile = fs.readdirSync(betaStore).find(name => name.endsWith('.jsonl'));
@@ -143,7 +146,7 @@ if (!process.versions.electron) {
       assert.equal(readFavorites().length, 1, 'temporary chat stores no favorite');
       await run(`openProject(${JSON.stringify(alpha)});`);
       await until('Alpha did not reopen after temporary', () => run("return $('title').textContent.includes('Alpha Chat') && !$('new').disabled;"));
-      await run("answers('Gleicher Text')[1].querySelector('.answer-head').focus();");
+      await run("answers('Gleicher Text')[1].dispatchEvent(new PointerEvent('pointerover', { bubbles: true })); answers('Gleicher Text')[1].querySelector('.answer-head').focus();");
       await until('Star was not restored after reopening', () => run("return answers('Gleicher Text')[1].querySelector('.answer-favorite')?.textContent === '★';"));
       console.log('Favorites survived restart, jumped to the exact duplicate, and handled a deleted chat');
     }
