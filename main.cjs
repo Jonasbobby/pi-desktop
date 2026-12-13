@@ -549,6 +549,10 @@ function contextClient() {
   if (general) throw new Error('„Allgemein“ hat keine Projektdateien.');
   return idleChatClient();
 }
+function contextAreaClient() {
+  // The global instructions file is also effective without a project folder.
+  return general ? idleChatClient() : contextClient();
+}
 async function loadedContext(client) {
   if (!client.extensionCommands?.has('desktop-internal-context')) throw new Error('Die Desktop-Erweiterung ist nicht geladen.');
   const nonce = randomUUID();
@@ -901,24 +905,33 @@ function handlers() {
     backend.write({ type: 'extension_ui_response', id, ...data });
   });
   handle('context-list', async () => {
-    const client = contextClient();
+    const client = contextAreaClient();
     changing = true;
     try {
       client.editableContext = await loadedContext(client);
-      const availableDraft = projectContextDraft(cwd);
+      if (general) {
+        // Pi runs without context files here; expose only the global file for editing.
+        const globalName = path.join(process.env.PI_CODING_AGENT_DIR || agentDir, 'AGENTS.md');
+        for (const [id, file] of contextFiles([globalName], cwd, process.env.PI_CODING_AGENT_DIR || agentDir)) {
+          if (![...client.editableContext.values()].some(item => item.target === file.target)) client.editableContext.set(id, file);
+        }
+      }
+      const availableDraft = general ? null : projectContextDraft(cwd);
       const draft = client.contextDraft = availableDraft && { ...availableDraft, id: randomUUID() };
       return { draft, files: [...client.editableContext].map(([id, file]) => ({ id, ...file })) };
     } finally { changing = false; }
   });
   handle('context-read', id => {
-    const file = contextClient().editableContext?.get(id);
+    const file = contextAreaClient().editableContext?.get(id);
+    if (general && file?.scope !== 'global') throw new Error('Nur die globalen Anweisungen sind in „Allgemein“ verfügbar.');
     const { content, revision } = readContext(file);
     return { content, revision };
   });
   handle('context-save', async (id, revision, content) => {
-    const client = contextClient();
+    const client = contextAreaClient();
     requireContextReload(client);
     const file = client.editableContext?.get(id);
+    if (general && file?.scope !== 'global') throw new Error('Nur die globalen Anweisungen sind in „Allgemein“ verfügbar.');
     if (file?.scope === 'global' || file?.scope === 'external') {
       changing = true;
       try {
@@ -934,6 +947,25 @@ function handlers() {
     }
     const saved = saveContext(file, revision, content);
     return { revision: saved.revision, ...(saved.changed && await reloadEditedContext(client)) };
+  });
+  handle('context-global-create', async content => {
+    const client = contextAreaClient();
+    requireContextReload(client);
+    if (typeof content !== 'string' || Buffer.byteLength(content) > 2 * 1024 * 1024) throw new Error('Ungültiger Dateitext oder größer als 2 MB.');
+    const name = path.join(process.env.PI_CODING_AGENT_DIR || agentDir, 'AGENTS.md');
+    if (fs.existsSync(name)) throw new Error('Es gibt bereits eine globale AGENTS.md. Öffne die Anweisungen erneut.');
+    fs.mkdirSync(path.dirname(name), { recursive: true });
+    try { fs.writeFileSync(name, Buffer.from(content.replace(/\r\n?/g, '\n'), 'utf8'), { flag: 'wx' }); }
+    catch (error) {
+      if (error.code === 'EEXIST') throw new Error('Es gibt bereits eine globale AGENTS.md. Öffne die Anweisungen erneut.');
+      throw error;
+    }
+    const file = { name, target: fs.realpathSync(name), scope: 'global' };
+    const id = randomUUID();
+    client.editableContext ??= new Map();
+    client.editableContext.set(id, file);
+    const { revision } = readContext(file);
+    return { file: { id, ...file }, revision, ...await reloadEditedContext(client) };
   });
   handle('context-create', async (id, content) => {
     const client = contextClient();

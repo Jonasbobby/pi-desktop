@@ -310,26 +310,47 @@
     </div>
   </dialog>
   <dialog id="context" aria-labelledby="context-title">
-    <h2 id="context-title">Projektanweisungen</h2>
-    <div class="context-controls">
-      <div class="context-picker">
-        <label for="context-file">AGENTS.md auswählen</label>
-        <select id="context-file"></select>
+    <h2 id="context-title">Anweisungen</h2>
+    <div class="context-tabs" role="group" aria-label="Anweisungsbereich">
+      <button type="button" class="secondary" data-context-area="global" aria-pressed="false">Global</button>
+      <button type="button" class="secondary" data-context-area="project" aria-pressed="true">Projekt</button>
+      <button type="button" class="secondary" data-context-area="templates" aria-pressed="false">Vorlagen</button>
+      <button type="button" class="secondary" data-context-area="loaded" aria-pressed="false">Geladene Dateien</button>
+    </div>
+    <div id="context-file-area">
+      <div class="context-controls">
+        <div class="context-picker" hidden>
+          <label for="context-file">AGENTS.md auswählen</label>
+          <select id="context-file"></select>
+        </div>
+        <button id="context-global-create" type="button" class="secondary" hidden><span aria-hidden="true">＋</span> Globale AGENTS.md anlegen</button>
+        <button id="context-create" type="button" class="secondary" hidden><span aria-hidden="true">＋</span> AGENTS.md anlegen</button>
       </div>
-      <button id="context-create" type="button" class="secondary" hidden><span aria-hidden="true">＋</span> AGENTS.md anlegen</button>
+      <p id="context-scope" class="context-scope" hidden></p>
+      <p id="context-path" class="context-path"></p>
+      <div class="context-modes" role="group" aria-label="Ansicht der Projektanweisungen">
+        <button id="context-edit-mode" class="secondary" type="button" aria-pressed="true" aria-controls="context-content">Bearbeiten</button>
+        <button id="context-preview-mode" class="secondary" type="button" aria-pressed="false" aria-controls="context-preview" disabled>Vorschau</button>
+      </div>
+      <div class="context-editor">
+        <div id="context-highlight" aria-hidden="true"></div>
+        <textarea id="context-content" aria-label="Inhalt der AGENTS.md" aria-describedby="context-hint" spellcheck="false" disabled></textarea>
+        <div id="context-preview" class="text" role="region" aria-label="Markdown-Vorschau" tabindex="0" hidden></div>
+      </div>
+      <p id="context-hint" class="usage-note">Enter übernimmt die Einrückung und setzt Markdown-Listen fort.</p>
     </div>
-    <p id="context-scope" class="context-scope" hidden></p>
-    <p id="context-path" class="context-path"></p>
-    <div class="context-modes" role="group" aria-label="Ansicht der Projektanweisungen">
-      <button id="context-edit-mode" class="secondary" type="button" aria-pressed="true" aria-controls="context-content">Bearbeiten</button>
-      <button id="context-preview-mode" class="secondary" type="button" aria-pressed="false" aria-controls="context-preview" disabled>Vorschau</button>
+    <div id="context-template-area" hidden>
+      <label>Agentenvorlage
+        <select id="context-template-select"></select>
+      </label>
+      <p id="context-template-meta" class="usage-note"></p>
+      <textarea id="context-template-text" rows="10" maxlength="20000" aria-label="Eigene Anweisung der Agentenvorlage" placeholder="Eigene Anweisung für diese Vorlage …"></textarea>
+      <p class="usage-note">Gilt nur, wenn du diese Vorlage im Chat auswählst. Sie ersetzt keine Projektanweisungen und ändert keine Berechtigungen.</p>
     </div>
-    <div class="context-editor">
-      <div id="context-highlight" aria-hidden="true"></div>
-      <textarea id="context-content" aria-label="Inhalt der AGENTS.md" aria-describedby="context-hint" spellcheck="false" disabled></textarea>
-      <div id="context-preview" class="text" role="region" aria-label="Markdown-Vorschau" tabindex="0" hidden></div>
+    <div id="context-loaded-area" hidden>
+      <p class="usage-note">Diese Dateien lädt Pi für den aktuellen Chat. Übergeordnete Dateien kannst du hier anzeigen, aber nicht aus diesem Menü heraus ändern.</p>
+      <ul id="context-loaded-list" class="context-loaded-list"></ul>
     </div>
-    <p id="context-hint" class="usage-note">Enter übernimmt die Einrückung und setzt Markdown-Listen fort.</p>
     <p id="context-status" role="status"></p>
     <div class="actions">
       <button id="context-close" type="button" class="secondary">Schließen</button>

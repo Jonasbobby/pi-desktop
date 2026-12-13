@@ -19,7 +19,7 @@ Die Installation verwendet denselben Desktop-Datenordner wie das manuelle Setup.
 
 ## Projekte und Chats
 
-Die Kopfzeile zeigt Projekt und Chatnamen, in Git-Repositories den aktuellen Branch und rechts die Suche im aktuellen Chat sowie ein **⋯**-Menü mit Exportieren, Umbenennen und Duplizieren. Die Chatsuche markiert Treffer und springt mit den Pfeilschaltflächen oder **Enter**/**Umschalt+Enter** zwischen ihnen.
+Das Anweisungen-Menü hat die Bereiche **Global**, **Projekt**, **Vorlagen** und **Geladene Dateien**: Die globale Anweisung gilt überall, auch in **Allgemein**; dort bleiben Projekttexte ausgeschlossen. Die Kopfzeile zeigt Projekt und Chatnamen, in Git-Repositories den aktuellen Branch und rechts die Suche im aktuellen Chat sowie ein **⋯**-Menü mit Exportieren, Umbenennen und Duplizieren. Die Chatsuche markiert Treffer und springt mit den Pfeilschaltflächen oder **Enter**/**Umschalt+Enter** zwischen ihnen.
 
 Das Menü links oben blendet die Navigation ein oder aus. In schmalen Fenstern startet sie eingeklappt und öffnet sich über dem Chat, ohne ihn zu verkleinern. **Esc** schließt die eingeblendete Navigation. Die Breite kannst du am rechten Rand ziehen oder mit den Pfeiltasten am Griff einstellen; sie bleibt gespeichert.
 

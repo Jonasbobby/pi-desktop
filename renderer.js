@@ -49,6 +49,7 @@ let activeSettingsPanel = 'appearance', panelBeforeProvider = 'appearance', prov
 function settingsPanelActive(name) { return settingsDialog.open && activeSettingsPanel === name; }
 const contextDialog = $('context'), contextSelect = $('context-file'), contextText = $('context-content');
 let contextEntries = [], contextFile, contextDraft, contextLoading = false;
+let contextArea = 'project', contextReadOnly = false, contextTemplates = [], contextTemplateFile, contextTemplateOriginal = '', contextTemplateSaveTask;
 const contextTemplate = '# Projektanweisungen\n\n## Projektregeln\n<!-- Welche Konventionen und Grenzen gelten für Änderungen? -->\n\n## Tests und Prüfungen\n<!-- Welche Befehle sollen nach Änderungen ausgeführt werden? -->\n';
 const nameOf = path => path.split(/[\\/]/).filter(Boolean).at(-1) || path;
 const textOf = content => typeof content === 'string' ? content : (Array.isArray(content) ? content.filter(block => block.type === 'text').map(block => block.text).join('\n\n') : '');
@@ -443,8 +444,8 @@ function sync() {
   for (const button of contextMenu.querySelectorAll('button')) button.disabled = unavailable;
   chatSearch.disabled = !ready;
   $('new').disabled = !ready || unavailable;
-  $('context-open').hidden = general;
-  $('context-open').disabled = general || !ready || !activeChat || unavailable;
+  $('context-open').hidden = false;
+  $('context-open').disabled = !ready || (!general && !activeChat) || unavailable;
   $('provider-open').disabled = unavailable;
   $('usage-open').disabled = !ready || !activeChat || locked;
   const connectModel = ready && !models.length;
@@ -678,11 +679,11 @@ function openWorkspaceMenu(event, key, trigger) {
       else runChange(() => api.recent(key), true);
     },
   }];
+  if (isActive) items.push({
+    label: 'Anweisungen', disabled: $('context-open').disabled,
+    action: () => $('context-open').click(),
+  });
   if (key !== 'general') {
-    if (isActive) items.push({
-      label: 'Anweisungen', disabled: $('context-open').disabled,
-      action: () => $('context-open').click(),
-    });
     items.push({
       label: 'Aus Liste entfernen', danger: true, disabled: unavailable || isActive,
       action: () => removeProjectFromList(key),
@@ -1516,7 +1517,8 @@ stopButton.onclick = () => {
 $('stop-current').onclick = () => stopRequest('current');
 $('stop-all').onclick = () => stopRequest('all');
 $('stop-cancel').onclick = () => setFooterPanel(undefined, stopButton);
-function contextDirty() { return contextFile && (contextFile.isNew || contextText.value !== contextFile.original); }
+function contextDirty() { return !contextReadOnly && contextFile && (contextFile.isNew || contextFile.isNewGlobal || contextText.value !== contextFile.original); }
+function contextTemplateDirty() { return contextTemplateFile && $('context-template-text').value !== contextTemplateOriginal; }
 const contextScopes = {
   project: ['Projekt', 'Anweisungen im Projektordner'],
   parent: ['Übergeordnet', 'Anweisungen aus einem übergeordneten Ordner'],
@@ -1528,7 +1530,7 @@ function showContextLocation(file) {
   scope.hidden = !file;
   scope.dataset.scope = file?.scope || '';
   scope.textContent = file ? contextScopes[file.scope][1] : '';
-  $('context-path').textContent = file ? (file.target && file.name !== file.target ? `${file.name} → ${file.target}` : file.name) : '';
+  $('context-path').textContent = file ? (file.target && file.name !== file.target ? `${file.name} → ${file.target}` : file.name ?? '') : '';
 }
 function renderContextSelect(selected = '') {
   const placeholder = mk('option', '', contextEntries.length ? 'Datei auswählen …' : 'Keine AGENTS.md geladen');
@@ -1595,17 +1597,24 @@ function syncEditor() {
   refreshContextHighlight();
   syncContextMode();
   contextSelect.disabled = contextLoading || !contextEntries.length;
-  contextText.disabled = contextLoading || !contextFile;
+  contextText.disabled = contextLoading || !contextFile || contextReadOnly;
   $('context-close').disabled = contextLoading;
-  $('context-create').hidden = !contextDraft || contextFile?.isNew === true;
+  $('context-create').hidden = contextArea !== 'project' || contextReadOnly || !contextDraft || contextFile?.isNew === true;
   $('context-create').disabled = contextLoading;
-  $('context-save').disabled = contextLoading || !contextDirty();
-  $('context-save').textContent = contextFile?.isNew ? 'Datei anlegen' : 'Speichern';
+  $('context-global-create').hidden = contextArea !== 'global' || contextEntries.some(entry => entry.scope === 'global') || contextFile?.isNewGlobal === true;
+  $('context-global-create').disabled = contextLoading;
+  $('context-save').disabled = contextArea === 'templates'
+    ? contextLoading || Boolean(contextTemplateSaveTask) || !contextTemplateDirty() || !contextTemplateFile
+    : contextLoading || contextReadOnly || !contextDirty();
+  $('context-save').textContent = contextFile?.isNewGlobal ? 'Globale Datei anlegen' : contextFile?.isNew ? 'Datei anlegen' : 'Speichern';
+  $('context-template-text').disabled = contextLoading || !contextTemplateFile;
+  $('context-template-select').disabled = contextLoading || !contextTemplates.length;
 }
 function editorStatus(text) { $('context-status').textContent = text; }
-async function openContextFile(id) {
+async function openContextFile(id, readOnly = false) {
   const entry = contextEntries.find(file => file.id === id);
   contextFile = undefined;
+  contextReadOnly = readOnly;
   contextText.value = '';
   showContextLocation(entry);
   if (!entry) return;
@@ -1613,31 +1622,133 @@ async function openContextFile(id) {
   contextText.value = file.content;
   contextFile = { id, revision: file.revision, original: contextText.value };
 }
-$('context-open').onclick = async () => {
+function showContextAreas() {
+  document.querySelectorAll('[data-context-area]').forEach(button => button.setAttribute('aria-pressed', String(button.dataset.contextArea === contextArea)));
+  $('context-file-area').hidden = !(contextArea === 'global' || contextArea === 'project' || contextArea === 'loaded' && contextReadOnly);
+  $('context-template-area').hidden = contextArea !== 'templates';
+  $('context-loaded-area').hidden = contextArea !== 'loaded' || contextReadOnly;
+}
+function renderLoadedFiles() {
+  const list = $('context-loaded-list');
+  list.replaceChildren(...contextEntries.map(entry => {
+    const item = mk('li');
+    const label = mk('span', '', contextScopes[entry.scope][0]);
+    const pathNode = mk('span', 'context-loaded-path', entry.target && entry.name !== entry.target ? `${entry.name} → ${entry.target}` : entry.name);
+    const view = mk('button', 'secondary', 'Anzeigen');
+    view.type = 'button';
+    view.onclick = async () => {
+      if (!await confirmDiscardContext()) return;
+      contextLoading = true; syncEditor();
+      try { await openContextFile(entry.id, true); editorStatus('Nur Anzeige. Ändern kannst du diese Datei über ihren Bereich oben.'); }
+      catch (error) { editorStatus(error.message); }
+      finally { contextLoading = false; showContextAreas(); syncEditor(); }
+    };
+    item.append(label, pathNode, view);
+    return item;
+  }));
+  if (!contextEntries.length) list.append(mk('li', 'usage-note', 'Pi hat für diesen Chat keine Anweisungsdateien geladen.'));
+}
+function renderContextTemplates(selectedId) {
+  const select = $('context-template-select');
+  select.replaceChildren(...contextTemplates.map(template => new Option(`${template.name} · ${template.provider}/${template.modelId}`, template.id)));
+  const template = contextTemplates.find(item => item.id === selectedId) || contextTemplates[0];
+  contextTemplateFile = template;
+  $('context-template-text').value = template?.instructions ?? '';
+  contextTemplateOriginal = $('context-template-text').value;
+  if (template) select.value = template.id;
+  $('context-template-meta').textContent = template ? `${template.provider}/${template.modelId} · Denken: ${thinkingLabels[template.thinkingLevel] || template.thinkingLevel}` : 'Noch keine Agentenvorlagen. Lege zuerst unter Einstellungen → Agentenvorlagen eine Vorlage an.';
+}
+async function confirmDiscardAll() {
+  if (contextDirty() && !await confirmAction('Änderungen verwerfen?', 'Die ungespeicherten Änderungen an AGENTS.md gehen verloren.', 'Verwerfen', true)) return false;
+  if (contextTemplateDirty() && !await confirmAction('Änderungen verwerfen?', 'Die ungespeicherten Änderungen an der Vorlagenanweisung gehen verloren.', 'Verwerfen', true)) return false;
+  return true;
+}
+async function switchContextArea(area) {
+  if (area === contextArea || contextLoading) return;
+  if (!await confirmDiscardAll()) return;
+  contextArea = area;
+  contextReadOnly = false;
+  showContextAreas();
+  editorStatus('');
+  if (area === 'loaded') renderLoadedFiles();
+  if (area === 'global' || area === 'project') {
+    const entry = contextEntries.find(file => file.scope === area);
+    contextLoading = true; syncEditor();
+    try {
+      if (entry) { renderContextSelect(entry.id); await openContextFile(entry.id); }
+      else {
+        contextFile = undefined; contextText.value = ''; showContextLocation();
+        editorStatus(area === 'global' ? 'Noch keine globale AGENTS.md. Du kannst eine anlegen.' : general ? 'Dieser Bereich hat keinen Projektordner.' : contextDraft ? 'Noch keine AGENTS.md in diesem Projekt. Du kannst eine anlegen.' : 'Pi hat für dieses Projekt keine AGENTS.md geladen.');
+      }
+    } catch (error) { editorStatus(error.message); }
+    finally { contextLoading = false; syncEditor(); }
+  }
+  syncEditor();
+}
+document.querySelectorAll('[data-context-area]').forEach(button => button.onclick = () => void switchContextArea(button.dataset.contextArea));
+$('context-template-select').onchange = async event => {
+  if (contextTemplateDirty() && !await confirmAction('Änderungen verwerfen?', 'Die ungespeicherten Änderungen an der Vorlagenanweisung gehen verloren.', 'Verwerfen', true)) {
+    event.target.value = contextTemplateFile?.id ?? '';
+    return;
+  }
+  renderContextTemplates(event.target.value);
+  editorStatus('');
+  syncEditor();
+};
+$('context-template-text').oninput = syncEditor;
+async function openInstructions(area = general ? 'global' : 'project') {
   showContextPreview = false;
   previewedContext = undefined;
   contextFile = undefined;
+  contextReadOnly = false;
   contextDraft = null;
   contextEntries = [];
+  contextTemplates = [];
+  contextTemplateFile = undefined;
+  contextTemplateOriginal = '';
+  contextArea = area;
   contextSelect.replaceChildren();
   contextText.value = '';
+  $('context-template-text').value = '';
   showContextLocation();
+  showContextAreas();
   contextLoading = true;
   syncEditor();
-  editorStatus('Dateien werden geladen …');
-  contextDialog.showModal();
+  editorStatus('Anweisungen werden geladen …');
+  if (!contextDialog.open) contextDialog.showModal();
+  const [listed, templates] = await Promise.allSettled([api['context-list'](), api['agent-templates-list']()]);
+  if (listed.status === 'fulfilled') {
+    contextEntries = listed.value.files;
+    contextDraft = listed.value.draft;
+  }
+  if (templates.status === 'fulfilled') contextTemplates = templates.value;
+  renderContextTemplates();
   try {
-    const { files, draft: availableDraft } = await api['context-list']();
-    contextEntries = files;
-    contextDraft = availableDraft;
-    const projectFile = files.find(entry => entry.scope === 'project');
-    renderContextSelect(projectFile?.id);
-    if (projectFile) {
-      await openContextFile(projectFile.id);
-      editorStatus('');
-    } else editorStatus(files.length ? 'Keine Anweisungsdatei im Projektordner geladen. Wähle eine andere Datei bewusst aus oder lege eine Projektdatei an.' : 'Pi hat für dieses Projekt keine AGENTS.md geladen.');
+    if (listed.status === 'rejected') throw listed.reason;
+    if (area === 'loaded') renderLoadedFiles();
+    else if (area === 'templates') editorStatus(contextTemplates.length ? '' : 'Noch keine Agentenvorlagen vorhanden.');
+    else {
+      const entry = contextEntries.find(file => file.scope === area);
+      renderContextSelect(entry?.id);
+      if (entry) await openContextFile(entry.id);
+      editorStatus(area === 'global' ? (entry ? '' : 'Noch keine globale AGENTS.md. Du kannst eine anlegen.')
+        : entry ? '' : general ? 'Dieser Bereich hat keinen Projektordner.'
+          : contextDraft ? 'Noch keine AGENTS.md in diesem Projekt. Du kannst eine anlegen.' : 'Pi hat für dieses Projekt keine AGENTS.md geladen.');
+    }
   } catch (error) { editorStatus(error.message); }
-  finally { contextLoading = false; syncEditor(); }
+  finally { contextLoading = false; showContextAreas(); syncEditor(); }
+}
+$('context-open').onclick = () => void openInstructions();
+$('context-global-create').onclick = async () => {
+  if (contextLoading || !await confirmDiscardContext()) return;
+  contextFile = { id: 'new-global', isNewGlobal: true };
+  contextReadOnly = false;
+  contextText.value = contextTemplate;
+  showContextLocation({ scope: 'global' });
+  editorStatus('Die Datei wird erst mit „Globale Datei anlegen“ gespeichert.');
+  showContextPreview = false;
+  syncEditor();
+  contextText.focus();
 };
 function confirmDiscardContext() {
   return !contextDirty() || confirmAction('Änderungen verwerfen?', 'Die ungespeicherten Änderungen an AGENTS.md gehen verloren.', 'Verwerfen', true);
@@ -1654,21 +1765,22 @@ $('context-create').onclick = async () => {
   contextText.focus();
 };
 contextSelect.onchange = async () => {
-  if (!await confirmDiscardContext()) {
+  if (!await confirmDiscardAll()) {
     if (contextFile) contextSelect.value = contextFile.id;
     return;
   }
+  const entry = contextEntries.find(file => file.id === contextSelect.value);
+  contextArea = entry?.scope === 'global' ? 'global' : entry?.scope === 'project' ? 'project' : 'loaded';
   contextLoading = true;
   syncEditor();
   editorStatus('');
   try {
     const id = contextSelect.value;
-    // Remove the provisional entry when switching away from a new-file draft.
-    const opening = openContextFile(id);
+    const opening = openContextFile(id, entry?.scope === 'parent' || entry?.scope === 'external');
     renderContextSelect(id);
     await opening;
   } catch (error) { editorStatus(error.message); }
-  finally { contextLoading = false; syncEditor(); }
+  finally { contextLoading = false; showContextAreas(); syncEditor(); }
 };
 contextText.oninput = syncEditor;
 contextText.onscroll = scrollContextHighlight;
@@ -1685,7 +1797,7 @@ contextText.onkeydown = event => {
   }
 };
 async function closeContext() {
-  if (!contextLoading && await confirmDiscardContext()) contextDialog.close();
+  if (!contextLoading && await confirmDiscardAll()) contextDialog.close();
 }
 $('context-close').onclick = closeContext;
 contextDialog.oncancel = event => { event.preventDefault(); closeContext(); };
@@ -1695,14 +1807,18 @@ async function writeEditorContext() {
   syncEditor();
   editorStatus('Datei wird gespeichert …');
   try {
-    const result = contextFile.isNew
-      ? await api['context-create'](contextFile.id, contextText.value)
-      : await api['context-save'](contextFile.id, contextFile.revision, contextText.value);
+    const result = contextFile.isNewGlobal
+      ? await api['context-global-create'](contextText.value)
+      : contextFile.isNew
+        ? await api['context-create'](contextFile.id, contextText.value)
+        : await api['context-save'](contextFile.id, contextFile.revision, contextText.value);
     if (result.cancelled) { editorStatus('Speichern abgebrochen.'); return false; }
     if (result.file) {
       contextEntries.push(result.file);
       contextDraft = null;
+      contextFile.id = result.file.id;
       contextFile.isNew = false;
+      contextFile.isNewGlobal = false;
       renderContextSelect(result.file.id);
       showContextLocation(result.file);
     }
@@ -1713,6 +1829,7 @@ async function writeEditorContext() {
     contextFile.original = contextText.value;
     contextFile.revision = result.revision;
     editorStatus(result.warning || (result.file ? 'AGENTS.md wurde angelegt.' : 'Gespeichert.'));
+    if (result.file?.scope === 'global') renderLoadedFiles();
     return true;
   } catch (error) { editorStatus(error.message); return false; }
   finally { contextLoading = false; syncEditor(); sync(); }
@@ -1723,10 +1840,31 @@ function saveEditorContext() {
   contextSaveTask = writeEditorContext().finally(() => { contextSaveTask = undefined; });
   return contextSaveTask;
 }
-$('context-save').onclick = saveEditorContext;
+async function writeTemplateContext() {
+  contextLoading = true;
+  syncEditor();
+  editorStatus('Vorlagenanweisung wird gespeichert …');
+  try {
+    const result = await api['agent-template-save']({ ...contextTemplateFile, instructions: $('context-template-text').value });
+    contextTemplates = result.templates;
+    contextTemplateFile = contextTemplates.find(template => template.id === result.id);
+    contextTemplateOriginal = $('context-template-text').value;
+    void refreshTemplateChoices();
+    editorStatus('Vorlagenanweisung gespeichert.');
+    return true;
+  } catch (error) { editorStatus(error.message); return false; }
+  finally { contextLoading = false; syncEditor(); sync(); }
+}
+function saveContextTemplate() {
+  if (contextTemplateSaveTask) return contextTemplateSaveTask;
+  if (!contextTemplateDirty() || contextLoading || !contextTemplateFile) return false;
+  contextTemplateSaveTask = writeTemplateContext().finally(() => { contextTemplateSaveTask = undefined; });
+  return contextTemplateSaveTask;
+}
+$('context-save').onclick = () => contextArea === 'templates' ? void saveContextTemplate() : void saveEditorContext();
 function askContextExit(title = 'Ungespeicherte Anweisungen') {
   const dialog = $('context-exit');
-  $('context-exit-title').textContent = title;
+  if (title) $('context-exit-title').textContent = title;
   return new Promise(resolve => {
     const finish = choice => {
       dialog.onsubmit = dialog.oncancel = null;
@@ -1742,10 +1880,11 @@ async function finishContextExit() {
   try {
     // If a write is already running, do not discard or resubmit it.
     if (contextSaveTask && !await contextSaveTask) return;
-    if (contextDialog.open && contextDirty()) {
-      const choice = await askContextExit();
+    if (contextTemplateSaveTask && !await contextTemplateSaveTask) return;
+    if (contextDialog.open && (contextDirty() || contextTemplateDirty())) {
+      const choice = await askContextExit(contextTemplateDirty() && !contextDirty() ? 'Ungespeicherte Vorlagenanweisung' : undefined);
       if (choice === 'save') {
-        if (!await saveEditorContext()) return;
+        if (!await (contextArea === 'templates' ? saveContextTemplate() : saveEditorContext())) return;
       } else if (choice !== 'discard') return;
     }
     const writing = templateView.pending();
@@ -1764,7 +1903,7 @@ async function finishContextExit() {
   } finally { contextExitPending = false; }
 }
 window.addEventListener('beforeunload', event => {
-  const needsDecision = contextSaveTask || contextDialog.open && contextDirty() || templateView.pending() || templateView.isDirty();
+  const needsDecision = contextSaveTask || contextTemplateSaveTask || contextDialog.open && (contextDirty() || contextTemplateDirty()) || templateView.pending() || templateView.isDirty();
   if (contextExitAllowed || !needsDecision) return;
   event.preventDefault();
   event.returnValue = false;

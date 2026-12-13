@@ -26,6 +26,18 @@ ipcMain.handle('test:context-save', async (_event, id, revision, content) => {
   if (saveResult === 'pending') await new Promise(resolve => { completeSave = resolve; });
   return { revision: 'saved' };
 });
+const templateWrites = [];
+let templateFixture = { id: 'fixture-template', name: 'Testvorlage', provider: 'offline', modelId: 'test', thinkingLevel: 'low', instructions: 'Vorlagen-Testtext' };
+ipcMain.handle('test:agent-templates-list', () => [templateFixture]);
+ipcMain.handle('test:agent-template-save', (_event, draft) => {
+  templateWrites.push(draft);
+  templateFixture = draft;
+  return { id: draft.id, templates: [draft] };
+});
+ipcMain.handle('test:context-global-create', async (_event, content) => ({
+  file: { id: 'global-new', name: 'C:/layout-fixture/config/AGENTS.md', target: 'C:/layout-fixture/config/AGENTS.md', scope: 'global' },
+  revision: 'created', content
+}));
 ipcMain.handle('test:close-window', event => { BrowserWindow.fromWebContents(event.sender)?.close(); });
 
 async function until(predicate) {
@@ -46,8 +58,11 @@ async function openEditor() {
     const $ = id => document.getElementById(id);
     const edit = text => { $('context-content').value = text; $('context-content').dispatchEvent(new Event('input')); };
     const choose = id => { $('context-file').value = id; $('context-file').dispatchEvent(new Event('change')); };
-    ${script}
-  })()`, true);
+    try { ${script} } catch (error) { return { __error: error.stack || String(error) }; }
+  })()`, true).then(result => {
+    if (result?.__error) throw new Error(result.__error);
+    return result;
+  });
   await until(() => run("return !$('context-open').disabled;"));
   await run("$('context-open').click();");
   await until(() => run("return $('context').open && $('context-file').options.length > 1 && !$('context-file').disabled;"));
@@ -56,11 +71,13 @@ async function openEditor() {
 
 app.whenReady().then(async () => {
   let editor = await openEditor();
-  assert.deepEqual(await editor.run("return [$('context-file').value, $('context-content').disabled];"), ['', true], 'non-project files are not preselected');
-  await editor.run("choose('parent');");
-  await until(() => editor.run("return !$('context-content').disabled;"));
-  assert.equal(await editor.run("return $('context-scope').dataset.scope;"), 'parent');
-  await editor.run("choose('global');");
+  assert.deepEqual(await editor.run("return [$('context-file').value, $('context-content').disabled];"), ['', true], 'without a project file the editor starts empty');
+  await editor.run("document.querySelector('[data-context-area=\"loaded\"]').click();");
+  await until(() => editor.run("return document.querySelectorAll('#context-loaded-list button').length === 2;"));
+  await editor.run("document.querySelectorAll('#context-loaded-list button')[1].click();");
+  await until(() => editor.run("return $('context-content').disabled && $('context-scope').dataset.scope === 'parent';"));
+  assert.match(await editor.run("return $('context-status').textContent;"), /Nur Anzeige/);
+  await editor.run("document.querySelector('[data-context-area=\"global\"]').click();");
   await until(() => editor.run("return !$('context-content').disabled;"));
   assert.match(await editor.run("return $('context-scope').textContent;"), /alle Projekte/);
   await editor.run("edit('Nicht gespeicherter Testtext'); $('context-save').click();");
@@ -82,6 +99,15 @@ app.whenReady().then(async () => {
   list = [globalFile, parentFile, projectFile];
   editor = await openEditor();
   assert.equal(await editor.run("return $('context-file').value;"), 'project');
+  await editor.run("document.querySelector('[data-context-area=\"templates\"]').click();");
+  await until(() => editor.run("return $('context-template-text').value === 'Vorlagen-Testtext';"));
+  assert.equal(await editor.run("return $('context-template-select').value;"), 'fixture-template');
+  await editor.run("$('context-template-text').value = 'Geänderter Vorlagentext'; $('context-template-text').dispatchEvent(new Event('input')); $('context-save').click();");
+  await until(() => editor.run("return $('context-status').textContent === 'Vorlagenanweisung gespeichert.';"));
+  assert.equal(templateWrites.at(-1).instructions, 'Geänderter Vorlagentext');
+  assert.equal(templateWrites.at(-1).provider, 'offline');
+  await editor.run("document.querySelector('[data-context-area=\"project\"]').click();");
+  await until(() => editor.run("return !$('context-content').disabled && $('context-scope').dataset.scope === 'project';"));
   assert.deepEqual(await editor.run(`
     $('context-preview-mode').click();
     const preview = $('context-preview');

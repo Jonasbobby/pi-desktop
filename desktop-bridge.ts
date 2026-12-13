@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { Type, getSupportedThinkingLevels } from '@earendil-works/pi-ai';
 import { getAgentDir, type ExtensionAPI } from '@earendil-works/pi-coding-agent';
 import { usageHeaders, codexUsageEvent } from './usage-headers.cjs';
@@ -19,7 +21,15 @@ export default function (pi: ExtensionAPI) {
   pi.on('before_agent_start', (event, ctx) => {
     if (ctx.mode !== 'rpc') return;
     event.systemPromptOptions.sections.desktop_artifacts = artifactInstructions;
-    if (process.env.PI_DESKTOP_GENERAL_WORKSPACE === '1') event.systemPromptOptions.cwd = '(no project folder)';
+    if (process.env.PI_DESKTOP_GENERAL_WORKSPACE === '1') {
+      event.systemPromptOptions.cwd = '(no project folder)';
+      // „Allgemein“ starts Pi without context files so no project instructions leak in.
+      // Add only the global instructions file, read fresh for each turn.
+      try {
+        const global = readFileSync(join(getAgentDir(), 'AGENTS.md'), 'utf8');
+        if (global.trim() && global.length <= 2_000_000) event.systemPromptOptions.sections.desktop_global = global;
+      } catch { /* No global instructions file. */ }
+    }
   });
   pi.on('after_provider_response', (event, ctx) => {
     if (ctx.mode !== 'rpc' || !ctx.model) return;

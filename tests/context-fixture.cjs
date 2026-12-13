@@ -15,5 +15,12 @@ contextBridge.exposeInMainWorld('pi', {
   'context-list': () => ipcRenderer.invoke('test:context-list'),
   'context-read': async () => ({ content: '# Test\n\n- [x] Fertig\n- [ ] Offen\n\n<input type="text">', revision: 'original' }),
   'context-save': (...args) => ipcRenderer.invoke('test:context-save', ...args),
+  'context-global-create': text => ipcRenderer.invoke('test:context-global-create', text),
+  'agent-templates-list': () => ipcRenderer.invoke('test:agent-templates-list'),
+  'agent-template-save': (...args) => ipcRenderer.invoke('test:agent-template-save', ...args),
+  'agent-templates-summary': async () => [],
+  'agent-template-apply': async () => null,
+  'agent-template-clear': async () => {},
+  'agent-template-models': async () => [],
   'close-window': () => ipcRenderer.invoke('test:close-window'),
 });

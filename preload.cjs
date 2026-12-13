@@ -1,6 +1,6 @@
 const { contextBridge, ipcRenderer } = require('electron');
 const api = {};
-for (const name of ['init', 'pi-update-check', 'pi-update-install', 'choose', 'general', 'recent', 'project-remove', 'new', 'prompt', 'set-model', 'set-thinking', 'abort', 'context-list', 'context-read', 'context-save', 'context-create', 'reply', 'link', 'providers', 'auth-start', 'auth-logout', 'auth-reply', 'auth-link', 'auth-cancel', 'usage', 'chats', 'chat-open', 'chat-rename', 'chat-delete', 'window-icon', 'copy-code', 'subagent-policy', 'subagent-policy-save', 'agent-templates-list', 'agent-template-models', 'agent-template-save', 'agent-template-delete', 'agent-templates-summary', 'agent-template-apply', 'agent-template-clear', 'close-window', 'git-branch']) {
+for (const name of ['init', 'pi-update-check', 'pi-update-install', 'choose', 'general', 'recent', 'project-remove', 'new', 'prompt', 'set-model', 'set-thinking', 'abort', 'context-list', 'context-read', 'context-save', 'context-create', 'context-global-create', 'reply', 'link', 'providers', 'auth-start', 'auth-logout', 'auth-reply', 'auth-link', 'auth-cancel', 'usage', 'chats', 'chat-open', 'chat-rename', 'chat-delete', 'window-icon', 'copy-code', 'subagent-policy', 'subagent-policy-save', 'agent-templates-list', 'agent-template-models', 'agent-template-save', 'agent-template-delete', 'agent-templates-summary', 'agent-template-apply', 'agent-template-clear', 'close-window', 'git-branch']) {
   api[name] = (...args) => ipcRenderer.invoke(`pi:${name}`, ...args);
 }
 api.onEvent = listener => {

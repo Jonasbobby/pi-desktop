@@ -497,6 +497,11 @@ dialog .actions { margin-top: 12px; flex-wrap: wrap; }
 .provider-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
 .device-code { user-select: all; width: fit-content; padding: 5px 10px; border-radius: 6px; background: var(--tint); font: 16px Consolas, monospace; }
 #context { width: min(940px, 94vw); max-height: 94vh; }
+.context-tabs { display: flex; flex-wrap: wrap; gap: 6px; margin-block: 0 12px; }
+.context-tabs button[aria-pressed="true"] { background: var(--tint); border-color: var(--accent); color: var(--tint-text); font-weight: 650; }
+.context-loaded-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.context-loaded-list li { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 8px 10px; border: 1px solid var(--line); border-radius: var(--input-radius); background: var(--input); }
+.context-loaded-list .context-loaded-path { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .context-controls { display: flex; flex-wrap: wrap; align-items: end; gap: 10px; }
 .context-picker { flex: 1 1 250px; min-width: 0; }
 .context-picker label { display: block; margin-bottom: 4px; color: var(--muted); font-size: 12px; }
