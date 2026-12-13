@@ -20,6 +20,8 @@ const thinkingLabels = { off: 'Aus', minimal: 'Minimal', low: 'Niedrig', medium:
 let sending = false, stopping = false, attachments = [], imageLoad;
 const imageTypes = ['image/png', 'image/jpeg', 'image/webp'];
 const chatSearch = $('chat-search'), renameDialog = $('chat-rename');
+const searchList = $('chat-search-list'), searchStatus = $('chat-search-status');
+let searchRequest = 0, searchTimer;
 let chatEntries = [], activeChat, activeChatName, chatRead = 0, chatLoaded = false, chatListError, renameTarget;
 let chatOrg = { chats: {}, groups: [] }, chatOrgProjectId, chatOrgTarget, chatOrgRequest = 0;
 const tools = new Map(), liveDetails = new Set(), choices = new Map(), questions = [];
@@ -443,8 +445,9 @@ function sync() {
     button.disabled = unavailable || (!ready && Boolean(button.closest('.project-chats')));
   }
   for (const button of contextMenu.querySelectorAll('button')) button.disabled = unavailable;
-  chatSearch.hidden = temporary;
-  chatSearch.disabled = temporary || !ready;
+  chatSearch.hidden = chatSearch.disabled = temporary;
+  syncSearchView();
+  for (const button of searchList.querySelectorAll('button')) button.disabled = unavailable;
   $('chat-more').hidden = temporary;
   $('new').disabled = !ready || unavailable;
   $('temporary-open').disabled = unavailable;
@@ -708,6 +711,7 @@ async function removeProjectFromList(project) {
     saveExpandedProjects();
     listProjects();
     renderChats();
+    if (chatSearch.value.trim()) scheduleChatSearch(true);
   } catch (error) { notice(error.message, true); }
 }
 function chatOrgFor(id) { return Object.hasOwn(chatOrg.chats, id) ? chatOrg.chats[id] : {}; }
@@ -734,6 +738,7 @@ async function setChatOrganization(target, patch) {
     chatOrg = organization;
     renderChats();
     displayPath();
+    if (chatSearch.value.trim()) scheduleChatSearch(true);
   } catch (error) {
     if (request === chatOrgRequest) {
       chatOrgProjectId = undefined;
@@ -787,11 +792,7 @@ function renderChats() {
   list.replaceChildren();
   const items = [...chatEntries];
   if (activeChat && !items.some(item => item.id === activeChat)) items.unshift({ id: activeChat, name: activeChatName });
-  const terms = chatSearch.value.toLowerCase().trim().split(/\s+/).filter(Boolean);
-  const visibleItems = items.filter(item => {
-    const org = chatOrgFor(item.id);
-    return terms.every(term => `${chatDisplayTitle(item)} ${item.name || ''} ${item.preview || ''} ${org.group || ''}`.toLowerCase().includes(term));
-  });
+
   const buildRow = item => {
     const org = chatOrgFor(item.id);
     const title = chatDisplayTitle(item);
@@ -828,7 +829,7 @@ function renderChats() {
   const byPin = (a, b) => Number(chatOrgFor(b.id).pinned === true) - Number(chatOrgFor(a.id).pinned === true);
   const groups = new Map(chatOrg.groups.map(group => [group, []]));
   const ungrouped = [];
-  for (const item of visibleItems) {
+  for (const item of items) {
     const group = chatOrgFor(item.id).group;
     if (!group) ungrouped.push(item);
     else {
@@ -841,10 +842,9 @@ function renderChats() {
     list.append(mk('div', 'chat-group-heading', group));
     for (const item of grouped.sort(byPin)) list.append(buildRow(item));
   }
-  if (ungrouped.length && ungrouped.length < visibleItems.length) list.append(mk('div', 'chat-group-heading', 'Ohne Gruppe'));
+  if (ungrouped.length && ungrouped.length < items.length) list.append(mk('div', 'chat-group-heading', 'Ohne Gruppe'));
   for (const item of ungrouped.sort(byPin)) list.append(buildRow(item));
-  status.textContent = !ready ? 'Öffne zuerst ein Projekt.' : chatListError || (!chatLoaded ? 'Chats werden geladen …' : list.childElementCount ? '' : terms.length ? 'Keine passenden Chats.' : 'Noch keine Chats.');
-  status.hidden = !status.textContent;
+  status.textContent = !ready ? 'Öffne zuerst ein Projekt.' : chatListError || (!chatLoaded ? 'Chats werden geladen …' : list.childElementCount ? '' : 'Noch keine Chats.');
   sync();
 }
 async function refreshChats() {
@@ -862,6 +862,46 @@ async function refreshChats() {
   }
   chatLoaded = true;
   renderChats();
+  if (chatSearch.value.trim()) scheduleChatSearch(true);
+}
+function syncSearchView() {
+  const searching = !temporary && Boolean(chatSearch.value.trim());
+  $('projects').hidden = $('projects-heading').hidden = searching;
+  $('chat-search-results').hidden = !searching;
+  $('chats-status').hidden = searching || temporary || !$('chats-status').textContent;
+}
+function scheduleChatSearch(keepHits = false) {
+  const query = chatSearch.value.trim(), request = ++searchRequest;
+  clearTimeout(searchTimer);
+  void api['chat-search-cancel']?.().catch(() => {});
+  syncSearchView();
+  if (!keepHits || !query) searchList.replaceChildren();
+  if (temporary || !query) { searchStatus.textContent = ''; return; }
+  if (query.length < 2) { searchStatus.textContent = 'Gib mindestens zwei Zeichen ein.'; return; }
+  searchStatus.textContent = 'Gespeicherte Chats werden durchsucht …';
+  searchTimer = setTimeout(async () => {
+    try {
+      const result = await api['chat-search'](query);
+      if (request !== searchRequest || !result) return;
+      const { hits, partial, capped } = result;
+      searchList.replaceChildren(...hits.map(hit => {
+        const button = mk('button', 'secondary chat-search-hit');
+        button.type = 'button';
+        button.append(mk('span', 'chat-title', hit.name || 'Unbenannter Chat'),
+          mk('span', 'chat-preview', hit.projectLabel), mk('span', '', hit.preview));
+        button.onclick = () => runChange(() => api['chat-search-open'](hit.projectId, hit.id), true);
+        return button;
+      }));
+      const count = hits.length === 1 ? '1 Chat gefunden.' : `${hits.length} Chats gefunden.`;
+      searchStatus.textContent = (capped ? 'Die 50 neuesten Treffer.' : hits.length ? count : 'Keine passenden Chats.') +
+        (partial ? ' Einige Sitzungen konnten nicht durchsucht werden.' : '');
+      sync();
+    } catch (error) {
+      if (request !== searchRequest) return;
+      searchList.replaceChildren();
+      searchStatus.textContent = error.message || 'Die Chat-Suche ist nicht verfügbar.';
+    }
+  }, 220);
 }
 function openChatRename(item) {
   if (temporary) return;
@@ -871,7 +911,7 @@ function openChatRename(item) {
   renameDialog.showModal();
   $('chat-name').select();
 }
-chatSearch.oninput = renderChats;
+chatSearch.oninput = () => scheduleChatSearch();
 $('chat-rename-cancel').onclick = () => renameDialog.close();
 renameDialog.addEventListener('cancel', event => { if ($('chat-rename-save').disabled) event.preventDefault(); });
 async function withChatActions(action) {
@@ -934,6 +974,7 @@ function setChatProject(state) {
     chatLoaded = false;
     chatListError = renameTarget = undefined;
     chatSearch.value = '';
+    scheduleChatSearch();
     if (renameDialog.open) renameDialog.close();
   }
   if (modeChanged || projectId !== chatProject?.projectId || cwd !== chatProject?.cwd) {
@@ -2930,7 +2971,6 @@ function receiveEvent(event) {
       chatPosition.leave();
       displayedGeneration = undefined;
       saveDraft();
-      if (cwd !== event.cwd) chatSearch.value = '';
       setChatProject(event);
       if (temporary || draftScope.temporary || (draftScope.project !== null && draftScope.project !== chatStorageScope(chatProject).project)) {
         selectChatDraft(event, true);

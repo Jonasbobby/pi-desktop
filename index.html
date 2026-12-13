@@ -38,14 +38,19 @@
         <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 11h18M6 11l1.5-6a1.5 1.5 0 0 1 2-1L12 5l2.5-1a1.5 1.5 0 0 1 2 1l1.5 6M10.5 16.5h3"/><circle cx="7.5" cy="16.5" r="3"/><circle cx="16.5" cy="16.5" r="3"/></svg>
       </button>
     </div>
-    <input id="chat-search" type="search" aria-label="Chats im aktuellen Projekt nach Titel oder Vorschau suchen" placeholder="Chats suchen …" autocomplete="off" disabled>
+    <input id="chat-search" type="search" aria-label="Gespeicherte Chats in allen gelisteten Projekten und Allgemein durchsuchen" placeholder="Alle Chats durchsuchen …" autocomplete="off" maxlength="120">
     <button id="open" class="secondary nav-action" type="button">＋ Projekt öffnen</button>
     <button id="context-open" class="instructions-button" type="button" aria-haspopup="dialog" title="Projektanweisungen (AGENTS.md)" disabled>
       <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><path d="M14 3v6h6M8 13h8m-8 4h5"/></svg>
       Anweisungen
     </button>
-    <h2 class="eyebrow">PROJEKTE</h2>
+    <h2 id="projects-heading" class="eyebrow">PROJEKTE</h2>
     <nav id="projects" class="project-tree" aria-label="Projekte und Chats"></nav>
+    <section id="chat-search-results" aria-labelledby="chat-search-heading" hidden>
+      <h2 class="eyebrow" id="chat-search-heading">SUCHERGEBNISSE</h2>
+      <p class="chats-status" id="chat-search-status" role="status"></p>
+      <div id="chat-search-list"></div>
+    </section>
     <p id="chats-status" class="chats-status" role="status">Öffne zuerst ein Projekt.</p>
     <button id="settings-open" class="secondary" type="button" aria-haspopup="dialog">
       <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.9-.3 1.7 1.7 0 0 0-1 1.6v.2a2 2 0 1 1-4 0v-.2A1.7 1.7 0 0 0 9 19.4a1.7 1.7 0 0 0-1.9.3l-.1.1A2 2 0 1 1 4.2 17l.1-.1A1.7 1.7 0 0 0 4.6 15a1.7 1.7 0 0 0-1.6-1h-.2a2 2 0 1 1 0-4H3A1.7 1.7 0 0 0 4.6 9a1.7 1.7 0 0 0-.3-1.9l-.1-.1A2 2 0 1 1 7 4.2l.1.1A1.7 1.7 0 0 0 9 4.6a1.7 1.7 0 0 0 1-1.6v-.2a2 2 0 1 1 4 0V3A1.7 1.7 0 0 0 15 4.6a1.7 1.7 0 0 0 1.9-.3l.1-.1A2 2 0 1 1 19.8 7l-.1.1A1.7 1.7 0 0 0 19.4 9a1.7 1.7 0 0 0 1.6 1h.2a2 2 0 1 1 0 4H21a1.7 1.7 0 0 0-1.6 1Z"/></svg>

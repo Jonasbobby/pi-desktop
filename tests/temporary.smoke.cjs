@@ -156,6 +156,8 @@ if (!process.versions.electron) {
       assert.equal(requests, 0);
     }
     assert.equal(fs.readFileSync(recent, 'utf8'), recentBefore);
+    assert.equal(await run(`return (await window.pi['chat-search']('${tempText}')).hits.length;`), 0);
+    assert.equal(await run(`return (await window.pi['chat-search']('${normalText}')).hits.length;`), 1);
     const journals = journalContents();
     assert.equal(journals.length, 1);
     assert.match(journals[0], new RegExp(normalText));

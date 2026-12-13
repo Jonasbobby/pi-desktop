@@ -86,6 +86,8 @@ async function verify() {
   assert.equal(updated.directory, to);
   assert.equal(read(source), original);
   assert.match(await run("return document.body.innerText;"), /Original chat body/);
+  const { hits } = await run("return window.pi['chat-search']('Original chat body');");
+  assert.deepEqual(hits.map(hit => [hit.projectId, hit.id, hit.projectLabel]), [[identity.projectId, sessionId, 'project-copy']]);
 
   await run("menu(document.querySelector('.chat-row'), 'Eigener Titel…'); $('chat-title-input').value = 'Local title'; $('chat-title-save').click();");
   await until('Title was not saved through real IPC', () => run("return $('title').textContent.endsWith(' / Local title');"));

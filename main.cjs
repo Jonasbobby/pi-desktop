@@ -10,8 +10,8 @@ const unpackedApp = app.isPackaged ? path.join(process.resourcesPath, 'app.asar.
 const { Rpc, managedPi } = require(path.join(extensionDir, 'rpc.cjs'));
 const { createRuntimeUpdates } = require('./main/updates.cjs');
 const { loadAgentTemplates, saveAgentTemplate, saveAgentTemplateInstructions, deleteAgentTemplate, agentTemplateRevision, editableAgentTemplate, assertAgentTemplateRevision } = require(path.join(extensionDir, 'main', 'agent-templates.cjs'));
-const { getChatOrganization, removeChatOrganization, setChatOrganization } = require('./main/chat-organization.cjs');
-const { assertProjectLocation, manualMoveFor, prepareProjectMove, projectIdentityFor, ProjectMovedError, ProjectMoveOldPathBlockedError, ProjectUnavailableError, recentProjectPaths, startupProject, verifiedMove } = require('./main/project-identity.cjs');
+const { getChatOrganization, loadChatOrganization, removeChatOrganization, setChatOrganization } = require('./main/chat-organization.cjs');
+const { assertProjectLocation, listedProjectIdentities, manualMoveFor, prepareProjectMove, projectIdentityFor, ProjectMovedError, ProjectMoveOldPathBlockedError, ProjectUnavailableError, recentProjectPaths, startupProject, verifiedMove } = require('./main/project-identity.cjs');
 const { relocateProject } = require('./main/project-relocation.cjs');
 const { builtins, commandList, parseCommand, modelInfo, findModel } = require('./commands.cjs');
 const { contextFiles, readContext, saveContext, projectContextDraft, createProjectContext, createGlobalContext } = require(path.join(extensionDir, 'context-files.cjs'));
@@ -19,11 +19,13 @@ const { promptImages } = require('./images.cjs');
 const { providerRuntime, providerList, AuthFlow } = require('./provider-auth.cjs');
 const { chatManager, normalizedChatName } = require('./chat-sessions.cjs');
 const { createChatIndex } = require('./chat-index.cjs');
+const { createChatSearch } = require('./chat-search-worker.cjs');
 const { windowIconPixels } = require('./app-icon.cjs');
 const { normalizePolicy } = require(path.join(extensionDir, 'subagent-routing.cjs'));
 const bridge = path.join(extensionDir, 'desktop-bridge.ts');
 const cwdGuard = path.join(unpackedApp, 'main', 'project-cwd.cjs');
 const chatIndex = createChatIndex(path.join(unpackedApp, 'chat-index.cjs'));
+const chatSearch = createChatSearch(path.join(unpackedApp, 'chat-search-worker.cjs'));
 const internal = name => name?.startsWith('desktop-internal-');
 
 const appId = 'Pi.Desktop.Local';
@@ -201,7 +203,7 @@ function sessionDir(identity = projectIdentity) {
   if (isTemporary(identity)) throw new Error('Temporäre Chats haben keinen Sitzungsordner.');
   return path.join(app.getPath('userData'), 'sessions', identity.sessionKey);
 }
-async function openProject(directory, { reload = false, sessionFile, keepExisting = false } = {}) {
+async function openProject(directory, { reload = false, sessionFile, keepExisting = false, expectedProjectId, expectedChatId } = {}) {
   if (changing || busy || promptPending || stopping || questions.size || quitting) throw new Error('Bitte zuerst die laufende Aktion beenden.');
   changing = true;
   try {
@@ -211,6 +213,10 @@ async function openProject(directory, { reload = false, sessionFile, keepExistin
     if (isGeneral) fs.mkdirSync(location, { recursive: true });
     const identity = temporary ? temporaryIdentity : projectIdentityFor(app.getPath('userData'), location, { general: isGeneral, recent: projects });
     const project = isGeneral ? fs.realpathSync(location) : identity.directory;
+    if (expectedProjectId && (identity.projectId !== expectedProjectId || !sessionFile || !fs.existsSync(sessionFile) ||
+        path.relative(fs.realpathSync(sessionDir(identity)), path.dirname(sessionFile)) !== '')) {
+      throw new Error('Der gesuchte Chat ist nicht mehr verfügbar. Starte die Suche erneut.');
+    }
     if (cwd === project && projectIdentity?.projectId === identity.projectId && backend && !reload) return null;
     const { cli, root } = managedPi(agentDir);
     let sessionArgs;
@@ -251,6 +257,7 @@ async function openProject(directory, { reload = false, sessionFile, keepExistin
     let state;
     try {
       state = await snapshot(client, project, isGeneral, identity);
+      if (expectedChatId && state.sessionId !== expectedChatId) throw new Error('Pi hat den gesuchten Chat nicht geöffnet.');
       assertProjectLocation(identity, projects);
       if (client.ended) throw new Error('Pi wurde beim Start beendet.');
     } catch (error) {
@@ -279,6 +286,51 @@ async function openProject(directory, { reload = false, sessionFile, keepExistin
     }
     return activateTranscript(client, { ...state, projects: projects.filter(item => item !== generalProject) });
   } finally { changing = false; }
+}
+function searchLocations() {
+  const userData = app.getPath('userData'), profile = fs.realpathSync(userData);
+  return listedProjectIdentities(userData, projects).flatMap(identity => {
+    const generalWorkspace = identity.projectId === generalProject;
+    let project = identity.directory;
+    if (generalWorkspace) {
+      try { project = fs.realpathSync(path.join(profile, 'general-workspace')); }
+      catch (error) { if (error.code === 'ENOENT') return []; throw error; }
+    }
+    const label = generalWorkspace ? 'Allgemein' : path.basename(project) || project;
+    return [{ identity, projectId: identity.projectId, project, label, directory: path.join(profile, 'sessions', identity.sessionKey) }];
+  });
+}
+async function openChat(id) {
+  const client = idleProjectClient();
+  if (isTemporary()) throw new Error('Öffne zuerst Allgemein oder das zugehörige Projekt.');
+  let sessionFile;
+  changing = true;
+  try {
+    const state = await client?.request('get_state');
+    if (state?.sessionId === id) return null;
+    sessionFile = await chatIndex.resolve(managedPi(agentDir).packageDir, cwd, sessionDir(), id);
+    if (client) {
+      const { state: opened } = await switchTranscript(client, () => client.request('switch_session', { sessionPath: sessionFile }, 900000));
+      return opened;
+    }
+  } finally { changing = false; }
+  return openProject(currentProject(), { reload: true, sessionFile });
+}
+async function openSearchHit(projectId, id) {
+  if (changing || busy || promptPending || stopping || questions.size || quitting) throw new Error('Bitte zuerst die laufende Aktion beenden.');
+  const source = searchLocations().find(location => location.projectId === projectId);
+  if (!source) throw new Error('Das Projekt ist nicht mehr in der Liste.');
+  if (source.projectId === projectIdentity?.projectId && backend) return openChat(id);
+  let sessionFile;
+  changing = true;
+  try {
+    assertProjectLocation(source.identity, projects);
+    sessionFile = await chatIndex.resolve(managedPi(agentDir).packageDir, source.project, source.directory, id);
+    const current = searchLocations().find(location => location.projectId === projectId);
+    if (!current || current.directory !== source.directory || current.project !== source.project) throw new Error('Die Zuordnung hat sich geändert. Starte die Suche erneut.');
+  } finally { changing = false; }
+  const directory = source.projectId === generalProject ? generalProject : source.project;
+  return openProject(directory, { reload: true, sessionFile, expectedProjectId: projectId, expectedChatId: id });
 }
 async function relocateSelectedProject(identity, { manual = false, move, oldPathBlocked = false } = {}) {
   const userData = app.getPath('userData');
@@ -901,22 +953,22 @@ function handlers() {
       throw error;
     }
   });
-  handle('chat-open', async id => {
-    if (isTemporary()) throw new Error('Öffne zuerst Allgemein oder das zugehörige Projekt.');
-    const client = idleProjectClient();
-    let sessionPath;
-    changing = true;
-    try {
-      const state = await client?.request('get_state');
-      if (state?.sessionId === id) return null;
-      sessionPath = await chatIndex.resolve(managedPi(agentDir).packageDir, cwd, sessionDir(), id);
-      if (client) {
-        const { state } = await switchTranscript(client, () => client.request('switch_session', { sessionPath }, 900000));
-        return state;
-      }
-    } finally { changing = false; }
-    return openProject(currentProject(), { reload: true, sessionFile: sessionPath });
+  handle('chat-open', openChat);
+  handle('chat-search', async query => {
+    if (typeof query !== 'string' || query.length > 120 || query.trim().length < 2) throw new Error('Gib zwischen 2 und 120 Zeichen ein.');
+    const locations = searchLocations();
+    let organization;
+    try { organization = loadChatOrganization(chatOrganizationFile()).projects; } catch { /* Stored chat titles remain searchable. */ }
+    const sources = locations.map(({ projectId, project, directory }) => ({ projectId, project, directory,
+      titles: Object.fromEntries(Object.entries(organization?.[projectId]?.chats ?? {}).filter(([, entry]) => entry.title).map(([id, entry]) => [id, entry.title])),
+    }));
+    const result = await chatSearch.search(sources, query);
+    if (!result) return null;
+    const labels = new Map(locations.map(location => [location.projectId, location.label]));
+    return { ...result, hits: result.hits.map(hit => ({ ...hit, projectLabel: labels.get(hit.projectId) })) };
   });
+  handle('chat-search-cancel', () => chatSearch.cancel());
+  handle('chat-search-open', openSearchHit);
   handle('chat-rename', async (id, text) => {
     if (isTemporary()) throw new Error('Temporäre Chats werden nicht benannt.');
     const client = idleProjectClient(), name = normalizedChatName(text);
@@ -1104,10 +1156,10 @@ if (isSetup) {
   });
   app.on('window-all-closed', () => app.quit());
   app.once('will-quit', event => {
-    const closing = chatIndex.close();
-    if (!closing) return;
+    const closing = [chatIndex.close(), chatSearch.close()].filter(Boolean);
+    if (!closing.length) return;
     event.preventDefault();
-    void closing.then(() => app.quit(), () => app.quit());
+    void Promise.allSettled(closing).then(() => app.quit());
   });
   app.on('before-quit', event => {
     if (readyToQuit) return;

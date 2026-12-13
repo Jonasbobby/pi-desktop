@@ -144,6 +144,11 @@ function manualMoveFor(userData, directory) {
   return readProjects(userData).find(item => pathMatches(item.directory, directory));
 }
 
+function listedProjectIdentities(userData, recent) {
+  const paths = new Set(recent.filter(absolutePath).map(pathKey));
+  return [generalIdentity, ...readProjects(userData).filter(item => paths.has(pathKey(item.directory)))];
+}
+
 class ProjectMoveOldPathBlockedError extends Error {
   constructor(move) {
     super('Der alte Projektpfad ist noch belegt oder nicht prüfbar. Die Chats wurden nicht übernommen.');
@@ -252,4 +257,4 @@ function projectIdentityFor(userData, location, { general = false, recent = [] }
   return identity;
 }
 
-module.exports = { assertProjectLocation, commitProjectMove, manualMoveFor, prepareProjectMove, projectIdentityFor, ProjectMovedError, ProjectMoveOldPathBlockedError, ProjectUnavailableError, recentProjectPaths, startupProject, verifiedMove };
+module.exports = { assertProjectLocation, commitProjectMove, listedProjectIdentities, manualMoveFor, prepareProjectMove, projectIdentityFor, ProjectMovedError, ProjectMoveOldPathBlockedError, ProjectUnavailableError, recentProjectPaths, startupProject, verifiedMove };

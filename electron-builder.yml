@@ -23,6 +23,8 @@ extraResources:
 asarUnpack:
   - chat-index.cjs
   - chat-sessions.cjs
+  - chat-search-worker.cjs
+  - chat-fulltext.cjs
   - main/project-cwd.cjs
 npmRebuild: false
 directories:
@@ -64,6 +66,8 @@ files:
   - provider-auth.cjs
   - chat-sessions.cjs
   - chat-index.cjs
+  - chat-search-worker.cjs
+  - chat-fulltext.cjs
   - '!node_modules/@highlightjs/cdn-assets/{es,languages,styles}/**'
 win:
   icon: pi.ico
