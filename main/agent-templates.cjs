@@ -18,6 +18,12 @@ function isModelField(value) {
     value.length <= MAX_MODEL_FIELD_LENGTH && !CONTROL.test(value);
 }
 
+function validateInstructions(instructions) {
+  if (typeof instructions !== 'string' || instructions.length > 20000) {
+    throw new Error('Die Anweisung darf bis zu 20.000 Zeichen lang sein.');
+  }
+}
+
 function normalizeTemplate(draft, allowCreate) {
   if (!isRecord(draft)) throw new Error('Ungültige Agentenvorlage.');
   const { id, name, provider, modelId, thinkingLevel, instructions = '' } = draft;
@@ -30,9 +36,7 @@ function normalizeTemplate(draft, allowCreate) {
   if (!isModelField(provider) || !isModelField(modelId) || !LEVELS.has(thinkingLevel)) {
     throw new Error('Wähle ein gültiges Modell und eine Denkstufe.');
   }
-  if (typeof instructions !== 'string' || instructions.length > 20000) {
-    throw new Error('Die Anweisung darf bis zu 20.000 Zeichen lang sein.');
-  }
+  validateInstructions(instructions);
   return { id, name: name.trim(), provider, modelId, thinkingLevel, instructions };
 }
 
@@ -85,14 +89,14 @@ function saveAgentTemplate(file, draft, catalog) {
   const templates = loadAgentTemplates(file);
   const template = normalizeTemplate(draft, true);
   const index = template.id === null ? -1 : templates.findIndex(({ id }) => id === template.id);
-  if (template.id !== null && index === -1) throw new Error('Diese Agentenvorlage ist nicht mehr vorhanden.');
+  const previous = templates[index];
+  if (template.id !== null) assertAgentTemplateRevision(previous, draft.revision);
   if (index === -1 && templates.length >= MAX_TEMPLATES) throw new Error('Es können bis zu 100 Agentenvorlagen gespeichert werden.');
   if (templates.some(({ name }, i) => i !== index && name.toLowerCase() === template.name.toLowerCase())) {
     throw new Error('Eine Vorlage mit diesem Namen gibt es bereits.');
   }
 
   // An unchanged selection remains editable even when it disappears from the catalog.
-  const previous = templates[index];
   if (!previous || previous.provider !== template.provider || previous.modelId !== template.modelId ||
       previous.thinkingLevel !== template.thinkingLevel) {
     if (!Array.isArray(catalog) || !catalog.some((model) =>
@@ -120,5 +124,29 @@ function deleteAgentTemplate(file, id) {
 }
 
 const agentTemplateRevision = template => createHash('sha256').update(JSON.stringify(template)).digest('hex');
+const instructionsRevision = template => createHash('sha256').update(JSON.stringify(template.instructions)).digest('hex');
+const editableAgentTemplate = template => ({ ...template, revision: agentTemplateRevision(template), instructionsRevision: instructionsRevision(template) });
 
-module.exports = { loadAgentTemplates, saveAgentTemplate, deleteAgentTemplate, agentTemplateRevision };
+function assertAgentTemplateRevision(template, expected, revisionOf = agentTemplateRevision) {
+  if (!template) throw new Error('Diese Agentenvorlage ist nicht mehr vorhanden. Dein Entwurf wurde nicht gespeichert.');
+  if (expected !== revisionOf(template)) {
+    throw new Error('Die Agentenvorlage wurde seit dem Öffnen geändert. Dein Entwurf wurde nicht gespeichert. Kopiere ihn, bevor du die Vorlage neu öffnest.');
+  }
+}
+
+function saveAgentTemplateInstructions(file, id, revision, instructions) {
+  validateInstructions(instructions);
+  const templates = loadAgentTemplates(file);
+  const index = templates.findIndex(template => template.id === id);
+  const previous = templates[index];
+  // Only edits to the instructions conflict; metadata may have changed independently.
+  assertAgentTemplateRevision(previous, revision, instructionsRevision);
+  if (previous.instructions !== instructions) {
+    templates[index] = { ...previous, instructions };
+    writeAgentTemplates(file, templates);
+  }
+  return { templates, id };
+}
+
+module.exports = { loadAgentTemplates, saveAgentTemplate, saveAgentTemplateInstructions, deleteAgentTemplate,
+  agentTemplateRevision, assertAgentTemplateRevision, editableAgentTemplate };

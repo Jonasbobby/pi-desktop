@@ -21,7 +21,7 @@ let sending = false, stopping = false, attachments = [], loadingImages = false;
 const imageTypes = ['image/png', 'image/jpeg', 'image/webp'];
 const chatSearch = $('chat-search'), renameDialog = $('chat-rename');
 let chatEntries = [], activeChat, activeChatName, chatRead = 0, chatLoaded = false, chatListError, renameTarget;
-let chatOrg = { chats: {}, groups: [] }, chatOrgProjectId, chatOrgTarget;
+let chatOrg = { chats: {}, groups: [] }, chatOrgProjectId, chatOrgTarget, chatOrgRequest = 0;
 const tools = new Map(), liveDetails = new Set(), choices = new Map(), questions = [];
 const composerDrafts = createComposerDrafts(() => localStorage), detachedDraft = chatStorageScope();
 let chatProject;
@@ -706,29 +706,40 @@ async function removeProjectFromList(project) {
     renderChats();
   } catch (error) { notice(error.message, true); }
 }
-function chatOrgFor(id) { return chatOrg.chats[id] ?? {}; }
+function chatOrgFor(id) { return Object.hasOwn(chatOrg.chats, id) ? chatOrg.chats[id] : {}; }
 function chatDisplayTitle(item) { return chatOrgFor(item.id).title || item.name || item.preview || 'Neuer Chat'; }
 async function refreshChatOrganization() {
   const projectId = chatProject?.projectId;
   if (!projectId || projectId === chatOrgProjectId) return;
   chatOrgProjectId = projectId;
-  chatOrg = { chats: {}, groups: [] };
+  const request = ++chatOrgRequest;
   try {
     const organization = await api['chat-org-get'](projectId);
-    if (chatProject?.projectId === projectId) { chatOrg = organization; renderChats(); displayPath(); }
-  } catch { /* Organization is optional display metadata. */ }
+    if (request === chatOrgRequest) { chatOrg = organization; renderChats(); displayPath(); }
+  } catch (error) {
+    if (request === chatOrgRequest && api['chat-org-get']) notice(error.message, true);
+  }
 }
-async function setChatOrganization(id, patch) {
-  const projectId = chatProject?.projectId;
-  if (!projectId) return;
+function orgTarget(id) { return { id, projectId: chatProject?.projectId }; }
+async function setChatOrganization(target, patch) {
+  if (!target?.projectId || target.projectId !== chatProject?.projectId || !ready || locked || busy || sending || stopping) return;
+  const request = ++chatOrgRequest;
   try {
-    chatOrg = await api['chat-org-set'](projectId, id, patch);
+    const organization = await api['chat-org-set'](target.projectId, target.id, patch);
+    if (request !== chatOrgRequest) return;
+    chatOrg = organization;
     renderChats();
-    if (id === activeChat) displayPath();
-  } catch (error) { notice(error.message, true); }
+    displayPath();
+  } catch (error) {
+    if (request === chatOrgRequest) {
+      chatOrgProjectId = undefined;
+      void refreshChatOrganization();
+      notice(error.message, true);
+    }
+  }
 }
 function openChatTitle(item) {
-  chatOrgTarget = item.id;
+  chatOrgTarget = orgTarget(item.id);
   const dialog = $('chat-title');
   $('chat-title-input').value = chatOrgFor(item.id).title ?? '';
   $('chat-title-remove').hidden = !chatOrgFor(item.id).title;
@@ -737,7 +748,7 @@ function openChatTitle(item) {
   $('chat-title-input').select();
 }
 function openChatGroup(item) {
-  chatOrgTarget = item.id;
+  chatOrgTarget = orgTarget(item.id);
   const select = $('chat-group-select');
   select.replaceChildren(new Option('Keine Gruppe', ''), ...chatOrg.groups.map(group => new Option(group, group)));
   select.value = chatOrgFor(item.id).group ?? '';
@@ -794,13 +805,14 @@ function renderChats() {
     rename.setAttribute('aria-label', `Chat verwalten: ${title}`);
     rename.onclick = () => openChatRename(item);
     row.append(select, rename);
+    const target = orgTarget(item.id);
     row.oncontextmenu = event => {
       event.preventDefault();
       event.stopPropagation();
       const unavailable = locked || busy || sending || stopping || !ready;
       showContextMenu(event, [
         { label: 'Öffnen', disabled: unavailable || item.id === activeChat, action: () => select.click() },
-        { label: org.pinned ? 'Loslösen' : 'Anheften', disabled: unavailable, action: () => void setChatOrganization(item.id, { pinned: !org.pinned }) },
+        { label: org.pinned ? 'Loslösen' : 'Anheften', disabled: unavailable, action: () => void setChatOrganization(target, { pinned: !org.pinned }) },
         { label: 'Eigener Titel…', disabled: unavailable, action: () => openChatTitle(item) },
         { label: 'Gruppe…', disabled: unavailable, action: () => openChatGroup(item) },
         { label: 'Umbenennen oder löschen…', disabled: unavailable, action: () => openChatRename(item) },
@@ -809,14 +821,23 @@ function renderChats() {
     return row;
   };
   const byPin = (a, b) => Number(chatOrgFor(b.id).pinned === true) - Number(chatOrgFor(a.id).pinned === true);
-  const groupNames = [...new Set([...chatOrg.groups, ...visibleItems.map(item => chatOrgFor(item.id).group).filter(Boolean)])];
-  for (const group of groupNames) {
-    const grouped = visibleItems.filter(item => chatOrgFor(item.id).group === group).sort(byPin);
+  const groups = new Map(chatOrg.groups.map(group => [group, []]));
+  const ungrouped = [];
+  for (const item of visibleItems) {
+    const group = chatOrgFor(item.id).group;
+    if (!group) ungrouped.push(item);
+    else {
+      if (!groups.has(group)) groups.set(group, []);
+      groups.get(group).push(item);
+    }
+  }
+  for (const [group, grouped] of groups) {
     if (!grouped.length) continue;
     list.append(mk('div', 'chat-group-heading', group));
-    for (const item of grouped) list.append(buildRow(item));
+    for (const item of grouped.sort(byPin)) list.append(buildRow(item));
   }
-  for (const item of visibleItems.filter(item => !chatOrgFor(item.id).group).sort(byPin)) list.append(buildRow(item));
+  if (ungrouped.length && ungrouped.length < visibleItems.length) list.append(mk('div', 'chat-group-heading', 'Ohne Gruppe'));
+  for (const item of ungrouped.sort(byPin)) list.append(buildRow(item));
   status.textContent = !ready ? 'Öffne zuerst ein Projekt.' : chatListError || (!chatLoaded ? 'Chats werden geladen …' : list.childElementCount ? '' : terms.length ? 'Keine passenden Chats.' : 'Noch keine Chats.');
   status.hidden = !status.textContent;
   sync();
@@ -881,6 +902,7 @@ $('chat-delete').onclick = () => withChatActions(async id => {
   }
   renameDialog.close();
   if (result.deleted) {
+    delete chatOrg.chats[id];
     chatPosition.remove({ ...chatProject, sessionId: id });
     if (deletedScope.key === draftScope.key) {
       draft.value = '';
@@ -895,6 +917,13 @@ $('chat-delete').onclick = () => withChatActions(async id => {
   if (result.warning) notice(result.warning, true);
 });
 function setChatProject({ projectId, legacyProjectPath }) {
+  if (projectId !== chatProject?.projectId || cwd !== chatProject?.cwd) {
+    chatOrgRequest++;
+    chatOrgProjectId = chatOrgTarget = undefined;
+    chatOrg = { chats: {}, groups: [] };
+    closeContextMenu();
+    for (const id of ['chat-title', 'chat-group']) if ($(id).open) $(id).close();
+  }
   chatProject = { cwd, general, projectId, legacyProjectPath };
 }
 function writeDraft(scope, text, images) {
@@ -947,8 +976,8 @@ function clearSubmittedDraft(scope, text, images) {
 }
 function displayPath() {
   const projectLabel = general ? 'Allgemein' : cwd ? nameOf(cwd) : 'Arbeitsbereich';
-  const activeTitle = activeChat ? chatDisplayTitle({ id: activeChat, name: activeChatName }) : '';
-  $('title').textContent = activeTitle && activeTitle !== 'Neuer Chat' ? `${projectLabel} / ${activeTitle}` : activeChatName ? `${projectLabel} / ${activeChatName}` : projectLabel;
+  const activeTitle = activeChat && (chatOrgFor(activeChat).title || activeChatName);
+  $('title').textContent = activeTitle ? `${projectLabel} / ${activeTitle}` : projectLabel;
   $('title').title = $('title').textContent;
   $('path').textContent = general ? 'Ohne Projektordner · keine Datei- oder Shell-Werkzeuge' : cwd || 'Kein Projekt geöffnet';
   $('path').title = general ? '' : cwd || '';
@@ -1706,7 +1735,7 @@ function syncEditor() {
   $('context-global-create').disabled = contextLoading;
   $('context-save').disabled = contextArea === 'templates'
     ? contextLoading || Boolean(contextTemplateSaveTask) || !contextTemplateDirty() || !contextTemplateFile
-    : contextLoading || contextReadOnly || !contextDirty();
+    : contextLoading || !['global', 'project'].includes(contextArea) || !contextDirty();
   $('context-save').textContent = contextFile?.isNewGlobal ? 'Globale Datei anlegen' : contextFile?.isNew ? 'Datei anlegen' : 'Speichern';
   $('context-template-text').disabled = contextLoading || !contextTemplateFile;
   $('context-template-select').disabled = contextLoading || !contextTemplates.length;
@@ -1767,6 +1796,10 @@ async function confirmDiscardAll() {
 async function switchContextArea(area) {
   if (area === contextArea || contextLoading) return;
   if (!await confirmDiscardAll()) return;
+  contextFile = undefined;
+  contextText.value = '';
+  showContextLocation();
+  renderContextTemplates(contextTemplateFile?.id);
   contextArea = area;
   contextReadOnly = false;
   showContextAreas();
@@ -1937,7 +1970,7 @@ async function writeEditorContext() {
 }
 function saveEditorContext() {
   if (contextSaveTask) return contextSaveTask;
-  if (!contextDirty() || contextLoading) return false;
+  if (!['global', 'project'].includes(contextArea) || !contextDirty() || contextLoading) return false;
   contextSaveTask = writeEditorContext().finally(() => { contextSaveTask = undefined; });
   return contextSaveTask;
 }
@@ -1946,7 +1979,8 @@ async function writeTemplateContext() {
   syncEditor();
   editorStatus('Vorlagenanweisung wird gespeichert …');
   try {
-    const result = await api['agent-template-save']({ ...contextTemplateFile, instructions: $('context-template-text').value });
+    const { id, instructionsRevision } = contextTemplateFile;
+    const result = await api['agent-template-instructions'](id, instructionsRevision, $('context-template-text').value);
     contextTemplates = result.templates;
     contextTemplateFile = contextTemplates.find(template => template.id === result.id);
     contextTemplateOriginal = $('context-template-text').value;
@@ -1958,7 +1992,7 @@ async function writeTemplateContext() {
 }
 function saveContextTemplate() {
   if (contextTemplateSaveTask) return contextTemplateSaveTask;
-  if (!contextTemplateDirty() || contextLoading || !contextTemplateFile) return false;
+  if (contextArea !== 'templates' || !contextTemplateDirty() || contextLoading || !contextTemplateFile) return false;
   contextTemplateSaveTask = writeTemplateContext().finally(() => { contextTemplateSaveTask = undefined; });
   return contextTemplateSaveTask;
 }

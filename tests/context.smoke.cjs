@@ -27,12 +27,12 @@ ipcMain.handle('test:context-save', async (_event, id, revision, content) => {
   return { revision: 'saved' };
 });
 const templateWrites = [];
-let templateFixture = { id: 'fixture-template', name: 'Testvorlage', provider: 'offline', modelId: 'test', thinkingLevel: 'low', instructions: 'Vorlagen-Testtext' };
+let templateFixture = { id: 'fixture-template', name: 'Testvorlage', provider: 'offline', modelId: 'test', thinkingLevel: 'low', instructions: 'Vorlagen-Testtext', instructionsRevision: 'first' };
 ipcMain.handle('test:agent-templates-list', () => [templateFixture]);
-ipcMain.handle('test:agent-template-save', (_event, draft) => {
-  templateWrites.push(draft);
-  templateFixture = draft;
-  return { id: draft.id, templates: [draft] };
+ipcMain.handle('test:agent-template-instructions', (_event, id, revision, instructions) => {
+  templateWrites.push({ id, revision, instructions });
+  templateFixture = { ...templateFixture, instructions, instructionsRevision: 'second' };
+  return { id, templates: [templateFixture] };
 });
 ipcMain.handle('test:context-global-create', async (_event, content) => ({
   file: { id: 'global-new', name: 'C:/layout-fixture/config/AGENTS.md', target: 'C:/layout-fixture/config/AGENTS.md', scope: 'global' },
@@ -99,13 +99,30 @@ app.whenReady().then(async () => {
   list = [globalFile, parentFile, projectFile];
   editor = await openEditor();
   assert.equal(await editor.run("return $('context-file').value;"), 'project');
-  await editor.run("document.querySelector('[data-context-area=\"templates\"]').click();");
+  const changeArea = area => editor.run(`document.querySelector('[data-context-area="${area}"]').click();`);
+  const answer = label => editor.run(`Array.from($('ask-actions').children).find(button => button.textContent === '${label}').click();`);
+  await editor.run("edit('Verworfener Projekttext');");
+  await changeArea('loaded');
+  await answer('Abbrechen');
+  assert.deepEqual(await editor.run("return [$('context-content').value, $('context-save').disabled];"), ['Verworfener Projekttext', false]);
+  await changeArea('loaded');
+  await answer('Verwerfen');
+  await until(() => editor.run("return !$('context-loaded-area').hidden;"));
+  assert.deepEqual(await editor.run("$('context-save').click(); return [$('context-content').value, $('context-save').disabled];"), ['', true]);
+  assert.equal(writes.length, 1);
+  await changeArea('templates');
   await until(() => editor.run("return $('context-template-text').value === 'Vorlagen-Testtext';"));
   assert.equal(await editor.run("return $('context-template-select').value;"), 'fixture-template');
+  await editor.run("$('context-template-text').value = 'Verworfener Vorlagentext'; $('context-template-text').dispatchEvent(new Event('input'));");
+  await changeArea('loaded');
+  await answer('Verwerfen');
+  await until(() => editor.run("return !$('context-loaded-area').hidden;"));
+  await changeArea('templates');
+  assert.deepEqual(await editor.run("return [$('context-template-text').value, $('context-save').disabled];"), ['Vorlagen-Testtext', true]);
+  assert.equal(templateWrites.length, 0);
   await editor.run("$('context-template-text').value = 'Geänderter Vorlagentext'; $('context-template-text').dispatchEvent(new Event('input')); $('context-save').click();");
   await until(() => editor.run("return $('context-status').textContent === 'Vorlagenanweisung gespeichert.';"));
-  assert.equal(templateWrites.at(-1).instructions, 'Geänderter Vorlagentext');
-  assert.equal(templateWrites.at(-1).provider, 'offline');
+  assert.deepEqual(templateWrites.at(-1), { id: 'fixture-template', revision: 'first', instructions: 'Geänderter Vorlagentext' });
   await editor.run("document.querySelector('[data-context-area=\"project\"]').click();");
   await until(() => editor.run("return !$('context-content').disabled && $('context-scope').dataset.scope === 'project';"));
   assert.deepEqual(await editor.run(`

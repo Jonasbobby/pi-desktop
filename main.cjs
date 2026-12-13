@@ -9,12 +9,12 @@ const extensionDir = app.isPackaged ? path.join(process.resourcesPath, 'pi-exten
 const unpackedApp = app.isPackaged ? path.join(process.resourcesPath, 'app.asar.unpacked') : __dirname;
 const { Rpc, managedPi } = require(path.join(extensionDir, 'rpc.cjs'));
 const { createRuntimeUpdates } = require('./main/updates.cjs');
-const { loadAgentTemplates, saveAgentTemplate, deleteAgentTemplate, agentTemplateRevision } = require(path.join(extensionDir, 'main', 'agent-templates.cjs'));
+const { loadAgentTemplates, saveAgentTemplate, saveAgentTemplateInstructions, deleteAgentTemplate, agentTemplateRevision, editableAgentTemplate, assertAgentTemplateRevision } = require(path.join(extensionDir, 'main', 'agent-templates.cjs'));
 const { getChatOrganization, removeChatOrganization, setChatOrganization } = require('./main/chat-organization.cjs');
-const { assertProjectLocation, manualMoveFor, projectIdentityFor, ProjectMovedError, ProjectUnavailableError, recentProjectPaths, startupProject, verifiedMove } = require('./main/project-identity.cjs');
+const { assertProjectLocation, manualMoveFor, prepareProjectMove, projectIdentityFor, ProjectMovedError, ProjectMoveOldPathBlockedError, ProjectUnavailableError, recentProjectPaths, startupProject, verifiedMove } = require('./main/project-identity.cjs');
 const { relocateProject } = require('./main/project-relocation.cjs');
 const { builtins, commandList, parseCommand, modelInfo, findModel } = require('./commands.cjs');
-const { contextFiles, readContext, saveContext, projectContextDraft, createProjectContext } = require('./context-files.cjs');
+const { contextFiles, readContext, saveContext, projectContextDraft, createProjectContext, createGlobalContext } = require(path.join(extensionDir, 'context-files.cjs'));
 const { promptImages } = require('./images.cjs');
 const { providerRuntime, providerList, AuthFlow } = require('./provider-auth.cjs');
 const { chatManager, normalizedChatName } = require('./chat-sessions.cjs');
@@ -260,79 +260,60 @@ async function openProject(directory, { reload = false, sessionFile, keepExistin
     return activateTranscript(client, { ...state, projects: projects.filter(item => item !== generalProject) });
   } finally { changing = false; }
 }
-async function relinkProject(identity) {
+async function relocateSelectedProject(identity, { manual = false, move, oldPathBlocked = false } = {}) {
   const userData = app.getPath('userData');
   if (changing || busy || promptPending || stopping || questions.size || quitting) throw new Error('Bitte zuerst die laufende Aktion beenden.');
   changing = true;
-  let destination;
   try {
-    const confirmed = await askDesktop({ method: 'confirm', title: 'Projekt erneut verknüpfen?',
-      message: `Bisheriger Ordner: ${identity.directory}\n\n` +
-        'Wähle danach den neuen Ordner. Die Chats werden kopiert, die Projektkennung bleibt gleich und die Originale bleiben als Sicherung erhalten.',
-      confirmLabel: 'Ordner wählen', cancelLabel: 'Abbrechen' });
+    if (!move) {
+      const choose = await askDesktop({ method: 'confirm', title: 'Projekt erneut verknüpfen?',
+        message: `Bisheriger Ordner: ${identity.directory}\n\nWähle danach den neuen Projektordner.`,
+        confirmLabel: 'Ordner wählen', cancelLabel: 'Abbrechen' });
+      if (!choose || quitting) return null;
+      const choice = await dialog.showOpenDialog(window, { title: 'Neuen Projektordner wählen',
+        properties: ['openDirectory'], defaultPath: path.dirname(identity.directory) });
+      if (choice.canceled || quitting) return null;
+      move = prepareProjectMove(userData, { identity, destination: fs.realpathSync(choice.filePaths[0]) }, { manual });
+    }
+    const confirmed = await askDesktop({ method: 'confirm', title: manual ? 'Projekt manuell verknüpfen?' : 'Projektumzug übernehmen?',
+      message: `Bisheriger Ordner: ${identity.directory}\nNeuer Ordner: ${move.destination}\n\n` +
+        (oldPathBlocked ? 'Der verschobene Ordner wurde gefunden, aber der bisherige Pfad ist noch belegt oder nicht prüfbar. Du kannst ihn manuell mit dem neuen Ordner verknüpfen.\n\n' : '') +
+        'Pi verwendet den neuen Ordner als Arbeitsverzeichnis und lädt dessen Projektkontext (z. B. AGENTS.md). ' +
+        'Die Chats werden kopiert; die Originale bleiben als Sicherung erhalten. Absolute Pfade im Chatverlauf bleiben unverändert.',
+      confirmLabel: manual ? 'Manuell verknüpfen' : 'Umzug übernehmen', cancelLabel: 'Abbrechen' });
     if (!confirmed || quitting) return null;
-    const choice = await dialog.showOpenDialog(window, { title: 'Neuen Projektordner wählen',
-      properties: ['openDirectory'], defaultPath: path.dirname(identity.directory) });
-    if (choice.canceled || quitting) return null;
-    destination = fs.realpathSync(choice.filePaths[0]);
-    if (!fs.statSync(destination).isDirectory()) throw new Error('Bitte einen Ordner auswählen.');
-    const move = { identity, destination };
-    verifiedMove(userData, move, { manual: true });
-    const confirmedMove = await askDesktop({ method: 'confirm', title: 'Verknüpfung übernehmen?',
-      message: `Alter Ordner: ${identity.directory}\nNeuer Ordner: ${destination}\n\n` +
-        'Pi Desktop übernimmt die Chats in den neuen Ordner und behält die Originale als Sicherung. Absolute Pfade im Verlauf bleiben unverändert.',
-      confirmLabel: 'Verknüpfen', cancelLabel: 'Abbrechen' });
-    if (!confirmedMove || quitting) return null;
+    verifiedMove(userData, move, { manual });
     if (backend && projectIdentity?.projectId === identity.projectId) {
       const previous = backend;
-      disconnectBackend(previous, 'Pi wird für die Projektverknüpfung getrennt.');
+      disconnectBackend(previous, manual ? 'Pi wird für die Projektverknüpfung getrennt.' : 'Pi wird für den Projektumzug getrennt.');
       await previous.stop();
     }
     await invalidProjectStop;
     if (quitting) return null;
     const manager = await chatManager(managedPi(agentDir).packageDir);
     if (typeof manager.forkFrom !== 'function') throw new Error('Diese Pi-Version unterstützt die Übernahme von Chats nicht.');
-    await relocateProject(userData, manager, move, { cancelled: () => quitting, manual: true });
+    await relocateProject(userData, manager, move, { cancelled: () => quitting, manual });
     projects = recentProjectPaths(userData, projects);
   } finally { changing = false; }
-  if (!destination || quitting) return null;
-  try { return await openProject(destination); }
+  if (quitting) return null;
+  try { return await openProject(move.destination); }
   catch (error) {
-    return { projects: projects.filter(item => item !== generalProject), startupError: `Projekt verknüpft, aber Pi konnte nicht starten. ${error.message}` };
+    const result = manual ? 'Projekt verknüpft' : 'Projektumzug übernommen';
+    return { projects: projects.filter(item => item !== generalProject), startupError: `${result}, aber Pi konnte nicht starten. ${error.message}` };
   }
 }
 async function openSelectedProject(directory) {
   try { return await openProject(directory); }
   catch (error) {
-    if (error instanceof ProjectUnavailableError) return relinkProject(error.identity);
+    if (error instanceof ProjectUnavailableError) return relocateSelectedProject(error.identity, { manual: true });
     if (!(error instanceof ProjectMovedError)) throw error;
-    const userData = app.getPath('userData'), move = error.move;
-    verifiedMove(userData, move);
-    if (changing || busy || promptPending || stopping || questions.size || quitting) throw new Error('Bitte zuerst die laufende Aktion beenden.');
-    changing = true;
-    try {
-      const confirmed = await askDesktop({ method: 'confirm', title: 'Projektumzug übernehmen?',
-        message: `Alter Ordner: ${move.identity.directory}\nNeuer Ordner: ${move.destination}\n\n` +
-          'Pi Desktop übernimmt die Chats in den neuen Ordner und behält die Originale als Sicherung. Absolute Pfade im Verlauf bleiben unverändert.',
-        confirmLabel: 'Umzug übernehmen', cancelLabel: 'Abbrechen' });
-      if (!confirmed || quitting) return null;
-      if (backend && projectIdentity?.projectId === move.identity.projectId) {
-        const previous = backend;
-        disconnectBackend(previous, 'Pi wird für den Projektumzug getrennt.');
-        await previous.stop();
-      }
-      await invalidProjectStop;
-      if (quitting) return null;
-      const manager = await chatManager(managedPi(agentDir).packageDir);
-      if (typeof manager.forkFrom !== 'function') throw new Error('Diese Pi-Version unterstützt die Übernahme von Chats nicht.');
-      await relocateProject(userData, manager, move, { cancelled: () => quitting });
-      projects = recentProjectPaths(userData, projects);
-    } finally { changing = false; }
-    if (quitting) return null;
-    try { return await openProject(move.destination); }
-    catch (error) {
-      return { projects: projects.filter(item => item !== generalProject), startupError: `Projektumzug übernommen, aber Pi konnte nicht starten. ${error.message}` };
+    let move;
+    try { move = prepareProjectMove(app.getPath('userData'), error.move); }
+    catch (verificationError) {
+      if (!(verificationError instanceof ProjectMoveOldPathBlockedError)) throw verificationError;
+      return relocateSelectedProject(error.move.identity, { manual: true, move: verificationError.move, oldPathBlocked: true });
     }
+    return relocateSelectedProject(move.identity, { move });
   }
 }
 function handle(name, handler) {
@@ -615,6 +596,10 @@ function requireContextReload(client) {
   if (!client.extensionCommands?.has('desktop-internal-reload')) throw new Error('Die Desktop-Erweiterung ist nicht geladen.');
 }
 async function reloadEditedContext(client) {
+  // The bridge reads the global file afresh for each turn in Allgemein.
+  if (general) return {};
+  const hadTemplate = Boolean(client.activeTemplate);
+  const templateNote = hadTemplate ? ' Die aktive Agentenvorlage wurde beim Neuladen gelöst.' : '';
   changing = true;
   const reload = client.internalReload = {};
   try {
@@ -622,9 +607,9 @@ async function reloadEditedContext(client) {
     const result = await client.request('prompt', { message: '/desktop-internal-reload' }, 900000);
     if (result?.disposition !== 'handled' || reload.error) throw new Error(reload.error || 'Pi hat das Neuladen nicht bestätigt.');
     const { models, commands, model, thinking } = await snapshot();
-    return { state: { models, commands, model, thinking } };
+    return { state: { models, commands, model, thinking }, ...(templateNote && { warning: `Gespeichert.${templateNote}` }) };
   } catch (error) {
-    return { warning: `Datei gespeichert, aber Pi konnte die Änderungen nicht neu laden. Verwende /reload. (${error.message})` };
+    return { warning: `Datei gespeichert, aber Pi konnte die Änderungen nicht neu laden. Verwende /reload. (${error.message})${client.activeTemplate ? '' : templateNote}` };
   } finally { client.internalReload = undefined; changing = false; }
 }
 async function doProviderAction(mode, providerId, method) {
@@ -707,16 +692,29 @@ function handlers() {
     if (typeof text !== 'string' || text.length > 2_000_000) throw new Error('Der Codeblock ist zu groß oder ungültig.');
     clipboard.writeText(text);
   });
-  handle('chat-org-get', projectId => getChatOrganization(chatOrganizationFile(), projectId));
-  handle('chat-org-set', (projectId, chatId, patch) => setChatOrganization(chatOrganizationFile(), projectId, chatId, patch));
-  handle('agent-templates-list', () => loadAgentTemplates(agentTemplatesFile()));
+  handle('chat-org-get', projectId => {
+    if (projectId !== projectIdentity?.projectId) throw new Error('Das Projekt ist nicht mehr geöffnet.');
+    return getChatOrganization(chatOrganizationFile(), projectId);
+  });
+  handle('chat-org-set', (projectId, chatId, patch) => {
+    if (changing || projectId !== projectIdentity?.projectId) throw new Error('Das Projekt ist nicht mehr verfügbar.');
+    checkActiveProject();
+    return setChatOrganization(chatOrganizationFile(), projectId, chatId, patch);
+  });
+  handle('agent-templates-list', () => loadAgentTemplates(agentTemplatesFile()).map(editableAgentTemplate));
   handle('agent-template-models', availableTemplateModels);
   handle('agent-template-save', async draft => {
     const file = agentTemplatesFile();
     const saved = loadAgentTemplates(file).find(template => template.id === draft?.id);
+    if (draft?.id != null) assertAgentTemplateRevision(saved, draft.revision);
     const sameModel = saved && saved.provider === draft.provider && saved.modelId === draft.modelId && saved.thinkingLevel === draft.thinkingLevel;
     const catalog = sameModel ? null : await availableTemplateModels();
-    return saveAgentTemplate(file, draft, catalog);
+    const { id, templates } = saveAgentTemplate(file, draft, catalog);
+    return { id, templates: templates.map(editableAgentTemplate) };
+  });
+  handle('agent-template-instructions', (id, revision, instructions) => {
+    const result = saveAgentTemplateInstructions(agentTemplatesFile(), id, revision, instructions);
+    return { id: result.id, templates: result.templates.map(editableAgentTemplate) };
   });
   handle('agent-template-delete', async id => {
     if (backend?.activeTemplate?.id === id) {
@@ -725,7 +723,7 @@ function handlers() {
       try { await clearActiveTemplate(client); }
       finally { changing = false; }
     }
-    return deleteAgentTemplate(agentTemplatesFile(), id);
+    return deleteAgentTemplate(agentTemplatesFile(), id).map(editableAgentTemplate);
   });
   handle('agent-templates-summary', () => loadAgentTemplates(agentTemplatesFile()).map(summarizeTemplate));
   handle('agent-template-apply', applyAgentTemplate);
@@ -790,6 +788,13 @@ function handlers() {
   handle('recent', directory => {
     if (!projects.includes(directory) && directory !== cwd) throw new Error('Unbekanntes Projekt.');
     return openSelectedProject(directory);
+  });
+  handle('project-relink', directory => {
+    if (typeof directory !== 'string' || directory === generalProject || !projects.includes(directory)) throw new Error('Unbekanntes Projekt.');
+    if (directory === currentProject()) throw new Error('Wechsle zuerst zu einem anderen Projekt.');
+    const identity = manualMoveFor(app.getPath('userData'), directory);
+    if (!identity) throw new Error('Für dieses Projekt ist keine gespeicherte Zuordnung vorhanden.');
+    return relocateSelectedProject(identity, { manual: true });
   });
   handle('project-remove', directory => {
     if (typeof directory !== 'string' || !projects.includes(directory)) throw new Error('Unbekanntes Projekt.');
@@ -979,14 +984,12 @@ function handlers() {
     requireContextReload(client);
     const file = client.editableContext?.get(id);
     if (general && file?.scope !== 'global') throw new Error('Nur die globalen Anweisungen sind in „Allgemein“ verfügbar.');
-    if (file?.scope === 'global' || file?.scope === 'external') {
+    if (file?.scope === 'global') {
       changing = true;
       try {
-        const globalFile = file.scope === 'global';
         const { response } = await dialog.showMessageBox(window, {
           type: 'warning', buttons: ['Abbrechen', 'Speichern'], defaultId: 0, cancelId: 0, noLink: true,
-          message: globalFile ? 'Globale Anweisungen speichern?' : 'Anweisungen außerhalb des Projekts speichern?',
-          detail: `${file.target}\n\n${globalFile ? 'Diese Änderung kann alle Pi-Projekte betreffen.' : 'Das Ziel der Datei liegt außerhalb des aktuellen Projekts.'}`,
+          message: 'Globale Anweisungen speichern?', detail: `${file.target}\n\nDiese Änderung kann alle Pi-Projekte betreffen.`,
         });
         if (response !== 1) return { cancelled: true };
         if (backend !== client || quitting) throw new Error('Der Chat ist nicht mehr verfügbar.');
@@ -998,20 +1001,10 @@ function handlers() {
   handle('context-global-create', async content => {
     const client = contextAreaClient();
     requireContextReload(client);
-    if (typeof content !== 'string' || Buffer.byteLength(content) > 2 * 1024 * 1024) throw new Error('Ungültiger Dateitext oder größer als 2 MB.');
-    const name = path.join(process.env.PI_CODING_AGENT_DIR || agentDir, 'AGENTS.md');
-    if (fs.existsSync(name)) throw new Error('Es gibt bereits eine globale AGENTS.md. Öffne die Anweisungen erneut.');
-    fs.mkdirSync(path.dirname(name), { recursive: true });
-    try { fs.writeFileSync(name, Buffer.from(content.replace(/\r\n?/g, '\n'), 'utf8'), { flag: 'wx' }); }
-    catch (error) {
-      if (error.code === 'EEXIST') throw new Error('Es gibt bereits eine globale AGENTS.md. Öffne die Anweisungen erneut.');
-      throw error;
-    }
-    const file = { name, target: fs.realpathSync(name), scope: 'global' };
+    const { revision, ...file } = createGlobalContext(process.env.PI_CODING_AGENT_DIR || agentDir, content);
     const id = randomUUID();
     client.editableContext ??= new Map();
     client.editableContext.set(id, file);
-    const { revision } = readContext(file);
     return { file: { id, ...file }, revision, ...await reloadEditedContext(client) };
   });
   handle('context-create', async (id, content) => {

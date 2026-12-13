@@ -17,7 +17,7 @@ contextBridge.exposeInMainWorld('pi', {
   'context-save': (...args) => ipcRenderer.invoke('test:context-save', ...args),
   'context-global-create': text => ipcRenderer.invoke('test:context-global-create', text),
   'agent-templates-list': () => ipcRenderer.invoke('test:agent-templates-list'),
-  'agent-template-save': (...args) => ipcRenderer.invoke('test:agent-template-save', ...args),
+  'agent-template-instructions': (...args) => ipcRenderer.invoke('test:agent-template-instructions', ...args),
   'agent-templates-summary': async () => [],
   'agent-template-apply': async () => null,
   'agent-template-clear': async () => {},

@@ -1,7 +1,7 @@
-import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Type, getSupportedThinkingLevels } from '@earendil-works/pi-ai';
 import { getAgentDir, type ExtensionAPI } from '@earendil-works/pi-coding-agent';
+import { readContextPath } from './context-files.cjs';
 import { usageHeaders, codexUsageEvent } from './usage-headers.cjs';
 import { registerDesktopSubagent } from './desktop-subagent.ts';
 import { registerDesktopTemplates } from './desktop-template-session.ts';
@@ -26,9 +26,9 @@ export default function (pi: ExtensionAPI) {
       // „Allgemein“ starts Pi without context files so no project instructions leak in.
       // Add only the global instructions file, read fresh for each turn.
       try {
-        const global = readFileSync(join(getAgentDir(), 'AGENTS.md'), 'utf8');
-        if (global.trim() && global.length <= 2_000_000) event.systemPromptOptions.sections.desktop_global = global;
-      } catch { /* No global instructions file. */ }
+        const { content } = readContextPath(join(getAgentDir(), 'AGENTS.md'));
+        if (content.trim()) event.systemPromptOptions.sections.desktop_global = content;
+      } catch { /* Global instructions are missing or unreadable. */ }
     }
   });
   pi.on('after_provider_response', (event, ctx) => {

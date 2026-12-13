@@ -144,27 +144,69 @@ function manualMoveFor(userData, directory) {
   return readProjects(userData).find(item => pathMatches(item.directory, directory));
 }
 
-function verifiedMove(userData, { identity: expected, destination }, { manual = false } = {}) {
+class ProjectMoveOldPathBlockedError extends Error {
+  constructor(move) {
+    super('Der alte Projektpfad ist noch belegt oder nicht prüfbar. Die Chats wurden nicht übernommen.');
+    this.move = move;
+  }
+}
+
+function canonicalFolderId(directory) {
+  if (!absolutePath(directory)) return;
+  try {
+    if (pathMatches(fs.realpathSync(directory), directory)) return folderAt(directory).folderId;
+  } catch { /* Missing or inaccessible. */ }
+}
+
+function assertNoUnclaimedLegacyStore(userData, destination, entries) {
+  const key = sessionKeyFor(destination);
+  // An already tracked store (including a retired backup) is not imported by the move.
+  // A retired path alone isn't enough: its retired store may have used a different key.
+  if (entries.some(item => item.sessionKey === key || item.previousLocations?.some(previous => previous.sessionKey === key))) return;
+  const store = path.join(userData, 'sessions', key);
+  let stat;
+  try { stat = fs.lstatSync(store); }
+  catch (error) { if (error.code === 'ENOENT') return; throw error; }
+  if (!stat.isDirectory() || fs.readdirSync(store).some(file => /\.jsonl$/i.test(file))) {
+    throw new Error('Am neuen Pfad gibt es einen nicht zugeordneten alten Chat-Speicher. Wähle einen anderen Ordner. Die Chats wurden nicht übernommen.');
+  }
+}
+
+function oldPathIsMissing(directory) {
+  try { fs.lstatSync(directory); return false; }
+  catch (error) {
+    if (error.code === 'ENOENT') return true;
+    if (['EACCES', 'EPERM', 'ENOTDIR', 'ELOOP'].includes(error.code)) return false;
+    throw error;
+  }
+}
+
+function prepareProjectMove(userData, move, options) {
+  const prepared = { ...move, destinationFolderId: canonicalFolderId(move.destination) };
+  verifiedMove(userData, prepared, options);
+  return prepared;
+}
+
+function verifiedMove(userData, move, { manual = false } = {}) {
+  const { identity: expected, destination, destinationFolderId } = move;
   const entries = readProjects(userData);
   const identity = entries.find(item => item.projectId === expected.projectId);
   if (!identity || !pathMatches(identity.directory, expected.directory) || identity.sessionKey !== expected.sessionKey ||
-      (!manual && (!expected.folderId || identity.folderId !== expected.folderId))) {
+      identity.folderId !== expected.folderId) {
     throw new Error('Die Projektzuordnung hat sich geändert. Öffne das Projekt erneut.');
   }
-  if (!manual) {
-    let oldPathMissing = false;
-    try { fs.lstatSync(identity.directory); } catch (error) { oldPathMissing = error.code === 'ENOENT'; }
-    if (!oldPathMissing) throw new Error('Der alte Projektpfad ist noch belegt oder nicht prüfbar. Die Chats wurden nicht übernommen.');
+  if (!destinationFolderId || canonicalFolderId(destination) !== destinationFolderId) {
+    throw new Error('Der neue Ordner ist nicht mehr verfügbar, wurde ersetzt oder lässt sich nicht eindeutig prüfen. Die Chats wurden nicht übernommen.');
   }
-  const destinationFolder = folderAt(destination);
-  if (pathMatches(destination, identity.directory) || entries.some(item => item !== identity && pathMatches(item.directory, destination)) ||
-      (!manual && destinationFolder.folderId !== identity.folderId) ||
-      (manual && destinationFolder.folderId && entries.some(item => item !== identity && item.folderId === destinationFolder.folderId)) ||
-      !pathMatches(fs.realpathSync(destination), destination)) {
+  if (pathMatches(destination, identity.directory) ||
+      entries.some(item => item !== identity && (pathMatches(item.directory, destination) || item.folderId === destinationFolderId)) ||
+      (!manual && destinationFolderId !== identity.folderId)) {
     throw new Error(manual
       ? 'Der gewählte Ordner gehört bereits zu einem anderen Projekt oder lässt sich nicht eindeutig zuordnen. Die Chats wurden nicht übernommen.'
       : 'Der neue Ordner lässt sich nicht mehr eindeutig zuordnen. Die Chats wurden nicht übernommen.');
   }
+  assertNoUnclaimedLegacyStore(userData, destination, entries);
+  if (!manual && !oldPathIsMissing(identity.directory)) throw new ProjectMoveOldPathBlockedError(move);
   return { entries, identity };
 }
 
@@ -173,7 +215,7 @@ function commitProjectMove(userData, move, sessionKey, verifyOriginals, manual =
   if (!validSessionKey(sessionKey) || entries.some(item => item.sessionKey === sessionKey ||
       item.previousLocations?.some(previous => previous.sessionKey === sessionKey))) throw new Error('Ungültiger Sitzungsordner für den Projektumzug.');
   const previous = { directory: identity.directory, sessionKey: identity.sessionKey };
-  const updated = { ...identity, directory: move.destination, sessionKey, folderId: folderAt(move.destination).folderId,
+  const updated = { ...identity, directory: move.destination, sessionKey, folderId: move.destinationFolderId,
     previousLocations: [...(identity.previousLocations || []), previous] };
   writeProjects(userData, entries.map(item => item === identity ? updated : item), () => {
     verifyOriginals();
@@ -210,4 +252,4 @@ function projectIdentityFor(userData, location, { general = false, recent = [] }
   return identity;
 }
 
-module.exports = { assertProjectLocation, commitProjectMove, manualMoveFor, projectIdentityFor, ProjectMovedError, ProjectUnavailableError, recentProjectPaths, startupProject, verifiedMove };
+module.exports = { assertProjectLocation, commitProjectMove, manualMoveFor, prepareProjectMove, projectIdentityFor, ProjectMovedError, ProjectMoveOldPathBlockedError, ProjectUnavailableError, recentProjectPaths, startupProject, verifiedMove };

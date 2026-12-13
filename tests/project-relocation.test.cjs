@@ -5,7 +5,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { managedPi } = require('../rpc.cjs');
 const { chatManager, listDesktopChats } = require('../chat-sessions.cjs');
-const { projectIdentityFor, ProjectMovedError, recentProjectPaths, startupProject } = require('../main/project-identity.cjs');
+const { projectIdentityFor, prepareProjectMove, ProjectMovedError, ProjectMoveOldPathBlockedError, recentProjectPaths, startupProject } = require('../main/project-identity.cjs');
 const { relocateProject } = require('../main/project-relocation.cjs');
 const { chatStorageScope } = require('../renderer/chat-reference.js');
 
@@ -44,7 +44,7 @@ async function fixture(t) {
   fs.renameSync(from, to);
   assert.throws(() => projectIdentityFor(profile, from), ProjectMovedError);
   return { profile, from, to, source, sessionRoot, registry, manager, logs, originals, mapping, rows, identity,
-    move: { identity, destination: to } };
+    move: prepareProjectMove(profile, { identity, destination: to }) };
 }
 
 function unchanged(f) {
@@ -110,6 +110,7 @@ test('rejects a replacement directory and refuses to discard malformed or duplic
   const f = await fixture(t);
   if (!f) return;
   fs.mkdirSync(f.from);
+  assert.throws(() => prepareProjectMove(f.profile, f.move), ProjectMoveOldPathBlockedError);
   await assert.rejects(relocateProject(f.profile, f.manager, f.move), /alte Projektpfad ist noch belegt/);
   fs.rmdirSync(f.from);
   unchanged(f);
@@ -134,13 +135,13 @@ test('manually relinks a copy to a different folder after explicit confirmation 
   const root = path.dirname(f.profile);
   const copy = path.join(root, 'copy-on-other-drive');
   fs.cpSync(f.to, copy, { recursive: true });
-  const move = { identity: f.identity, destination: copy };
+  const move = prepareProjectMove(f.profile, { identity: f.identity, destination: copy }, { manual: true });
   await assert.rejects(relocateProject(f.profile, f.manager, move), /eindeutig zuordnen/);
   const foreign = path.join(root, 'foreign-project');
   fs.mkdirSync(foreign);
   projectIdentityFor(f.profile, foreign);
   const registryBefore = data(f.registry);
-  await assert.rejects(relocateProject(f.profile, f.manager, { identity: f.identity, destination: foreign }, { manual: true }), /anderen Projekt/);
+  assert.throws(() => prepareProjectMove(f.profile, { identity: f.identity, destination: foreign }, { manual: true }), /anderen Projekt/);
   assert.equal(data(f.registry), registryBefore);
   const updated = await relocateProject(f.profile, f.manager, move, { manual: true });
   assert.equal(updated.directory, copy);
@@ -153,8 +154,42 @@ test('manually relinks a copy to a different folder after explicit confirmation 
   assert.deepEqual(await listDesktopChats(f.manager, copy, destination), f.rows);
   // The old path may be occupied again (a copy); a manual relink still works explicitly.
   fs.mkdirSync(f.from);
-  const back = await relocateProject(f.profile, f.manager, { identity: updated, destination: f.to }, { manual: true });
+  const back = await relocateProject(f.profile, f.manager, prepareProjectMove(f.profile, { identity: updated, destination: f.to }, { manual: true }), { manual: true });
   assert.equal(back.directory, f.to);
   assert.equal(back.previousLocations.length, 2);
+  assert.deepEqual(f.logs.map(log => data(log.file)), f.originals);
+});
+
+test('aborts if the selected folder disappears or is replaced before the registry commit', async t => {
+  const f = await fixture(t);
+  if (!f) return;
+  const move = prepareProjectMove(f.profile, f.move, { manual: true });
+  const parked = path.join(path.dirname(f.to), 'parked');
+  let checkpoints = 0;
+  await assert.rejects(relocateProject(f.profile, f.manager, move, { manual: true, cancelled() {
+    if (++checkpoints === 4) {
+      fs.renameSync(f.to, parked);
+      fs.mkdirSync(f.to);
+    }
+    return false;
+  } }), /wurde ersetzt/);
+  unchanged(f);
+  fs.rmdirSync(f.to);
+  await assert.rejects(relocateProject(f.profile, f.manager, move, { manual: true }), /nicht mehr verfügbar/);
+  unchanged(f);
+});
+
+test('does not strand existing chats at a destination with an unclaimed legacy store', async t => {
+  const f = await fixture(t);
+  if (!f) return;
+  const key = require('node:crypto').createHash('sha256').update(f.to.toLowerCase()).digest('hex');
+  const legacy = path.join(f.sessionRoot, key);
+  fs.mkdirSync(legacy);
+  const log = path.join(legacy, 'legacy.jsonl');
+  const legacyBytes = JSON.stringify({ ...header(f.originals[0]), cwd: f.to }) + '\n' + body(f.originals[0]);
+  fs.writeFileSync(log, legacyBytes);
+  assert.throws(() => prepareProjectMove(f.profile, f.move, { manual: true }), /nicht zugeordneten alten Chat-Speicher/);
+  assert.equal(data(f.registry), f.mapping);
+  assert.equal(data(log), legacyBytes);
   assert.deepEqual(f.logs.map(log => data(log.file)), f.originals);
 });

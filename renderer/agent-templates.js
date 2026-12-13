@@ -19,7 +19,7 @@ function createAgentTemplatesPanel({ api, confirmAction, thinkingLabels, onChang
     },
   });
   function readDraft() {
-    return { id: baseline.id, name: name.value.trim(), provider: selectedModel?.provider ?? '', modelId: selectedModel?.id ?? '',
+    return { id: baseline.id, revision: baseline.revision, name: name.value.trim(), provider: selectedModel?.provider ?? '', modelId: selectedModel?.id ?? '',
       thinkingLevel: thinking.value, instructions: instructions.value };
   }
   function isDirty() {

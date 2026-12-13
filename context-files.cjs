@@ -33,17 +33,26 @@ function contextFiles(paths, project, globalDirectory) {
   }
   return files;
 }
-function readContext(file) {
-  if (!file || fs.realpathSync(file.name) !== file.target) throw new Error('Die Datei hat sich geändert. Öffne die Liste erneut.');
-  const stat = fs.statSync(file.target);
+function readContextPath(target) {
+  const stat = fs.statSync(target);
   if (!stat.isFile() || stat.size > maxBytes) throw new Error('Die Datei ist keine Textdatei oder größer als 2 MB.');
-  const bytes = fs.readFileSync(file.target);
+  const bytes = fs.readFileSync(target);
+  if (bytes.length > maxBytes) throw new Error('Die Datei ist größer als 2 MB.');
   const content = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes);
   const revision = digest(bytes);
   return { content: content.replace(/^\uFEFF/, ''), revision, bom: content.startsWith('\uFEFF'), mode: stat.mode };
 }
-function saveContext(file, revision, text) {
+function readContext(file) {
+  if (!file || fs.realpathSync(file.name) !== file.target) throw new Error('Die Datei hat sich geändert. Öffne die Liste erneut.');
+  return readContextPath(file.target);
+}
+function validateContextText(text) {
   if (typeof text !== 'string' || Buffer.byteLength(text) > maxBytes) throw new Error('Ungültiger Dateitext oder größer als 2 MB.');
+}
+function saveContext(file, revision, text) {
+  if (!file) throw new Error('Die Datei hat sich geändert. Öffne die Liste erneut.');
+  if (file.scope !== 'project' && file.scope !== 'global') throw new Error('Diese Anweisungsdatei ist hier schreibgeschützt.');
+  validateContextText(text);
   const current = readContext(file);
   if (current.revision !== revision) throw new Error('Die Datei wurde außerhalb der App geändert. Dein Entwurf wurde nicht gespeichert.');
   const normalized = text.replace(/\r\n?/g, '\n');
@@ -69,7 +78,7 @@ function projectContextDraft(project) {
   return { name: path.join(project, 'AGENTS.md'), fallback };
 }
 function createProjectContext(project, text) {
-  if (typeof text !== 'string' || Buffer.byteLength(text) > maxBytes) throw new Error('Ungültiger Dateitext oder größer als 2 MB.');
+  validateContextText(text);
   if (fs.realpathSync(project) !== project) throw new Error('Der Projektordner hat sich geändert. Öffne das Projekt erneut.');
   const draft = projectContextDraft(project);
   const exists = 'Im Projekt gibt es bereits eine AGENTS.md oder AGENTS.override.md. Öffne die Anweisungen erneut.';
@@ -79,4 +88,16 @@ function createProjectContext(project, text) {
   catch (error) { if (error.code === 'EEXIST') throw new Error(exists); throw error; }
   return { name: draft.name, target: fs.realpathSync(draft.name), revision: digest(bytes) };
 }
-module.exports = { contextFiles, readContext, saveContext, projectContextDraft, createProjectContext };
+function createGlobalContext(directory, text) {
+  validateContextText(text);
+  const name = path.join(directory, 'AGENTS.md');
+  const bytes = Buffer.from(text.replace(/\r\n?/g, '\n'), 'utf8');
+  fs.mkdirSync(directory, { recursive: true });
+  try { fs.writeFileSync(name, bytes, { flag: 'wx' }); }
+  catch (error) {
+    if (error.code === 'EEXIST') throw new Error('Es gibt bereits eine globale AGENTS.md. Öffne die Anweisungen erneut.');
+    throw error;
+  }
+  return { name, target: fs.realpathSync(name), scope: 'global', revision: digest(bytes) };
+}
+module.exports = { contextFiles, readContext, readContextPath, saveContext, projectContextDraft, createProjectContext, createGlobalContext };

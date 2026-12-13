@@ -1,0 +1,106 @@
+// Exercise the live renderer, preload, and main-process IPC with a synthetic project.
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { app, BrowserWindow, dialog } = require('electron');
+const { chatManager } = require('../chat-sessions.cjs');
+const { projectIdentityFor } = require('../main/project-identity.cjs');
+const { managedPi } = require('../rpc.cjs');
+
+const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'pi-relink-smoke-')));
+const profile = path.join(root, 'profile'), config = path.join(root, 'config');
+const from = path.join(root, 'project-original'), to = path.join(root, 'project-copy');
+const general = 'pi-desktop:general';
+for (const folder of [profile, config, from, to]) fs.mkdirSync(folder);
+app.setPath('userData', profile);
+process.env.PI_CODING_AGENT_DIR = config;
+process.env.PI_OFFLINE = '1';
+process.env.PI_SKIP_VERSION_CHECK = '1';
+const registry = path.join(profile, 'project-identities.json');
+const organization = path.join(profile, 'chat-organization.json');
+const read = file => fs.readFileSync(file, 'utf8');
+const deadline = setTimeout(() => { console.error('Project relink smoke timed out'); app.exit(1); }, 45000);
+app.on('quit', () => {
+  clearTimeout(deadline);
+  try { fs.rmSync(root, { recursive: true, force: true, maxRetries: 3, retryDelay: 50 }); } catch { /* Chromium can still hold temporary profile files open. */ }
+});
+async function until(label, check) {
+  for (let attempt = 0; attempt < 160; attempt++) {
+    if (await check()) return;
+    await new Promise(resolve => setTimeout(resolve, 50));
+  }
+  assert.fail(label);
+}
+
+async function verify() {
+  const manager = await chatManager(managedPi(path.resolve(__dirname, '../..')).packageDir);
+  const identity = projectIdentityFor(profile, from);
+  if (!identity.folderId || !projectIdentityFor(path.join(root, 'capability-check'), to).folderId) {
+    console.log('Skipped: filesystem has no stable folder identity');
+    app.exit(0);
+    return;
+  }
+  const journal = manager.create(from, path.join(profile, 'sessions', identity.sessionKey));
+  journal.appendMessage({ role: 'user', content: [{ type: 'text', text: 'Isolated test' }], timestamp: 1700000000000 });
+  journal.appendMessage({ role: 'assistant', content: [{ type: 'text', text: 'Original chat body' }], provider: 'offline', model: 'test', api: 'openai-completions',
+    timestamp: 1700000000010, stopReason: 'stop', usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } } });
+  journal.appendSessionInfo('Original chat');
+  const source = journal.getSessionFile(), sessionId = journal.getSessionId(), original = read(source), initialRegistry = read(registry);
+  fs.writeFileSync(path.join(profile, 'projects.json'), JSON.stringify([general, from]));
+  dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [to] });
+  require('../main.cjs');
+  await until('Desktop window did not appear', () => BrowserWindow.getAllWindows().some(win => win.webContents.getURL().endsWith('/index.html') && !win.webContents.isLoading()));
+  const window = BrowserWindow.getAllWindows()[0];
+  const run = script => window.webContents.executeJavaScript(`(() => {
+    const $ = id => document.getElementById(id);
+    const menu = (trigger, label) => {
+      trigger.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
+      const button = [...$('context-menu').querySelectorAll('button')].find(item => item.textContent === label);
+      if (!button || button.disabled) throw new Error('Unavailable menu item: ' + label);
+      button.click();
+    };
+    ${script}
+  })()`, true);
+  const ask = label => run(`return [...$('ask-actions').querySelectorAll('button')].find(b => b.textContent === ${JSON.stringify(label)})?.click();`);
+  const openMenu = () => run(`menu([...document.querySelectorAll('.project-open-button')].find(b => b.title === ${JSON.stringify(from)}), 'Projekt erneut verknüpfen…');`);
+  const selectFolder = async () => {
+    await openMenu();
+    await until('Real project-relink IPC did not open folder confirmation', () => run("return $('ask-title').textContent === 'Projekt erneut verknüpfen?' && $('ask').open;"));
+    await ask('Ordner wählen');
+    await until('Relink details did not appear', () => run("return $('ask-title').textContent === 'Projekt manuell verknüpfen?' && $('ask').open;"));
+    const detail = await run("return $('ask-message').textContent;");
+    assert.ok(detail.includes(from) && detail.includes(to) && detail.includes('Arbeitsverzeichnis'));
+  };
+  await until('Allgemein and inactive project did not load', () => run("return $('title').textContent === 'Allgemein' && !document.querySelector('.project-open-button')?.disabled && document.querySelectorAll('.project-open-button').length === 2;"));
+  await selectFolder();
+  await ask('Abbrechen');
+  await until('Cancellation did not unlock the project menu', () => run("return !$('ask').open && [...document.querySelectorAll('.project-open-button')].every(b => !b.disabled);"));
+  assert.equal(read(registry), initialRegistry);
+  assert.equal(read(source), original);
+  await selectFolder();
+  await ask('Manuell verknüpfen');
+  await until('Chat was not reopened in the new project', () => run("return $('title').textContent.includes('project-copy / Original chat') && Boolean(document.querySelector('.chat-row'));"));
+  const updated = JSON.parse(read(registry)).projects[0];
+  assert.equal(updated.projectId, identity.projectId);
+  assert.equal(updated.directory, to);
+  assert.equal(read(source), original);
+  assert.match(await run("return document.body.innerText;"), /Original chat body/);
+
+  await run("menu(document.querySelector('.chat-row'), 'Eigener Titel…'); $('chat-title-input').value = 'Local title'; $('chat-title-save').click();");
+  await until('Title was not saved through real IPC', () => run("return $('title').textContent.endsWith(' / Local title');"));
+  assert.equal(JSON.parse(read(organization)).projects[identity.projectId].chats[sessionId].title, 'Local title');
+  const previousOrganization = read(organization);
+  await run("menu(document.querySelector('.chat-row'), 'Gruppe…'); $('chat-group-new').value = 'Do not save';");
+  app.emit('second-instance', {}, [`--project=${general}`]);
+  await until('Project switch did not close the old organization dialog', () => run("return !$('chat-group').open && $('title').textContent === 'Allgemein' && !$('new').disabled;"));
+  await run("$('chat-group-form').dispatchEvent(new Event('submit', { cancelable: true }));");
+  assert.equal(read(organization), previousOrganization);
+  app.emit('second-instance', {}, [`--project=${to}`]);
+  await until('Chat title was not restored after switching projects', () => run("return $('title').textContent.endsWith(' / Local title');"));
+  assert.equal(read(organization), previousOrganization);
+  assert.equal(read(source), original);
+  console.log('Project relink and chat organization passed through real IPC and managed Pi');
+  app.quit();
+}
+verify().catch(error => { console.error(error); app.exit(1); });

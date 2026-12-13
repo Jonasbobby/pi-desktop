@@ -7,8 +7,9 @@ const CONTROL = /[\p{Cc}\u2028\u2029]/u;
 const emptyProject = () => ({ chats: {}, groups: [] });
 
 function isRecord(value) { return value !== null && typeof value === 'object' && !Array.isArray(value); }
-function validId(value, max = 512) {
-  return typeof value === 'string' && value.length > 0 && value.length <= max && !CONTROL.test(value);
+function validId(value) {
+  return typeof value === 'string' && value.length > 0 && value.length <= 512 &&
+    !CONTROL.test(value) && !Object.hasOwn(Object.prototype, value);
 }
 
 function loadChatOrganization(file) {
@@ -22,14 +23,14 @@ function loadChatOrganization(file) {
     const data = JSON.parse(content);
     if (!isRecord(data) || data.version !== VERSION || !isRecord(data.projects)) throw new Error();
     for (const [projectId, project] of Object.entries(data.projects)) {
-      if (!projectId || !isRecord(project) || !isRecord(project.chats) || !Array.isArray(project.groups)) throw new Error();
+      if (!validId(projectId) || !isRecord(project) || !isRecord(project.chats) || !Array.isArray(project.groups)) throw new Error();
       for (const name of project.groups) {
         if (typeof name !== 'string' || !name || name.length > 60 || CONTROL.test(name)) throw new Error();
       }
-      for (const entry of Object.values(project.chats)) {
-        if (!isRecord(entry) || (entry.pinned !== undefined && typeof entry.pinned !== 'boolean') ||
+      for (const [id, entry] of Object.entries(project.chats)) {
+        if (!validId(id) || !isRecord(entry) || (entry.pinned !== undefined && typeof entry.pinned !== 'boolean') ||
             (entry.group !== undefined && entry.group !== null && (typeof entry.group !== 'string' || !entry.group || entry.group.length > 60 || CONTROL.test(entry.group))) ||
-            (entry.title !== undefined && entry.title !== null && (typeof entry.title !== 'string' || !entry.title.trim() || entry.title.trim().length > 120))) throw new Error();
+            (entry.title !== undefined && entry.title !== null && (typeof entry.title !== 'string' || !entry.title.trim() || CONTROL.test(entry.title) || entry.title.trim().length > 120))) throw new Error();
       }
     }
     return data;
@@ -88,11 +89,12 @@ function setChatOrganization(file, projectId, chatId, patch) {
 }
 
 function removeChatOrganization(file, projectId, chatId) {
+  if (!validId(projectId) || !validId(chatId)) throw new Error('Ungültige Chatordnung.');
   const data = loadChatOrganization(file);
   const project = data.projects[projectId];
-  if (project) delete project.chats[chatId];
+  if (!project || !Object.hasOwn(project.chats, chatId)) return;
+  delete project.chats[chatId];
   writeChatOrganization(file, data);
-  return project ?? emptyProject();
 }
 
 module.exports = { getChatOrganization, loadChatOrganization, removeChatOrganization, setChatOrganization };

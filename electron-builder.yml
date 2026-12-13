@@ -5,6 +5,8 @@ asar: true
 extraResources:
   - from: desktop-bridge.ts
     to: pi-extension/desktop-bridge.ts
+  - from: context-files.cjs
+    to: pi-extension/context-files.cjs
   - from: usage-headers.cjs
     to: pi-extension/usage-headers.cjs
   - from: desktop-subagent.ts
@@ -58,7 +60,6 @@ files:
   - usage-time.js
   - pi-update.cjs
   - commands.cjs
-  - context-files.cjs
   - images.cjs
   - provider-auth.cjs
   - chat-sessions.cjs

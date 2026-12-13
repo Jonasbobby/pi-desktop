@@ -7,7 +7,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { Rpc, managedPi } = require('./rpc.cjs');
 const { commandList, parseCommand, findModel, modelInfo } = require('./commands.cjs');
-const { contextFiles, readContext, saveContext, projectContextDraft, createProjectContext } = require('./context-files.cjs');
+const { contextFiles, readContext, readContextPath, saveContext, projectContextDraft, createProjectContext, createGlobalContext } = require('./context-files.cjs');
 const { promptImages } = require('./images.cjs');
 const { AuthFlow } = require('./provider-auth.cjs');
 const { usageHeaders, codexUsageEvent } = require('./usage-headers.cjs');
@@ -423,11 +423,15 @@ test('context edits preserve BOM/CRLF and reject external modifications', () => 
   try {
     const filename = path.join(dir, 'AGENTS.md');
     fs.writeFileSync(filename, '\uFEFFOne\r\nTwo\r\n');
-    const entries = contextFiles([filename, filename, path.join(dir, 'README.md')]);
+    const entries = contextFiles([filename, filename, path.join(dir, 'README.md')], fs.realpathSync(dir), path.join(dir, 'config'));
     assert.equal(entries.size, 1);
     const [file] = entries.values();
     const { content, revision } = readContext(file);
     assert.equal(content, 'One\r\nTwo\r\n');
+    for (const scope of ['parent', 'external']) {
+      assert.throws(() => saveContext({ ...file, scope }, revision, 'Read-only edit'), /schreibgeschützt/);
+      assert.equal(readContext(file).revision, revision);
+    }
     const saved = saveContext(file, revision, 'Three\nFour\n');
     assert.equal(saved.changed, true);
     assert.equal(saved.revision, readContext(file).revision);
@@ -435,6 +439,23 @@ test('context edits preserve BOM/CRLF and reject external modifications', () => 
     assert.throws(() => saveContext(file, revision, 'Outdated edit'), /außerhalb/);
     assert.throws(() => readContext(undefined), /Datei hat sich geändert/);
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('the editor and Allgemein share the same UTF-8 limit for global instructions', t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pi-desktop-global-limit-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const bytes = 2 * 1024 * 1024;
+  const ascii = 'a'.repeat(bytes);
+  assert.throws(() => createGlobalContext(dir, ascii + 'b'), /2 MB/);
+  const file = createGlobalContext(dir, ascii);
+  assert.equal(readContextPath(file.name).content, ascii);
+  assert.throws(() => createGlobalContext(dir, 'replacement'), /bereits/);
+  const maxUtf8 = 'é'.repeat(bytes / 2);
+  const saved = saveContext(file, file.revision, maxUtf8);
+  assert.equal(readContextPath(file.name).content, maxUtf8);
+  assert.throws(() => saveContext(file, saved.revision, maxUtf8 + 'é'), /2 MB/);
+  fs.appendFileSync(file.name, 'é');
+  assert.throws(() => readContextPath(file.name), /2 MB/);
 });
 
 test('derives distinct message anchors across duplicates without storing the message text', () => {
