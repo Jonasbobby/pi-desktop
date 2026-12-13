@@ -3,7 +3,7 @@ import type { ExtensionAPI } from '@earendil-works/pi-coding-agent';
 import type { AssistantMessage } from '@earendil-works/pi-ai';
 import { StringEnum, Type } from '@earendil-works/pi-ai';
 import { Rpc } from './rpc.cjs';
-import { normalizePolicy, routeSubagent } from './subagent-routing.cjs';
+import { normalizePolicy, routeSubagent, subagentThinkingLevel } from './subagent-routing.cjs';
 
 const roles = {
   scout: 'Explore the project. Return relevant paths and facts. Do not edit files.',
@@ -63,8 +63,11 @@ export function registerDesktopSubagent(pi: ExtensionAPI) {
         if ((error as NodeJS.ErrnoException).code !== 'ENOENT') return answer('Subagent-Einstellungen konnten nicht gelesen werden. Es wurde keine Anfrage gestartet.', true);
         policy = normalizePolicy(undefined);
       }
-      const model = routeSubagent(ctx.modelRegistry.getAvailable().filter(candidate => candidate.api !== 'pi-virtual'), ctx.model, policy, args.complexity);
-      if (!model) return answer('Kein erlaubtes Subagent-Modell verfügbar. Prüfe Einstellungen → Subagenten. Es wurde keine Anfrage gestartet.', true);
+      const prompt = `${roles[args.role]}\nKeep the result concise. Do not start further subagents.\n\nTask: ${args.task}`;
+      const model = routeSubagent(ctx.modelRegistry.getAvailable(), ctx.model, policy, {
+        complexity: args.complexity, prompt, systemPrompt: ctx.getSystemPrompt(),
+      });
+      if (!model) return answer('Kein verfügbares, freigegebenes Subagent-Modell passt zur Aufgabe (Texteingabe und Kontextgröße). Prüfe Einstellungen → Subagenten. Es wurde keine Anfrage gestartet.', true);
       const cli = process.argv[1];
       if (!cli) return answer('Pi konnte den Subagent-Prozess nicht starten.', true);
       selectedModel = model;
@@ -89,12 +92,14 @@ export function registerDesktopSubagent(pi: ExtensionAPI) {
         onUpdate?.(answer(`${taskTitle}\nStartet …`, false, 'starting'));
         // Use the exact provider + id and fail rather than let the child pick a fallback.
         const selected = await child.request('set_model', { provider: model.provider, modelId: model.id });
-        if (selected?.api === 'pi-virtual') return answer(`${taskTitle}\nVirtuelle Modelle werden für Subagenten nicht automatisch gestartet.`, true);
+        if (selected?.provider !== model.provider || selected?.id !== model.id || selected?.api === 'pi-virtual') {
+          return answer(`${taskTitle}\nDas freigegebene Modell wurde nicht bestätigt. Es wurde keine Anfrage gestartet.`, true);
+        }
         const { levels } = await child.request('get_available_thinking_levels');
-        const level = args.complexity === 'simple' ? levels[0] : ctx.thinkingLevel;
-        await child.request('set_thinking_level', { level });
+        const level = subagentThinkingLevel(levels, ctx.thinkingLevel, args.complexity);
+        if (level) await child.request('set_thinking_level', { level });
         onUpdate?.(answer(`${taskTitle}\nLäuft …`, false, 'running'));
-        const response = await child.request('prompt', { message: `${roles[args.role]}\nKeep the result concise. Do not start further subagents.\n\nTask: ${args.task}` });
+        const response = await child.request('prompt', { message: prompt });
         if (response?.disposition === 'handled') return answer(`${taskTitle}\nDie Eingabe wurde vom Subagenten nicht ausgeführt.`, true);
         const failure = await settled;
         if (failure) return answer(`${taskTitle}\n${failure}`, true);

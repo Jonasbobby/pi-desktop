@@ -36,22 +36,72 @@ test('highlights common Markdown markers without altering the input', () => {
   assert.equal(tokens.map(([text]) => text).join(''), source);
   assert.deepEqual(tokens.filter(([, kind]) => kind).map(([text]) => text), ['#', '-', '[ ]', '`<tag>`', '```', '```']);
 });
-const { modelKey, normalizePolicy, routeSubagent } = require('./subagent-routing.cjs');
+const { modelKey, normalizePolicy, routeSubagent, subagentThinkingLevel } = require('./subagent-routing.cjs');
+const routingModel = (id, fields = {}) => ({ provider: 'one', id, name: 'Same display name', api: 'openai-completions',
+  input: ['text'], contextWindow: 32000, maxTokens: 4096, reasoning: true, ...fields });
+const mainModel = routingModel('parent', { cost: { input: 12, output: 48 } });
+const simpleTask = { complexity: 'simple', prompt: 'List the relevant files.' };
+const complexTask = { complexity: 'complex', prompt: 'Review how the changes survive an interrupted restart.' };
+const defaultPolicy = normalizePolicy(undefined), allModels = normalizePolicy({ mode: 'all', allowed: [] });
 
-test('routes simple subagent tasks to cheaper allowed models without widening the model pool', () => {
-  const main = { provider: 'one', id: 'large', reasoning: true, cost: { input: 12, output: 48 } };
-  const mini = { provider: 'one', id: 'mini', cost: { input: 3, output: 12 } };
-  const alternate = { provider: 'two', id: 'nano', cost: { input: 1, output: 4 } };
-  const models = [main, mini, alternate];
-  const defaultPolicy = normalizePolicy(undefined);
-  assert.equal(routeSubagent(models, main, defaultPolicy, 'simple'), mini);
-  assert.equal(routeSubagent(models, main, defaultPolicy, 'complex'), main);
+test('routes only available models allowed by the three subagent policies', () => {
+  const budget = routingModel('budget', { reasoning: false, cost: { input: 3, output: 12 } });
+  const alternate = routingModel('budget', { provider: 'two', reasoning: false, cost: { input: 1, output: 4 } });
+  const models = [mainModel, budget, alternate];
   const selected = normalizePolicy({ mode: 'selected', allowed: [modelKey(alternate), modelKey(alternate), 'invalid'] });
-  assert.equal(routeSubagent(models, main, selected, 'complex'), alternate);
-  assert.equal(routeSubagent([main, mini], main, selected, 'simple'), undefined);
-  assert.equal(routeSubagent(models, main, { mode: 'all', allowed: [] }, 'simple'), alternate);
-  const unknownPrice = { provider: 'two', id: 'huge', cost: { input: 0, output: 0 } };
-  assert.equal(routeSubagent([main, unknownPrice], main, { mode: 'all', allowed: [] }, 'simple'), main);
+  assert.deepEqual(selected.allowed, [modelKey(alternate)]);
+  assert.equal(routeSubagent(models, mainModel, defaultPolicy, simpleTask), budget);
+  assert.equal(routeSubagent(models, mainModel, allModels, simpleTask), alternate);
+  assert.equal(routeSubagent(models, mainModel, selected, complexTask), alternate);
+  assert.equal(routeSubagent([mainModel, budget], mainModel, selected, simpleTask), undefined);
+  assert.equal(routeSubagent(models, mainModel, { mode: 'selected', allowed: [] }, complexTask), undefined);
+});
+
+test('rejects models that cannot fit or perform the text task', () => {
+  const text = routingModel('good-text', { cost: { input: 1, output: 2 } });
+  const incomplete = [routingModel('no-window', { contextWindow: undefined }), routingModel('tiny', { contextWindow: 2048 }),
+    routingModel('tiny-reply', { maxTokens: 512 }), routingModel('image-input', { input: ['image'] }),
+    routingModel('virtual', { api: 'pi-virtual' }), routingModel('generator', { type: 'image' })];
+  assert.equal(routeSubagent([...incomplete, text], mainModel, allModels, simpleTask), text);
+  assert.equal(routeSubagent(incomplete, mainModel, allModels, simpleTask), undefined);
+  const narrow = routingModel('narrow', { contextWindow: 4096, cost: { input: 0.1, output: 0.1 } });
+  assert.equal(routeSubagent([narrow, text], mainModel, allModels, simpleTask), narrow);
+  assert.equal(routeSubagent([narrow, text], mainModel, allModels, { ...simpleTask, systemPrompt: '🧪 Kontext '.repeat(400) }), text);
+});
+
+test('uses both token budgets and compares known prices in mixed catalogs', () => {
+  const lowOutputPrice = routingModel('output', { cost: { input: 2, output: 1 } });
+  const lowInputPrice = routingModel('input', { cost: { input: 0.1, output: 14 } });
+  const unknown = routingModel('free-mini', { cost: { input: 0, output: 0 } });
+  const missing = routingModel('negative-price', { cost: { input: -1, output: 1 } });
+  const models = [mainModel, unknown, lowInputPrice, missing, lowOutputPrice];
+  assert.equal(routeSubagent(models, mainModel, allModels, simpleTask), lowOutputPrice);
+  assert.equal(routeSubagent(models, mainModel, allModels, { ...simpleTask, prompt: 'task '.repeat(2000) }), lowInputPrice);
+  const knownLowerOverhead = routingModel('neutral-label', { reasoning: false });
+  assert.equal(routeSubagent([mainModel, unknown, knownLowerOverhead], mainModel, allModels, simpleTask), knownLowerOverhead);
+});
+
+test('prefers reasoning and an eligible current model on complex tasks before cost', () => {
+  const budget = routingModel('cheap', { reasoning: false, cost: { input: 0.1, output: 0.1 } });
+  const reasoner = routingModel('lower-priced-reasoner', { cost: { input: 1, output: 1 } });
+  assert.equal(routeSubagent([budget, reasoner, mainModel], mainModel, allModels, complexTask), mainModel);
+  assert.equal(routeSubagent([budget, reasoner], budget, allModels, complexTask), reasoner);
+  assert.equal(routeSubagent([budget, reasoner], budget, allModels, simpleTask), budget);
+  const a = routingModel('a'), b = routingModel('b');
+  for (const models of [[a, b], [b, a]]) {
+    assert.equal(routeSubagent(models, mainModel, allModels, complexTask), a);
+    assert.equal(routeSubagent(models, mainModel, allModels, simpleTask), a);
+  }
+});
+
+test('uses the child’s supported thinking levels for simple and complex tasks', () => {
+  const levels = ['off', 'low', 'high'];
+  assert.equal(subagentThinkingLevel(levels, 'high', 'simple'), 'off');
+  assert.equal(subagentThinkingLevel(levels, 'high', 'complex'), 'high');
+  assert.equal(subagentThinkingLevel(levels, 'medium', 'complex'), 'low');
+  assert.equal(subagentThinkingLevel(levels, 'xhigh', 'complex'), 'high');
+  assert.equal(subagentThinkingLevel(['low', 'high'], 'off', 'complex'), 'low');
+  assert.equal(subagentThinkingLevel([], 'medium', 'complex'), undefined);
 });
 
 test('creates transparent window logo pixels from bounded RGB colors', () => {
