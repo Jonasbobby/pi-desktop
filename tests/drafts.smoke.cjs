@@ -84,11 +84,11 @@ function runElectron() {
         const reconnected = switchTo('main', 'a');
         switchTo('main', 'private', false, true); input('PRIVATE-FIXTURE-DRAFT');
         const projectDraft = switchTo('main', 'new-id-after-restart', false);
-        const tempInMemory = switchTo('main', 'private', false, true);
+        const tempAfterLeaving = switchTo('main', 'private', false, true);
         switchTo('main', 'a');
         const persisted = Object.entries(localStorage).filter(([key]) => key.startsWith('pi-desktop-draft:'));
-        return [disconnected, reconnected, projectDraft, tempInMemory, persisted.map(([, value]) => value).sort()];
-      `), [['A: Entwurf', 1], ['A: Entwurf', 1], ['Projektentwurf', 0], ['PRIVATE-FIXTURE-DRAFT', 0],
+        return [disconnected, reconnected, projectDraft, tempAfterLeaving, persisted.map(([, value]) => value).sort()];
+      `), [['A: Entwurf', 1], ['A: Entwurf', 1], ['Projektentwurf', 0], ['', 0],
         ['A: Entwurf', 'Anderes Projekt', 'Projektentwurf']]);
       assert.deepEqual(await run(`
         switchTo('third', 'first-turn', false); input('Draft submission: first turn');

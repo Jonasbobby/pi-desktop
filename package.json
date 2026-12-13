@@ -2,7 +2,7 @@
   "name": "pi-desktop",
   "productName": "Pi Desktop",
   "description": "A Windows desktop interface for a managed Pi installation.",
-  "version": "1.36.1",
+  "version": "1.37.0",
   "private": true,
   "license": "PolyForm-Noncommercial-1.0.0",
   "main": "main.cjs",
@@ -16,6 +16,7 @@
     "test:streaming": "electron tests/streaming.smoke.cjs",
     "test:context": "electron tests/context.smoke.cjs",
     "test:relink": "electron tests/project-relink.smoke.cjs",
+    "test:temporary": "node tests/temporary.smoke.cjs",
     "test:themes": "electron tests/theme-combinations.smoke.cjs",
     "benchmark:chat": "node tests/chat-benchmark.cjs",
     "dist:win": "node setup.cjs --icon-only && electron-builder --win --x64 --publish never"

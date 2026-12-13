@@ -1,0 +1,156 @@
+// Two live Electron launches with a synthetic profile and a loopback-only model.
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { spawnSync } = require('node:child_process');
+
+const normalText = 'SYNTHETIC-NORMAL-TURN';
+const tempText = 'SYNTHETIC-TEMP-TURN';
+const tempDraft = 'SYNTHETIC-TEMP-DRAFT';
+const normalDraft = 'SYNTHETIC-NORMAL-DRAFT';
+const globalText = 'SYNTHETIC-GLOBAL-CONTEXT';
+const folderText = 'SYNTHETIC-PARENT-CONTEXT';
+
+if (!process.versions.electron) {
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'pi-desktop-temporary-')));
+  try {
+    for (const phase of ['write', 'reopen']) {
+      const result = spawnSync(require('electron'), [__filename, root, phase], { stdio: 'inherit', timeout: 50000, windowsHide: true });
+      if (result.error) throw result.error;
+      assert.equal(result.status, 0, `temporary chat phase ${phase}`);
+    }
+  } finally { fs.rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); }
+} else {
+  const http = require('node:http');
+  const { app, BrowserWindow } = require('electron');
+  const [, , root, phase] = process.argv;
+  const profile = path.join(root, 'profile'), config = path.join(root, 'config');
+  for (const directory of [profile, config]) fs.mkdirSync(directory, { recursive: true });
+  app.setPath('userData', profile);
+  process.env.PI_CODING_AGENT_DIR = config;
+  process.env.PI_OFFLINE = '1';
+  process.env.PI_SKIP_VERSION_CHECK = '1';
+  const deadline = setTimeout(() => { console.error(`Temporary chat timed out (${phase})`); app.exit(1); }, 43000);
+  app.on('quit', () => clearTimeout(deadline));
+
+  function journalContents() {
+    const journals = dir => fs.readdirSync(dir, { withFileTypes: true }).flatMap(file => {
+      const target = path.join(dir, file.name);
+      if (file.isDirectory()) return journals(target);
+      return file.name.endsWith('.jsonl') ? [fs.readFileSync(target, 'utf8')] : [];
+    });
+    return [...journals(path.join(profile, 'sessions')), ...journals(config)];
+  }
+  async function until(label, check) {
+    for (let attempt = 0; attempt < 160; attempt++) {
+      if (await check()) return;
+      await new Promise(resolve => setTimeout(resolve, 50));
+    }
+    assert.fail(label);
+  }
+
+  async function verify() {
+    let requests = 0;
+    const server = http.createServer(async (req, res) => {
+      try {
+        let raw = '';
+        for await (const part of req) raw += part;
+        const body = JSON.parse(raw);
+        assert.equal(req.url, '/v1/chat/completions');
+        assert.equal(body.model, 'local-test');
+        assert.ok(!body.tools?.length, 'folderless sessions do not expose tools');
+        assert.ok(raw.includes(globalText) && !raw.includes(folderText), 'only global instructions are included');
+        const input = raw.includes(tempText) ? tempText : normalText;
+        assert.ok(raw.includes(input));
+        if (input === tempText) assert.ok(!raw.includes(normalText));
+        requests++;
+        const result = (delta, cause = null) => `data: ${JSON.stringify({ id: 'fixture', object: 'chat.completion.chunk', created: 1,
+          model: 'local-test', choices: [{ index: 0, delta, finish_reason: cause }] })}\n\n`;
+        res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+        res.end(result({ role: 'assistant', content: `Fixture reply ${input}` }) + result({}, 'stop') + 'data: [DONE]\n\n');
+      } catch (error) {
+        console.error(error);
+        res.writeHead(500).end();
+        app.exit(1);
+      }
+    });
+    await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+    const provider = 'loopback-fixture';
+    fs.writeFileSync(path.join(config, 'models.json'), JSON.stringify({ providers: { [provider]: {
+      baseUrl: `http://127.0.0.1:${server.address().port}/v1`, api: 'openai-completions', apiKey: 'fixture', models: [{ id: 'local-test' }],
+    } } }));
+    fs.writeFileSync(path.join(config, 'settings.json'), JSON.stringify({ defaultProvider: provider, defaultModel: 'local-test' }));
+    fs.writeFileSync(path.join(config, 'AGENTS.md'), globalText);
+    fs.writeFileSync(path.join(profile, 'AGENTS.md'), folderText);
+    require('../main.cjs');
+    await until('Desktop did not load', () => BrowserWindow.getAllWindows().some(win => win.webContents.getURL().endsWith('/index.html') && !win.webContents.isLoading()));
+    const window = BrowserWindow.getAllWindows()[0];
+    const run = script => window.webContents.executeJavaScript(`(async () => {
+      const $ = id => document.getElementById(id);
+      const input = value => { $('draft').value = value; $('draft').dispatchEvent(new Event('input')); };
+      ${script}
+    })()`, true);
+    const workspace = label => until(`${label} did not become ready`, () => run(`return $('title').textContent === '${label}' && !$('new').disabled;`));
+    const openTemporary = async () => { await run("$('temporary-open').click();"); await workspace('Temporär'); };
+    const send = async text => {
+      await run(`input(${JSON.stringify(text)}); if ($('send').disabled) throw new Error('Fixture model not ready'); $('send').click();`);
+      await until('Chat did not settle with a model reply', () => run(`return $('chat').textContent.includes('Fixture reply ${text}') && !$('new').disabled;`));
+    };
+    const clean = () => run(`return [$('chat').childElementCount, $('draft').value, $('attachments').childElementCount];`);
+    await workspace('Allgemein');
+    const recent = path.join(profile, 'projects.json');
+    const recentBefore = fs.readFileSync(recent, 'utf8');
+    if (phase === 'write') {
+      await send(normalText);
+      await run(`input('${normalDraft}');`);
+      await openTemporary();
+      assert.deepEqual(await clean(), [0, '', 0]);
+      assert.deepEqual(await run("return [!$('temporary-notice').hidden, $('chat-search').hidden, $('chat-more').hidden, (await window.pi.chats()).chats.length];"), [true, true, true, 0]);
+      const submittedBefore = requests;
+      const rejectExport = await run("return window.pi.prompt('/export').then(() => '', error => error.message);");
+      assert.match(rejectExport, /temporären Chat nicht verfügbar/);
+      assert.equal(requests, submittedBefore);
+      await send(tempText);
+      await run(`
+        input('${tempDraft}');
+        const canvas = document.createElement('canvas'); canvas.width = canvas.height = 1;
+        const png = await new Promise(resolve => canvas.toBlob(resolve));
+        const data = new DataTransfer(); data.items.add(new File([png], 'fixture.png', { type: 'image/png' }));
+        $('image-files').files = data.files; $('image-files').dispatchEvent(new Event('change'));
+        $('scroll').dispatchEvent(new Event('scroll'));
+      `);
+      await until('Screenshot did not attach', () => run("return $('attachments').childElementCount === 1;"));
+      await run("document.querySelector('.project-open-button[title^=Allgemein]').click();");
+      await workspace('Allgemein');
+      assert.equal(await run("return $('draft').value;"), normalDraft);
+      assert.match(await run("return $('chat').textContent;"), new RegExp(normalText));
+      await openTemporary();
+      assert.deepEqual(await clean(), [0, '', 0]);
+      await send(tempText);
+      await run(`input('${tempDraft}'); $('new').click();`);
+      await until('New temporary chat did not reset the transcript', () => run("return !$('new').disabled && !$('chat').childElementCount && !$('draft').value;"));
+      await send(tempText);
+      await run(`input('${tempDraft}');`);
+      assert.equal(requests, 4);
+    } else {
+      assert.match(await run("return $('chat').textContent;"), new RegExp(normalText));
+      assert.equal(await run("return $('draft').value;"), normalDraft);
+      await openTemporary();
+      assert.deepEqual(await clean(), [0, '', 0]);
+      assert.equal(requests, 0);
+    }
+    assert.equal(fs.readFileSync(recent, 'utf8'), recentBefore);
+    const journals = journalContents();
+    assert.equal(journals.length, 1);
+    assert.match(journals[0], new RegExp(normalText));
+    assert.ok(!journals[0].includes(tempText) && !journals[0].includes(tempDraft));
+    const storage = await run('return Object.entries(localStorage);');
+    assert.ok(!JSON.stringify(storage).includes(tempDraft));
+    assert.ok(!storage.some(([key]) => (key.startsWith('pi-desktop-draft:') || key.startsWith('pi-desktop-chat-position:')) && key.includes('pi-desktop:temporary')));
+    server.close();
+    console.log(`Temporary chat phase ${phase} passed`);
+    app.quit();
+  }
+  verify().catch(error => { console.error(error); app.exit(1); });
+}

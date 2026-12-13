@@ -5,7 +5,7 @@ const chatPosition = createChatPosition(scroll, chat, () => localStorage), ancho
 const chatScroller = createChatScroller(scroll, chat, $('chat-jump-end'));
 window.addEventListener('beforeunload', chatPosition.save);
 let displayedGeneration, latestGeneration = 0, pendingTranscript = [], historyLoad;
-let cwd, general = false, ready = false, busy = false, locked = false, projects = [], partial, frame, activeQuestion;
+let cwd, general = false, temporary = false, ready = false, busy = false, locked = false, projects = [], partial, frame, activeQuestion;
 let models = [], currentModel, activeThinking, activeTemplate, commands = [], suggestions = [], selectedCommand = 0, commandNavigated = false;
 let templateChoices = [], templateRead = 0;
 const hiddenModelsKey = 'pi-desktop-hidden-models';
@@ -17,7 +17,7 @@ try {
 } catch { /* A missing or invalid preference leaves all models visible. */ }
 const modelVisible = model => !hiddenModels.has(modelKey(model));
 const thinkingLabels = { off: 'Aus', minimal: 'Minimal', low: 'Niedrig', medium: 'Mittel', high: 'Hoch', xhigh: 'Sehr hoch', max: 'Maximum' };
-let sending = false, stopping = false, attachments = [], loadingImages = false;
+let sending = false, stopping = false, attachments = [], imageLoad;
 const imageTypes = ['image/png', 'image/jpeg', 'image/webp'];
 const chatSearch = $('chat-search'), renameDialog = $('chat-rename');
 let chatEntries = [], activeChat, activeChatName, chatRead = 0, chatLoaded = false, chatListError, renameTarget;
@@ -438,12 +438,14 @@ document.addEventListener('keydown', event => {
 function sync() {
   const unavailable = locked || Boolean(historyLoad) || busy || sending || stopping;
   $('open').disabled = unavailable;
-  runtimeUpdateView.syncControls(unavailable || loadingImages);
+  runtimeUpdateView.syncControls(unavailable || Boolean(imageLoad));
   for (const button of $('projects').querySelectorAll('button')) {
     button.disabled = unavailable || (!ready && Boolean(button.closest('.project-chats')));
   }
   for (const button of contextMenu.querySelectorAll('button')) button.disabled = unavailable;
-  chatSearch.disabled = !ready;
+  chatSearch.hidden = temporary;
+  chatSearch.disabled = temporary || !ready;
+  $('chat-more').hidden = temporary;
   $('new').disabled = !ready || unavailable;
   $('context-open').hidden = false;
   $('context-open').disabled = !ready || (!general && !activeChat) || unavailable;
@@ -460,7 +462,7 @@ function sync() {
   $('attach').disabled = !canReadScreenshots() || attachments.length >= 4;
   for (const button of $('attachments').querySelectorAll('button')) button.disabled = sending;
   const canSend = currentModel || (!busy && !attachments.length && isLocalCommand(promptCommand(draft.value)));
-  sendButton.disabled = !ready || !activeChat || !canSend || locked || sending || stopping || loadingImages || (!draft.value.trim() && !attachments.length);
+  sendButton.disabled = !ready || !activeChat || !canSend || locked || sending || stopping || Boolean(imageLoad) || (!draft.value.trim() && !attachments.length);
   renderStatus();
   const stopFocused = document.activeElement === stopButton;
   stopButton.hidden = !busy;
@@ -573,7 +575,7 @@ function updateCommands() {
   commandMenu.hidden = false;
   markCommand();
 }
-function activeWorkspaceKey() { return general ? 'general' : cwd; }
+function activeWorkspaceKey() { return temporary ? undefined : general ? 'general' : cwd; }
 function saveExpandedProjects() {
   try { localStorage.setItem(expandedProjectsKey, JSON.stringify([...expandedProjects])); } catch { /* Expansion still applies for this window. */ }
 }
@@ -620,6 +622,17 @@ function workspaceSection(key, title, subtitle, isActive) {
   };
   return section;
 }
+function temporaryWorkspace() {
+  const row = mk('div', 'project-row');
+  const open = mk('button', 'project project-open-button');
+  open.id = 'temporary-open';
+  open.type = 'button';
+  if (temporary && ready) open.setAttribute('aria-current', 'true');
+  open.append(mk('span', 'project-name', 'Temporär'), mk('span', 'project-subtitle', 'Ohne Chatverlauf'));
+  open.onclick = () => runChange(() => api.temporary(), true);
+  row.append(open);
+  return row;
+}
 function listProjects() {
   const activeKey = activeWorkspaceKey();
   if (activeKey && activeKey !== lastActiveWorkspace) {
@@ -629,8 +642,9 @@ function listProjects() {
   }
   const nav = $('projects');
   nav.replaceChildren(
-    workspaceSection('general', 'Allgemein', 'Ohne Projektordner', general && ready),
-    ...projects.map(project => workspaceSection(project, nameOf(project), '', !general && project === cwd && ready)),
+    workspaceSection('general', 'Allgemein', 'Ohne Projektordner', activeKey === 'general' && ready),
+    temporaryWorkspace(),
+    ...projects.map(project => workspaceSection(project, nameOf(project), '', activeKey === project && ready)),
   );
   sync();
 }
@@ -710,7 +724,7 @@ function chatOrgFor(id) { return Object.hasOwn(chatOrg.chats, id) ? chatOrg.chat
 function chatDisplayTitle(item) { return chatOrgFor(item.id).title || item.name || item.preview || 'Neuer Chat'; }
 async function refreshChatOrganization() {
   const projectId = chatProject?.projectId;
-  if (!projectId || projectId === chatOrgProjectId) return;
+  if (temporary || !projectId || projectId === chatOrgProjectId) return;
   chatOrgProjectId = projectId;
   const request = ++chatOrgRequest;
   try {
@@ -722,7 +736,7 @@ async function refreshChatOrganization() {
 }
 function orgTarget(id) { return { id, projectId: chatProject?.projectId }; }
 async function setChatOrganization(target, patch) {
-  if (!target?.projectId || target.projectId !== chatProject?.projectId || !ready || locked || busy || sending || stopping) return;
+  if (temporary || !target?.projectId || target.projectId !== chatProject?.projectId || !ready || locked || busy || sending || stopping) return;
   const request = ++chatOrgRequest;
   try {
     const organization = await api['chat-org-set'](target.projectId, target.id, patch);
@@ -776,6 +790,7 @@ $('chat-group-form').onsubmit = event => {
 };
 function renderChats() {
   const status = $('chats-status');
+  if (temporary) { status.hidden = true; return; }
   const activeKey = activeWorkspaceKey();
   const list = activeKey && document.querySelector(`.project-chats[data-workspace="${CSS.escape(activeKey)}"]`);
   if (!list) return;
@@ -843,7 +858,7 @@ function renderChats() {
   sync();
 }
 async function refreshChats() {
-  if (!ready) return;
+  if (!ready || temporary) return;
   const read = ++chatRead;
   try {
     const state = await api.chats();
@@ -859,6 +874,7 @@ async function refreshChats() {
   renderChats();
 }
 function openChatRename(item) {
+  if (temporary) return;
   renameTarget = item.id;
   $('chat-name').value = item.name || '';
   $('chat-name-error').hidden = true;
@@ -869,7 +885,7 @@ chatSearch.oninput = renderChats;
 $('chat-rename-cancel').onclick = () => renameDialog.close();
 renameDialog.addEventListener('cancel', event => { if ($('chat-rename-save').disabled) event.preventDefault(); });
 async function withChatActions(action) {
-  if (!renameTarget || locked || busy || sending || stopping || !ready) return;
+  if (temporary || !renameTarget || locked || busy || sending || stopping || !ready) return;
   const controls = ['chat-name', 'chat-delete', 'chat-rename-cancel', 'chat-rename-save'];
   locked = true;
   for (const id of controls) $(id).disabled = true;
@@ -916,15 +932,28 @@ $('chat-delete').onclick = () => withChatActions(async id => {
   else void refreshChats();
   if (result.warning) notice(result.warning, true);
 });
-function setChatProject({ projectId, legacyProjectPath }) {
-  if (projectId !== chatProject?.projectId || cwd !== chatProject?.cwd) {
+function setChatProject(state) {
+  const { projectId, legacyProjectPath } = state;
+  const modeChanged = temporary !== (state.temporary === true);
+  cwd = state.cwd;
+  general = state.general === true;
+  temporary = state.temporary === true;
+  if (modeChanged) {
+    chatRead++;
+    chatEntries = [];
+    chatLoaded = false;
+    chatListError = renameTarget = undefined;
+    chatSearch.value = '';
+    if (renameDialog.open) renameDialog.close();
+  }
+  if (modeChanged || projectId !== chatProject?.projectId || cwd !== chatProject?.cwd) {
     chatOrgRequest++;
     chatOrgProjectId = chatOrgTarget = undefined;
     chatOrg = { chats: {}, groups: [] };
     closeContextMenu();
     for (const id of ['chat-title', 'chat-group']) if ($(id).open) $(id).close();
   }
-  chatProject = { cwd, general, projectId, legacyProjectPath };
+  chatProject = { cwd, general, temporary, projectId, legacyProjectPath };
 }
 function writeDraft(scope, text, images) {
   const saved = composerDrafts.write(scope, text, images);
@@ -933,20 +962,26 @@ function writeDraft(scope, text, images) {
 }
 function saveDraft() {
   clearTimeout(draftSaveTimer);
-  return writeDraft(draftScope, draft.value, attachments);
+  // While temporary, the composer itself is the only draft store.
+  return draftScope.temporary || writeDraft(draftScope, draft.value, attachments);
 }
 function queueDraftSave() {
   clearTimeout(draftSaveTimer);
-  draftSaveTimer = setTimeout(saveDraft, 250);
+  if (!draftScope.temporary) draftSaveTimer = setTimeout(saveDraft, 250);
 }
-function selectChatDraft(state) {
-  const temporary = state.temporary === true;
-  const next = chatStorageScope({ ...chatProject, sessionId: state.sessionSaved || temporary ? state.sessionId : null, temporary });
-  if (next.key === draftScope.key) return;
+function selectChatDraft(state, resetTemporary = false) {
+  const next = chatStorageScope({ ...chatProject, sessionId: state.sessionSaved || temporary ? state.sessionId : null });
+  if (next.key === draftScope.key && !(next.temporary && resetTemporary)) return;
   saveDraft();
   const previous = draftScope, saved = composerDrafts.read(next);
   draftScope = next;
+  imageLoad = undefined;
   setAttachmentError();
+  if (previous.temporary || next.temporary) {
+    chatFindInput.value = '';
+    clearChatFind();
+    $('draft-warning').textContent = '';
+  }
   if (previous.key === detachedDraft.key && !temporary && !saved.text && !saved.attachments.length && (draft.value || attachments.length)) {
     if (saveDraft()) writeDraft(previous, '', []);
   } else {
@@ -956,7 +991,7 @@ function selectChatDraft(state) {
   renderAttachments();
 }
 function promoteChatDraft() {
-  if (!ready || !activeChat || draftScope.key !== chatStorageScope(chatProject).key) return;
+  if (temporary || !ready || !activeChat || draftScope.key !== chatStorageScope(chatProject).key) return;
   const next = chatStorageScope({ ...chatProject, sessionId: activeChat });
   const previous = { ...draftScope };
   // In-flight submissions keep their original scope object even when the first message creates the chat file.
@@ -969,14 +1004,19 @@ function clearSubmittedDraft(scope, text, images) {
     if (attachments === images) attachments = [];
     renderAttachments();
     saveDraft();
-  } else {
+  } else if (!scope.temporary) {
     const saved = composerDrafts.read(scope);
     writeDraft(scope, saved.text === text ? '' : saved.text, saved.attachments === images ? [] : saved.attachments);
   }
 }
 function displayPath() {
-  const projectLabel = general ? 'Allgemein' : cwd ? nameOf(cwd) : 'Arbeitsbereich';
-  const activeTitle = activeChat && (chatOrgFor(activeChat).title || activeChatName);
+  const projectLabel = temporary ? 'Temporär' : general ? 'Allgemein' : cwd ? nameOf(cwd) : 'Arbeitsbereich';
+  const activeTitle = !temporary && activeChat && (chatOrgFor(activeChat).title || activeChatName);
+  $('temporary-notice').hidden = !temporary;
+  const newLabel = temporary ? 'Neuer temporärer Chat' : 'Neuer Chat';
+  $('new').textContent = `＋ ${newLabel}`;
+  $('new').title = newLabel;
+  $('new').setAttribute('aria-label', newLabel);
   $('title').textContent = activeTitle ? `${projectLabel} / ${activeTitle}` : projectLabel;
   $('title').title = $('title').textContent;
   $('path').textContent = general ? 'Ohne Projektordner · keine Datei- oder Shell-Werkzeuge' : cwd || 'Kein Projekt geöffnet';
@@ -1089,7 +1129,7 @@ async function runHeaderCommand(command) {
   draft.value = command;
   sync();
   await sendPrompt();
-  if (!draft.value && savedText) {
+  if (!temporary && !draft.value && savedText) {
     draft.value = savedText;
     attachments = savedAttachments;
     renderAttachments();
@@ -1098,6 +1138,7 @@ async function runHeaderCommand(command) {
   }
 }
 $('chat-more').onclick = event => {
+  if (temporary) return;
   const unavailable = locked || busy || sending || stopping || !ready || !activeChat;
   const withAttachments = unavailable || attachments.length > 0;
   showContextMenu(event, [
@@ -1190,8 +1231,6 @@ async function apply(state) {
     chatPosition.leave();
     displayedGeneration = generation;
     if (Number.isSafeInteger(generation)) latestGeneration = Math.max(latestGeneration, generation);
-    cwd = state.cwd;
-    general = state.general === true;
     setChatProject(state);
     void refreshChatOrganization();
     selectChatDraft(state);
@@ -2586,7 +2625,7 @@ function imagePreview(image) {
   return img;
 }
 function setAttachmentError(message = '') { $('attachment-error').textContent = message; }
-function canReadScreenshots() { return !draft.disabled && !locked && !sending && !loadingImages; }
+function canReadScreenshots() { return !draft.disabled && !locked && !sending && !imageLoad; }
 function renderAttachments() {
   const strip = $('attachments');
   strip.replaceChildren();
@@ -2604,11 +2643,11 @@ function renderAttachments() {
 }
 async function addScreenshots(files) {
   if (!files.length || !canReadScreenshots()) return;
-  const project = cwd, startingDraft = draftScope;
-  const sameDraft = () => project === cwd && startingDraft === draftScope;
+  const project = cwd, load = {};
+  const sameDraft = () => imageLoad === load && project === cwd;
   let error;
   setAttachmentError();
-  loadingImages = true;
+  imageLoad = load;
   sync();
   try {
     for (const file of files) {
@@ -2628,10 +2667,12 @@ async function addScreenshots(files) {
     }
   } catch { error = 'Der Screenshot konnte nicht gelesen werden.'; }
   finally {
-    if (sameDraft()) setAttachmentError(error);
-    loadingImages = false;
-    renderAttachments();
-    sync();
+    if (imageLoad === load) {
+      if (sameDraft()) setAttachmentError(error);
+      imageLoad = undefined;
+      renderAttachments();
+      sync();
+    }
   }
 }
 $('attach').onclick = () => $('image-files').click();
@@ -2819,6 +2860,7 @@ async function sendPrompt(queueMode) {
   setFooterPanel();
   setAttachmentError();
   const submittedScope = draftScope;
+  const leftTemporaryScope = () => submittedScope !== draftScope && (submittedScope.temporary || temporary);
   saveDraft();
   if (message.trim() === '/model' && models.length) {
     clearSubmittedDraft(submittedScope, text, images);
@@ -2838,9 +2880,10 @@ async function sendPrompt(queueMode) {
     const response = await api.prompt(message, queueMode, images.map(({ mimeType, data }) => ({ mimeType, data })));
     clearSubmittedDraft(submittedScope, text, images);
     if (response?.disposition === 'handled') {
+      if (leftTemporaryScope()) return;
       if (response.state && !await apply(response.state)) return;
       if (!ready) return;
-      if (typeof response.draft === 'string' && !draft.value) {
+      if (!temporary && !submittedScope.temporary && typeof response.draft === 'string' && !draft.value) {
         draft.value = response.draft;
         queueDraftSave();
       }
@@ -2853,7 +2896,7 @@ async function sendPrompt(queueMode) {
       showStatus(busy ? 'Pi arbeitet …' : 'Bereit');
       if (response.text) notice(response.text);
       if (response.authDialog) void openProviderPanel(response.authDialog);
-      if (response.chatList) {
+      if (response.chatList && !temporary) {
         setNavigation(true);
         if (!narrowWindow.matches) wideNavigationOpen = true;
         chatSearch.focus();
@@ -2862,6 +2905,7 @@ async function sendPrompt(queueMode) {
       if (response.chatsChanged) void refreshChats();
     }
   } catch (error) {
+    if (leftTemporaryScope()) return;
     if (!wasBusy) { busy = false; collapseActivity(); }
     if (submittedScope === draftScope && draft.value !== text && text) {
       const recovered = draft.value ? `${text}\n\n${draft.value}` : text;
@@ -2897,12 +2941,9 @@ function receiveEvent(event) {
       displayedGeneration = undefined;
       saveDraft();
       if (cwd !== event.cwd) chatSearch.value = '';
-      cwd = event.cwd;
-      general = event.general === true;
       setChatProject(event);
-      const openingScope = chatStorageScope({ ...chatProject, temporary: event.temporary });
-      if (draftScope.project !== null && (draftScope.project !== openingScope.project || draftScope.temporary !== openingScope.temporary)) {
-        selectChatDraft(event);
+      if (temporary || draftScope.temporary || (draftScope.project !== null && draftScope.project !== chatStorageScope(chatProject).project)) {
+        selectChatDraft(event, true);
       }
       ready = false;
       $('git-branch').hidden = true;
@@ -2921,7 +2962,8 @@ function receiveEvent(event) {
     }
     case 'snapshot': void apply(event.state).catch(error => notice(error.message, true)); return;
     case 'disconnected':
-      if (endHistoryLoad()) resetChat();
+      if (endHistoryLoad() || temporary) resetChat();
+      if (temporary) selectChatDraft({}, true);
       chatPosition.leave();
       displayedGeneration = undefined;
       saveDraft();

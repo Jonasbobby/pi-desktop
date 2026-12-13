@@ -35,7 +35,11 @@ app.setAppUserModelId(appId);
 let window, backend, cwd, projectIdentity, general = false, busy = false, changing = false, quitting = false, readyToQuit = false, chatGeneration = 0;
 const isTranscriptEvent = type => type === 'queue_update' || /^(message_|tool_execution_|agent_|compaction_|auto_retry_)/.test(type);
 const generalProject = 'pi-desktop:general';
-const currentProject = () => general ? generalProject : cwd;
+const temporaryProject = 'pi-desktop:temporary';
+const temporaryIdentity = { projectId: temporaryProject, legacyProjectPath: null };
+const isTemporary = (identity = projectIdentity) => identity?.projectId === temporaryProject;
+const currentProject = () => isTemporary() ? temporaryProject : general ? generalProject : cwd;
+const temporaryUnavailableCommands = new Set(['resume', 'name', 'fork', 'clone', 'export', 'reload', 'tree', 'import', 'share']);
 let projects = [], startup = projectArg(process.argv), promptPending = false, stopping = false;
 const questions = new Map();
 let authFlow, providerWork, invalidProjectStop;
@@ -176,7 +180,10 @@ async function switchModelAndReadThinking(client, provider, id) {
   await clearActiveTemplate(client);
   return { model, thinking: await thinkingProfile(client), activeTemplate: null };
 }
-function projectReference({ projectId, legacyProjectPath }) { return { projectId, legacyProjectPath }; }
+function projectReference(identity) {
+  const { projectId, legacyProjectPath } = identity;
+  return { projectId, legacyProjectPath, ...(isTemporary(identity) && { temporary: true }) };
+}
 async function snapshot(client = backend, project = cwd, isGeneral = general, identity = projectIdentity) {
   if (!client) throw new Error('Bitte zuerst ein Projekt öffnen.');
   const stateRequest = client.request('get_state');
@@ -184,29 +191,41 @@ async function snapshot(client = backend, project = cwd, isGeneral = general, id
     stateRequest, client.request('get_messages'), availableModels(client), client.request('get_commands'), thinkingProfile(client, stateRequest),
   ]);
   client.extensionCommands = new Set(commands.filter(command => command.source === 'extension').map(command => command.name));
+  const temporary = isTemporary(identity);
+  if (temporary && state.sessionFile) throw new Error('Pi hat keine temporäre Sitzung bestätigt.');
   const sessionSaved = Boolean(state.sessionFile && fs.existsSync(state.sessionFile));
-  return { cwd: project, general: isGeneral, ...projectReference(identity), messages, projects: projects.filter(item => item !== generalProject), sessionId: state.sessionId, sessionName: state.sessionName, sessionSaved, activeTemplate: publicActiveTemplate(client, state.sessionId), chatGeneration: client.chatGeneration, model: modelInfo(state.model), thinking, models, commands: commandList(commands.filter(command => !internal(command.name))), busy };
+  const availableCommands = commandList(commands.filter(command => !internal(command.name)));
+  return { cwd: project, general: isGeneral, ...projectReference(identity), messages, projects: projects.filter(item => item !== generalProject), sessionId: state.sessionId, sessionName: state.sessionName, sessionSaved, activeTemplate: publicActiveTemplate(client, state.sessionId), chatGeneration: client.chatGeneration, model: modelInfo(state.model), thinking, models, commands: temporary ? availableCommands.filter(command => !temporaryUnavailableCommands.has(command.name)) : availableCommands, busy };
 }
 function sessionDir(identity = projectIdentity) {
+  if (isTemporary(identity)) throw new Error('Temporäre Chats haben keinen Sitzungsordner.');
   return path.join(app.getPath('userData'), 'sessions', identity.sessionKey);
 }
 async function openProject(directory, { reload = false, sessionFile, keepExisting = false } = {}) {
   if (changing || busy || promptPending || stopping || questions.size || quitting) throw new Error('Bitte zuerst die laufende Aktion beenden.');
   changing = true;
   try {
-    const isGeneral = directory === generalProject;
+    const temporary = directory === temporaryProject;
+    const isGeneral = temporary || directory === generalProject;
     const location = isGeneral ? path.join(app.getPath('userData'), 'general-workspace') : directory;
     if (isGeneral) fs.mkdirSync(location, { recursive: true });
-    const identity = projectIdentityFor(app.getPath('userData'), location, { general: isGeneral, recent: projects });
+    const identity = temporary ? temporaryIdentity : projectIdentityFor(app.getPath('userData'), location, { general: isGeneral, recent: projects });
     const project = isGeneral ? fs.realpathSync(location) : identity.directory;
-    if (cwd === project && general === isGeneral && backend && !reload) return null;
+    if (cwd === project && projectIdentity?.projectId === identity.projectId && backend && !reload) return null;
     const { cli, root } = managedPi(agentDir);
-    const sessions = sessionDir(identity);
-    if (identity.previousLocations?.length) {
-      if (!fs.lstatSync(sessions, { throwIfNoEntry: false })?.isDirectory()) {
-        throw new Error('Der übernommene Sitzungsordner ist nicht verfügbar. Die Originalsitzungen wurden nicht gelöscht.');
-      }
-    } else fs.mkdirSync(sessions, { recursive: true });
+    let sessionArgs;
+    if (temporary) sessionArgs = ['--no-session'];
+    else {
+      const sessions = sessionDir(identity);
+      if (identity.previousLocations?.length) {
+        if (!fs.lstatSync(sessions, { throwIfNoEntry: false })?.isDirectory()) {
+          throw new Error('Der übernommene Sitzungsordner ist nicht verfügbar. Die Originalsitzungen wurden nicht gelöscht.');
+        }
+      } else fs.mkdirSync(sessions, { recursive: true });
+      sessionArgs = ['--session-dir', sessions];
+      if (!reload) sessionArgs.push('--continue');
+      else if (sessionFile && fs.existsSync(sessionFile)) sessionArgs.push('--session', sessionFile);
+    }
     const previous = backend;
     await invalidProjectStop;
     if (quitting) return null;
@@ -220,13 +239,12 @@ async function openProject(directory, { reload = false, sessionFile, keepExistin
       send({ type: 'opening', cwd, general, ...projectReference(identity) });
     }
     assertProjectLocation(identity, projects);
-    const sessionArgs = reload ? (sessionFile && fs.existsSync(sessionFile) ? ['--session', sessionFile] : []) : ['--continue'];
     const generalArgs = isGeneral ? [
       '--no-tools', '--no-extensions', '--no-mcp', '--no-skills', '--no-prompt-templates', '--no-context-files',
       '--system-prompt', 'You are a helpful general-purpose assistant in Pi Desktop. This workspace has no project files or system tools.',
     ] : [];
     const guardArgs = identity.folderId ? ['--require', cwdGuard] : [];
-    const client = new Rpc(nodeExecutable(), [...guardArgs, cli, '--mode', 'rpc', ...generalArgs, '--extension', bridge, '--session-dir', sessions, ...sessionArgs], {
+    const client = new Rpc(nodeExecutable(), [...guardArgs, cli, '--mode', 'rpc', ...generalArgs, '--extension', bridge, ...sessionArgs], {
       cwd: project, env: { ...process.env, PI_MANAGED_INSTALL_ROOT: root, PI_DESKTOP_EXPECTED_FOLDER_ID: identity.folderId || '', PI_DESKTOP_GENERAL_WORKSPACE: isGeneral ? '1' : '', PI_DESKTOP_AGENT_TEMPLATES_FILE: agentTemplatesFile(), PI_DESKTOP_SUBAGENT_POLICY_FILE: isGeneral ? '' : subagentPolicyFile() },
     }, event => eventFrom(client, event), reason => disconnectBackend(client, reason));
     if (!keepExisting) backend = client;
@@ -253,10 +271,12 @@ async function openProject(directory, { reload = false, sessionFile, keepExistin
       await previous?.stop();
       if (backend !== client || client.ended) throw new Error('Pi wurde beim Start beendet.');
     }
-    const selected = currentProject();
-    projects = [selected, ...projects.filter(item => item.toLowerCase() !== selected.toLowerCase())].slice(0, 12);
-    try { fs.writeFileSync(projectFile(), JSON.stringify(projects, null, 2)); }
-    catch (error) { send({ type: 'notice', text: `Projektliste konnte nicht gespeichert werden: ${error.message}` }); }
+    if (!temporary) {
+      const selected = currentProject();
+      projects = [selected, ...projects.filter(item => item.toLowerCase() !== selected.toLowerCase())].slice(0, 12);
+      try { fs.writeFileSync(projectFile(), JSON.stringify(projects, null, 2)); }
+      catch (error) { send({ type: 'notice', text: `Projektliste konnte nicht gespeichert werden: ${error.message}` }); }
+    }
     return activateTranscript(client, { ...state, projects: projects.filter(item => item !== generalProject) });
   } finally { changing = false; }
 }
@@ -613,6 +633,7 @@ async function reloadEditedContext(client) {
   } finally { client.internalReload = undefined; changing = false; }
 }
 async function doProviderAction(mode, providerId, method) {
+  if (isTemporary()) throw new Error('Wechsle für die An- oder Abmeldung zuerst zu Allgemein oder einem Projekt.');
   if (changing || busy || promptPending || stopping || questions.size || quitting) throw new Error('Warte, bis Pi fertig ist.');
   if (typeof providerId !== 'string' || !providerId || providerId.length > 200) throw new Error('Ungültiger Anbieter.');
   changing = true;
@@ -661,6 +682,7 @@ const runtimeUpdates = createRuntimeUpdates({
   isQuitting: () => quitting,
   hasLiveBackend: () => Boolean(backend && !backend.ended),
   reserveInstallation() {
+    if (isTemporary()) throw new Error('Wechsle vor dem Aktualisieren zu Allgemein oder einem Projekt.');
     if (busy || changing || promptPending || stopping || questions.size || quitting) throw new Error('Warte, bis Pi fertig ist.');
     const project = currentProject() || generalProject;
     changing = true;
@@ -693,11 +715,11 @@ function handlers() {
     clipboard.writeText(text);
   });
   handle('chat-org-get', projectId => {
-    if (projectId !== projectIdentity?.projectId) throw new Error('Das Projekt ist nicht mehr geöffnet.');
+    if (isTemporary() || projectId !== projectIdentity?.projectId) throw new Error('Das Projekt ist nicht mehr geöffnet.');
     return getChatOrganization(chatOrganizationFile(), projectId);
   });
   handle('chat-org-set', (projectId, chatId, patch) => {
-    if (changing || projectId !== projectIdentity?.projectId) throw new Error('Das Projekt ist nicht mehr verfügbar.');
+    if (isTemporary() || changing || projectId !== projectIdentity?.projectId) throw new Error('Das Projekt ist nicht mehr verfügbar.');
     checkActiveProject();
     return setChatOrganization(chatOrganizationFile(), projectId, chatId, patch);
   });
@@ -779,6 +801,7 @@ function handlers() {
     catch (error) { return { projects: projects.filter(item => item !== generalProject), startupError: error.message }; }
   });
   handle('general', () => openProject(generalProject));
+  handle('temporary', () => openProject(temporaryProject));
   handle('choose', async () => {
     if (changing || busy || questions.size) return null;
     const result = await dialog.showOpenDialog(window, { title: 'Projektordner öffnen', properties: ['openDirectory'], defaultPath: (!general && cwd) || path.join(homedir(), 'Documents', 'Coding') });
@@ -812,6 +835,7 @@ function handlers() {
     if (queueMode && !busy) throw new Error('Der laufende Auftrag ist beendet. Prüfe deinen Entwurf und sende ihn bei Bedarf erneut.');
     const client = backend;
     const command = parseCommand(message);
+    if (isTemporary() && temporaryUnavailableCommands.has(command?.name)) throw new Error('Dieser Befehl ist im temporären Chat nicht verfügbar.');
     if (internal(command?.name)) throw new Error('Dieser Befehl ist für Pi Desktop reserviert.');
     const builtin = command && Object.hasOwn(builtins, command.name);
     const images = promptImages(attachments);
@@ -865,6 +889,7 @@ function handlers() {
     finally { changing = false; }
   });
   handle('chats', async () => {
+    if (isTemporary()) return { chats: [] };
     const project = cwd, client = backend, identity = projectIdentity;
     if (!project) return null;
     try {
@@ -877,6 +902,7 @@ function handlers() {
     }
   });
   handle('chat-open', async id => {
+    if (isTemporary()) throw new Error('Öffne zuerst Allgemein oder das zugehörige Projekt.');
     const client = idleProjectClient();
     let sessionPath;
     changing = true;
@@ -892,6 +918,7 @@ function handlers() {
     return openProject(currentProject(), { reload: true, sessionFile: sessionPath });
   });
   handle('chat-rename', async (id, text) => {
+    if (isTemporary()) throw new Error('Temporäre Chats werden nicht benannt.');
     const client = idleProjectClient(), name = normalizedChatName(text);
     changing = true;
     try {
@@ -902,6 +929,7 @@ function handlers() {
     } finally { changing = false; }
   });
   handle('chat-delete', async id => {
+    if (isTemporary()) throw new Error('Verlasse den temporären Chat, um ihn zu verwerfen.');
     const client = idleProjectClient();
     changing = true;
     try {

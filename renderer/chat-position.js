@@ -63,14 +63,11 @@ function createChatPosition(viewport, transcript, getStorage) {
     const position = capture();
     if (!position) return;
     memory.set(scope.key, position);
-    if (!scope.temporary) {
-      try { getStorage().setItem(storageKey(scope.key), JSON.stringify(position)); } catch { /* Still available in this window. */ }
-    }
+    try { getStorage().setItem(storageKey(scope.key), JSON.stringify(position)); } catch { /* Still available in this window. */ }
   }
   function read() {
     if (!scope) return;
     if (memory.has(scope.key)) return memory.get(scope.key);
-    if (scope.temporary) return;
     try {
       const storage = getStorage();
       return JSON.parse(storage.getItem(storageKey(scope.key)) ?? (scope.legacyKey ? storage.getItem(storageKey(scope.legacyKey)) : null));
@@ -78,7 +75,7 @@ function createChatPosition(viewport, transcript, getStorage) {
   }
   function leave() { save(); scope = undefined; }
   function open(state) {
-    scope = state.sessionId ? positionScope(state) : undefined;
+    scope = state.sessionId && state.temporary !== true ? positionScope(state) : undefined;
     const position = read();
     if (!position) { viewport.scrollTop = viewport.scrollHeight; return; }
     const anchors = Array.isArray(position.anchors) ? position.anchors : [];
@@ -93,17 +90,15 @@ function createChatPosition(viewport, transcript, getStorage) {
     viewport.scrollTop = Number.isFinite(position.top) ? position.top : 0;
   }
   function remove(state) {
-    if (!state.sessionId) return;
-    const { key, legacyKey, temporary } = positionScope(state);
+    if (!state.sessionId || state.temporary === true) return;
+    const { key, legacyKey } = positionScope(state);
     if (scope?.key === key) { clearTimeout(timer); scope = undefined; }
     memory.delete(key);
-    if (!temporary) {
-      try {
-        const storage = getStorage();
-        if (legacyKey) storage.removeItem(storageKey(legacyKey));
-        storage.removeItem(storageKey(key));
-      } catch { /* Storage is optional. */ }
-    }
+    try {
+      const storage = getStorage();
+      if (legacyKey) storage.removeItem(storageKey(legacyKey));
+      storage.removeItem(storageKey(key));
+    } catch { /* Storage is optional. */ }
   }
   viewport.addEventListener('scroll', () => {
     clearTimeout(timer);
