@@ -41,9 +41,10 @@ contextBridge.exposeInMainWorld('pi', {
   'subagent-policy-save': async policy => { subagentPolicy = { ...subagentPolicy, ...policy }; savedSubagentPolicies.push(policy); return subagentPolicy; },
   'subagent-uses-save': async changes => {
     savedModelUses.push(changes);
-    const uses = new Map(subagentPolicy.uses);
-    for (const [key, level] of changes) if (level === 'automatic') uses.delete(key); else uses.set(key, level);
-    subagentPolicy = { ...subagentPolicy, uses: [...uses] };
+    const changed = new Set(changes.map(([key]) => key));
+    const uses = subagentPolicy.uses.filter(([key]) => !changed.has(key));
+    for (const [key, levels] of changes) for (const level of levels) uses.push([key, level]);
+    subagentPolicy = { ...subagentPolicy, uses };
     return subagentPolicy;
   },
   'agent-templates-list': async () => agentTemplates,

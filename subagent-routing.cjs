@@ -12,10 +12,26 @@ function isModelKey(key) {
     return Array.isArray(parts) && parts.length === 2 && parts.every(part => typeof part === 'string' && part.length > 0);
   } catch { return false; }
 }
-function validModelUses(value, allowAutomatic = false) {
-  return Array.isArray(value) && value.length <= 1000 && value.every(pair => Array.isArray(pair) && pair.length === 2 &&
-    isModelKey(pair[0]) && JSON.stringify(JSON.parse(pair[0])) === pair[0] &&
-    (taskLevels.includes(pair[1]) || (allowAutomatic && pair[1] === 'automatic'))) && new Map(value).size === value.length;
+const modelUsePair = pair => `${pair[0]}\u0000${pair[1]}`;
+function validModelUses(value) {
+  return Array.isArray(value) && value.length <= 1000 * taskLevels.length && value.every(pair => Array.isArray(pair) && pair.length === 2 &&
+    isModelKey(pair[0]) && JSON.stringify(JSON.parse(pair[0])) === pair[0] && taskLevels.includes(pair[1])) &&
+    new Set(value.map(modelUsePair)).size === value.length && new Set(value.map(pair => pair[0])).size <= 1000;
+}
+// One change entry carries the complete intended set of levels for one model.
+function validModelChanges(value) {
+  return Array.isArray(value) && value.length <= 1000 && value.every(entry => Array.isArray(entry) && entry.length === 2 &&
+    isModelKey(entry[0]) && JSON.stringify(JSON.parse(entry[0])) === entry[0] && Array.isArray(entry[1]) &&
+    entry[1].length <= taskLevels.length && entry[1].every(level => taskLevels.includes(level)) &&
+    new Set(entry[1]).size === entry[1].length) && new Set(value.map(entry => entry[0])).size === value.length;
+}
+function groupModelUses(uses) {
+  const grouped = new Map();
+  for (const [key, level] of uses) {
+    if (!grouped.has(key)) grouped.set(key, new Set());
+    grouped.get(key).add(level);
+  }
+  return grouped;
 }
 function normalizePolicy(value) {
   if (!modes.includes(value?.mode) || !Array.isArray(value?.allowed)) return { mode: 'provider', allowed: [], uses: [] };
@@ -55,10 +71,10 @@ function fitsTask(model, { input, output }) {
 function routeSubagent(models, current, policy, task) {
   if (!current || !taskLevels.includes(task.complexity)) return undefined;
   const work = estimateWork(task);
-  const allowed = new Set(policy.allowed), uses = new Map(policy.uses || []);
+  const allowed = new Set(policy.allowed), uses = groupModelUses(policy.uses || []);
   const eligible = models.filter(model => (policy.mode === 'all' || (policy.mode === 'selected'
     ? allowed.has(modelKey(model)) : model.provider === current.provider)) && fitsTask(model, work));
-  const matched = eligible.filter(model => uses.get(modelKey(model)) === task.complexity);
+  const matched = eligible.filter(model => uses.get(modelKey(model))?.has(task.complexity));
   const candidates = matched.length ? matched : eligible.filter(model => !uses.has(modelKey(model)));
   if (!candidates.length) return undefined;
   const ranked = rankSubagent(candidates, current, work, task.complexity);
@@ -113,4 +129,4 @@ function subagentThinkingLevel(levels, parentLevel, complexity) {
   return levels[0];
 }
 
-module.exports = { modelKey, taskLevels, validModelUses, normalizePolicy, parsePolicy, routeSubagent, subagentThinkingLevel };
+module.exports = { modelKey, taskLevels, validModelUses, validModelChanges, normalizePolicy, parsePolicy, routeSubagent, subagentThinkingLevel };

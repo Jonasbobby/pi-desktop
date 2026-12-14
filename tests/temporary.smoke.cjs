@@ -127,16 +127,20 @@ if (!process.versions.electron) {
     };
     const clean = () => run(`return [$('chat').childElementCount, $('draft').value, $('attachments').childElementCount];`);
     await workspace('Allgemein');
-    const stagedUses = [[JSON.stringify([provider, 'local-sparse']), 'advanced']];
+    const model = JSON.stringify([provider, 'local-sparse']);
+    const stagedUses = [[model, 'medium'], [model, 'advanced']];
+    const changes = [[model, ['medium', 'advanced']]];
     const allowed = [JSON.stringify([provider, 'local-test'])];
     if (phase === 'write') {
       const savePolicy = (mode, list) => run(`return window.pi['subagent-policy-save'](${JSON.stringify({ mode, allowed: list })});`);
       await savePolicy('selected', allowed);
-      const used = await run(`return window.pi['subagent-uses-save'](${JSON.stringify(stagedUses)});`);
+      const saveUses = value => run(`return window.pi['subagent-uses-save'](${JSON.stringify(value)});`);
+      const used = await saveUses(changes);
       assert.deepEqual(used, { mode: 'selected', allowed, uses: stagedUses }, 'tier edits do not change the allowed pool');
-      const reset = await run(`return window.pi['subagent-uses-save'](${JSON.stringify([[stagedUses[0][0], 'automatic']])});`);
-      assert.deepEqual(reset, { mode: 'selected', allowed, uses: [] }, 'automatic removes just the assignment');
-      await run(`return window.pi['subagent-uses-save'](${JSON.stringify(stagedUses)});`);
+      assert.deepEqual((await saveUses([[model, ['advanced']]])).uses, [stagedUses[1]], 'deselecting removes only one tier');
+      const reset = await saveUses([[model, []]]);
+      assert.deepEqual(reset, { mode: 'selected', allowed, uses: [] }, 'automatic removes the assignment');
+      await saveUses(changes);
       await savePolicy('all', allowed);
     }
     assert.deepEqual(await run("return window.pi['subagent-policy']();"), { mode: 'all', allowed, uses: stagedUses },

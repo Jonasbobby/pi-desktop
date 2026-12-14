@@ -2582,6 +2582,14 @@ function openSettings(panel = activeSettingsPanel) {
   selectSettingsPanel(panel, { focus: true });
 }
 let pendingHiddenModels, savedModelUses = null, pendingModelUses = new Map(), modelUsesRead = 0, modelSettingsSaving = false;
+function modelUsesByKey(uses) {
+  const grouped = new Map();
+  for (const [key, level] of uses) {
+    if (!grouped.has(key)) grouped.set(key, []);
+    grouped.get(key).push(level);
+  }
+  return grouped;
+}
 function setModelUsesStatus(text = '') {
   const status = $('models-use-status');
   status.textContent = text;
@@ -2593,8 +2601,7 @@ function updateModelVisibilityStatus() {
   $('models-cancel').disabled = modelSettingsSaving;
   $('models-list').inert = modelSettingsSaving;
   $('models-all').disabled = $('models-none').disabled = visibilitySearch.disabled = modelSettingsSaving || !models.length;
-  const changed = pendingModelUses.size === 1 ? ' Eine Einsatzstufe geändert.'
-    : pendingModelUses.size ? ` ${pendingModelUses.size} Einsatzstufen geändert.` : '';
+  const changed = pendingModelUses.size ? ` Subagenten-Einsatz geändert: ${pendingModelUses.size}.` : '';
   $('models-status').textContent = !models.length ? 'Öffne zuerst ein Projekt, um seine verfügbaren Modelle zu sehen.'
     : !count ? 'Wähle mindestens ein Modell aus.' : `${count} von ${models.length} Modellen im Chat sichtbar.${changed}`;
 }
@@ -2620,23 +2627,44 @@ function renderModelVisibility() {
     const row = mk('div', 'model-setting-row');
     row.append(label);
     if (!model.virtual) {
-      const useLabel = mk('label', 'model-use-field'), select = mk('select', 'model-use-select');
+      const field = mk('div', 'model-use-field'), details = mk('details'), summary = mk('summary');
+      const select = mk('select', 'model-use-select'), reset = mk('button', '', 'Auf Automatisch zurücksetzen');
       select.setAttribute('aria-label', `Subagenten-Einsatz für ${model.name} (${model.provider}/${model.id})`);
+      select.setAttribute('aria-describedby', 'model-use-help');
+      select.multiple = true;
+      select.size = taskUseLabels.size - 1;
+      const original = savedModelUses?.get(key) || [];
+      const selected = pendingModelUses.get(key) || original;
       for (const [level, text] of taskUseLabels) {
+        if (level === 'automatic') continue;
         const option = mk('option', '', text);
         option.value = level;
+        option.selected = selected.includes(level);
         select.append(option);
       }
-      const original = savedModelUses?.get(key) || 'automatic';
-      select.value = pendingModelUses.get(key) || original;
-      select.disabled = !savedModelUses;
-      select.onchange = () => {
-        if (select.value === original) pendingModelUses.delete(key);
-        else pendingModelUses.set(key, select.value);
+      const updateSummary = levels => {
+        summary.textContent = !savedModelUses ? 'Nicht verfügbar' : levels.length
+          ? levels.map(level => taskUseLabels.get(level)).join(', ') : taskUseLabels.get('automatic');
+        reset.disabled = !levels.length;
+      };
+      const updateSelection = () => {
+        const levels = Array.from(select.selectedOptions, option => option.value);
+        if (levels.length === original.length && levels.every(level => original.includes(level))) pendingModelUses.delete(key);
+        else pendingModelUses.set(key, levels);
+        updateSummary(levels);
         updateModelVisibilityStatus();
       };
-      useLabel.append(mk('span', '', 'Subagenten-Einsatz'), select);
-      row.append(useLabel);
+      select.onchange = updateSelection;
+      reset.type = 'button';
+      reset.onclick = () => {
+        select.selectedIndex = -1;
+        select.focus();
+        updateSelection();
+      };
+      updateSummary(Array.from(select.selectedOptions, option => option.value));
+      details.append(summary, select, reset);
+      field.append(mk('span', '', 'Subagenten-Einsatz'), savedModelUses ? details : summary.textContent);
+      row.append(field);
     }
     list.append(row);
   }
@@ -2656,7 +2684,7 @@ $('models-open').onclick = async () => {
   try {
     const policy = await api['subagent-policy']();
     if (read !== modelUsesRead || !settingsPanelActive('models')) return;
-    savedModelUses = new Map(policy.uses || []);
+    savedModelUses = modelUsesByKey(policy.uses || []);
     setModelUsesStatus();
     renderModelVisibility();
   } catch (error) {
@@ -2689,7 +2717,7 @@ $('models-save').onclick = async () => {
   try {
     if (pendingModelUses.size) {
       const policy = await api['subagent-uses-save']([...pendingModelUses]);
-      savedModelUses = new Map(policy.uses);
+      savedModelUses = modelUsesByKey(policy.uses);
       pendingModelUses.clear();
     }
     localStorage.setItem(hiddenModelsKey, JSON.stringify([...pendingHiddenModels]));

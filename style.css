@@ -545,7 +545,8 @@ dialog .actions { margin-top: 12px; flex-wrap: wrap; }
 .model-setting-row .model-filter-item { flex: 1 1 170px; min-width: 0; }
 .model-setting-name { display: grid; min-width: 0; overflow-wrap: anywhere; }
 .model-use-field { display: grid; gap: 2px; min-width: 0; max-width: 100%; padding-inline: 8px; color: var(--muted); font-size: 11px; }
-.model-use-field select { max-width: 100%; padding: 3px 6px; font-size: 12px; }
+.model-use-field summary { cursor: pointer; overflow-wrap: anywhere; color: var(--text); }
+.model-use-field select, .model-use-field button { display: block; max-width: 100%; margin-top: 4px; padding: 3px 6px; font-size: 12px; }
 #provider-panel label { display: block; color: var(--muted); font-size: 13px; margin: 8px 0 4px; }
 @media (width <= 700px) {
   #settings-dialog { width: 94vw; height: 94vh; min-width: 0; min-height: 0; resize: none; }

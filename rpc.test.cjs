@@ -37,7 +37,7 @@ test('highlights common Markdown markers without altering the input', () => {
   assert.equal(tokens.map(([text]) => text).join(''), source);
   assert.deepEqual(tokens.filter(([, kind]) => kind).map(([text]) => text), ['#', '-', '[ ]', '`<tag>`', '```', '```']);
 });
-const { modelKey, taskLevels, validModelUses, normalizePolicy, parsePolicy, routeSubagent: decideSubagent, subagentThinkingLevel } = require('./subagent-routing.cjs');
+const { modelKey, taskLevels, validModelUses, validModelChanges, normalizePolicy, parsePolicy, routeSubagent: decideSubagent, subagentThinkingLevel } = require('./subagent-routing.cjs');
 const routeSubagent = (...args) => decideSubagent(...args)?.model;
 const routingModel = (id, fields = {}) => ({ provider: 'one', id, name: 'Same display name', api: 'openai-completions',
   input: ['text'], contextWindow: 32000, maxTokens: 4096, reasoning: true, ...fields });
@@ -150,11 +150,18 @@ test('reads legacy policies as automatic and does not normalize invalid saved ti
   const legacy = { mode: 'selected', allowed: [modelKey(mainModel)] };
   assert.deepEqual(parsePolicy(legacy), { ...legacy, uses: [] });
   for (const uses of [null, { parent: 'complex' }, [[modelKey(mainModel), 'invalid']],
-    [[modelKey(mainModel), 'simple'], [modelKey(mainModel), 'medium']], [['["one", "parent"]', 'medium']]]) {
+    [[modelKey(mainModel), 'simple'], [modelKey(mainModel), 'simple']], [['["one", "parent"]', 'medium']]]) {
     assert.throws(() => parsePolicy({ ...legacy, uses }), /Ungültige Subagent-Einstellungen/);
   }
   assert.equal(validModelUses([[modelKey(mainModel), 'automatic']]), false);
-  assert.equal(validModelUses([[modelKey(mainModel), 'automatic']], true), true);
+  const key = modelKey(mainModel);
+  assert.deepEqual(parsePolicy({ ...legacy, uses: [[key, 'simple']] }).uses, [[key, 'simple']]);
+  assert.equal(validModelUses([[key, 'medium'], [key, 'complex']]), true);
+  for (const changes of [[[key, ['medium', 'medium']]], [[key, ['automatic']]], [[key, ['medium']], [key, []]]]) {
+    assert.equal(validModelChanges(changes), false);
+  }
+  assert.equal(validModelChanges([[key, []]]), true);
+  assert.equal(validModelChanges([[key, ['medium', 'complex']]]), true);
 });
 
 test('uses the child’s supported thinking levels for simple and complex tasks', () => {

@@ -497,17 +497,22 @@ app.whenReady().then(async () => {
     const options = Array.from(select.options, option => option.value);
     const checkbox = select.closest('.model-setting-row').querySelector('input');
     checkbox.click();
-    select.value = 'advanced'; select.dispatchEvent(new Event('change', { bubbles: true }));
+    const details = select.closest('details');
+    details.querySelector('summary').click();
+    select.options[2].selected = true;
+    select.options[4].selected = true;
+    select.dispatchEvent(new Event('change', { bubbles: true }));
+    const summary = details.querySelector('summary').textContent;
     $('models-save').click();
-    return [!$('models-panel').hidden, checkbox.checked, options];
-  `), [true, false, ['automatic', 'trivial', 'simple', 'medium', 'complex', 'advanced']],
-  'there are five manual tiers independent of chat visibility');
+    return [!$('models-panel').hidden, checkbox.checked, select.multiple, details.open, options, summary];
+  `), [true, false, true, true, ['trivial', 'simple', 'medium', 'complex', 'advanced'], 'Mittlere Aufgaben, Sehr schwere Aufgaben'],
+  'there are five combinable tiers independent of chat visibility');
   for (let attempt = 0; attempt < 100; attempt++) {
     if (await inPage("return $('models-status').textContent.includes('Gespeichert.');")) break;
     await new Promise(resolve => setTimeout(resolve, 25));
     assert.ok(attempt < 99, 'model tier was not saved');
   }
-  assert.deepEqual(await inPage('return testSavedModelUses();'), [[[JSON.stringify(['alternative', 'test']), 'advanced']]],
+  assert.deepEqual(await inPage('return testSavedModelUses();'), [[[JSON.stringify(['alternative', 'test']), ['medium', 'advanced']]]],
     'the tier edit uses the exact provider and id');
   await inPage("$('subagents-open').click();");
   for (let attempt = 0; attempt < 100; attempt++) {
@@ -528,7 +533,8 @@ app.whenReady().then(async () => {
     [{ mode: 'all', allowed: [JSON.stringify(['offline', 'test'])] }]);
   await inPage("$('models-open').click();");
   for (let attempt = 0; attempt < 100; attempt++) {
-    if (await inPage(`return document.querySelector(${JSON.stringify(useSelector)})?.value === 'advanced';`)) break;
+    if (await inPage(`const select = document.querySelector(${JSON.stringify(useSelector)});
+      return select && Array.from(select.selectedOptions, option => option.value).join(',') === 'medium,advanced';`)) break;
     await new Promise(resolve => setTimeout(resolve, 25));
     assert.ok(attempt < 99, 'saved model tier was not restored after changing the allowed pool');
   }

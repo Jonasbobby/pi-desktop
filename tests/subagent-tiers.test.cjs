@@ -16,7 +16,7 @@ test('managed Pi routes the five task tiers, falls back to automatic, and refuse
   const modelId = level => `fixture-${level}`;
   const idKey = id => modelKey({ provider, id });
   const childIds = [automatic, ...taskLevels.map(modelId)];
-  const uses = taskLevels.map(level => [idKey(modelId(level)), level]);
+  const uses = [...taskLevels.map(level => [idKey(modelId(level)), level]), [idKey(modelId('complex')), 'medium']];
   const policyFile = path.join(tmp, 'subagent-policy.json');
   const calls = [], events = [];
   let currentLevel, client, serverError;
@@ -81,7 +81,9 @@ test('managed Pi routes the five task tiers, falls back to automatic, and refuse
       assert.deepEqual(calls, expected ? [parent, expected, parent] : [parent, parent]);
       assert.equal((await client.request('get_state')).model.id, parent);
     }
-    for (const level of taskLevels) await run(level, childIds, modelId(level), 'assigned');
+    for (const level of taskLevels) await run(level, childIds.filter(id => level !== 'medium' || id !== modelId('complex')), modelId(level), 'assigned');
+    await run('medium', [modelId('complex'), automatic], modelId('complex'), 'assigned');
+    await run('simple', [modelId('complex'), automatic], automatic, 'automatic');
     await run('advanced', [modelId('simple'), automatic], automatic, 'automatic');
     await run('advanced', [modelId('simple')], undefined, undefined);
   } finally {

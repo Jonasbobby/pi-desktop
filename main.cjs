@@ -28,7 +28,7 @@ const { createChatSearch } = require('./chat-search-worker.cjs');
 const { chatMessageChecksum } = require('./chat-entry-target.cjs');
 const { chatMessageMatches } = require('./chat-fulltext.cjs');
 const { windowIconPixels } = require('./app-icon.cjs');
-const { normalizePolicy, parsePolicy, validModelUses } = require(path.join(extensionDir, 'subagent-routing.cjs'));
+const { normalizePolicy, parsePolicy, validModelUses, validModelChanges } = require(path.join(extensionDir, 'subagent-routing.cjs'));
 const bridge = path.join(extensionDir, 'desktop-bridge.ts');
 const cwdGuard = path.join(unpackedApp, 'main', 'project-cwd.cjs');
 const chatIndex = createChatIndex(path.join(unpackedApp, 'chat-index.cjs'));
@@ -1070,13 +1070,10 @@ function handlers() {
   });
   handle('subagent-uses-save', changes => {
     assertSubagentPolicyIdle();
-    if (!validModelUses(changes, true)) throw new Error('Ungültige Einsatzstufen für Subagenten.');
-    const policy = readSubagentPolicy(), uses = new Map(policy.uses);
-    for (const [key, level] of changes) {
-      if (level === 'automatic') uses.delete(key);
-      else uses.set(key, level);
-    }
-    policy.uses = [...uses];
+    if (!validModelChanges(changes)) throw new Error('Ungültige Einsatzstufen für Subagenten.');
+    const policy = readSubagentPolicy(), changed = new Set(changes.map(([key]) => key));
+    policy.uses = policy.uses.filter(([key]) => !changed.has(key));
+    for (const [key, levels] of changes) for (const level of levels) policy.uses.push([key, level]);
     if (!validModelUses(policy.uses)) throw new Error('Es können höchstens 1.000 Modelle eingestuft werden.');
     return saveSubagentPolicy(policy);
   });
