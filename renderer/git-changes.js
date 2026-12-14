@@ -49,7 +49,8 @@ function createGitChangesView({ api, mk }) {
   let revision = 0, selectedButton, summaryScroll = 0;
   const current = request => revision === request && node.isConnected;
   const selected = new Set(), selectionLimit = 20;
-  const preview = createGitCommitPreview({ api, mk, errorMessages: messages, onBack: () => {
+  const preview = createGitCommitPreview({ api, mk, errorMessages: messages, onBack: committed => {
+    if (committed) { refresh.focus({ preventScroll: true }); void load(); return; }
     preview.close();
     summary.hidden = false;
     prepare.focus({ preventScroll: true });

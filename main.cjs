@@ -20,6 +20,7 @@ const { promptImages } = require('./images.cjs');
 const { promptTextSections } = require('./prompt-attachments.cjs');
 const { createPdfReader } = require('./main/pdf-text.cjs');
 const { readGitStatus, readGitDiff, readGitCommitPreview } = require('./main/git-changes.cjs');
+const { prepareGitCommit, commitGitSelection } = require('./main/git-project-commit.cjs');
 const { providerRuntime, providerList, AuthFlow } = require('./provider-auth.cjs');
 const { chatManager, normalizedChatName } = require('./chat-sessions.cjs');
 const { createChatIndex } = require('./chat-index.cjs');
@@ -923,25 +924,57 @@ function gitBranch(directory) {
     });
   });
 }
-let gitInspection;
+let gitInspection, projectCommitPending = false;
 const gitInspections = new Set();
+async function trackGitWork(work) {
+  gitInspections.add(work);
+  try { return await work; }
+  finally { gitInspections.delete(work); }
+}
 async function inspectGit(read) {
   if (!backend || !cwd || general || changing || quitting) return { status: 'unavailable' };
   checkActiveProject();
   const directory = cwd, identity = projectIdentity, client = backend;
   gitInspection?.abort();
   const job = gitInspection = new AbortController();
-  const work = read(directory, job.signal);
-  gitInspections.add(work);
   try {
-    const result = await work;
+    const result = await trackGitWork(read(directory, job.signal));
     if (job.signal.aborted || identity !== projectIdentity || client !== backend || changing) return { status: 'unavailable' };
     checkActiveProject();
     return result;
-  } finally {
-    gitInspections.delete(work);
-    if (gitInspection === job) gitInspection = undefined;
-  }
+  } finally { if (gitInspection === job) gitInspection = undefined; }
+}
+async function commitProjectSelection(selection, revision, message) {
+  const client = backend, directory = cwd, identity = projectIdentity;
+  const available = () => client && client === backend && identity === projectIdentity && directory === cwd && directory &&
+    !general && !changing && !busy && !stopping && !promptPending && !questions.size && !quitting && window && !window.isDestroyed();
+  if (projectCommitPending || !available()) return { status: 'unavailable' };
+  checkActiveProject();
+  projectCommitPending = true;
+  try {
+    const prepared = await trackGitWork(prepareGitCommit(directory, selection, revision, message, AbortSignal.timeout(20000)));
+    if (prepared.status !== 'ready') return prepared;
+    if (!available()) return { status: 'changed' };
+    checkActiveProject();
+    const labels = prepared.labels.slice(0, 8).map(label => `• ${label.replace(/[\p{Cc}]/gu, ' ').slice(0, 160)}`).join('\n');
+    const more = prepared.labels.length > 8 ? `\n… ${prepared.labels.length - 8} weitere, siehe Vorschau.` : '';
+    const subject = prepared.message.split('\n')[0].slice(0, 160);
+    const author = `${prepared.author.name} <${prepared.author.email}>`;
+    const committer = prepared.author.name === prepared.committer.name && prepared.author.email === prepared.committer.email
+      ? '' : `\nCommitter: ${prepared.committer.name} <${prepared.committer.email}>`;
+    const { response } = await dialog.showMessageBox(window, {
+      type: 'question', title: 'Lokalen Git-Commit bestätigen', defaultId: 1, cancelId: 1, noLink: true,
+      buttons: ['Commit erstellen', 'Abbrechen'], message: 'Ausgewählte vorgemerkte Dateien lokal committen?',
+      detail: `Projekt: ${directory}\nBranch: ${prepared.branch}\nAutor: ${author}${committer}\n\nNachricht: ${subject}\n\n${labels}${more}\n\nWeitere vorgemerkte Dateien bleiben erhalten: ${prepared.excluded}. Es wird nichts gepusht.`,
+    });
+    if (response !== 0) return { status: 'cancelled' };
+    if (!available()) return { status: 'changed' };
+    checkActiveProject();
+    changing = true;
+    gitInspection?.abort();
+    try { return await trackGitWork(commitGitSelection(directory, selection, revision, message, prepared.approval)); }
+    finally { changing = false; }
+  } finally { projectCommitPending = false; }
 }
 function handlers() {
   handle('close-window', () => { if (window && !window.isDestroyed()) window.close(); });
@@ -949,6 +982,7 @@ function handlers() {
   handle('git-status', () => inspectGit(readGitStatus));
   handle('git-diff', (file, layer) => inspectGit((directory, signal) => readGitDiff(directory, file, layer, signal)));
   handle('git-commit-preview', (selection, revision) => inspectGit((directory, signal) => readGitCommitPreview(directory, selection, revision, signal)));
+  handle('git-commit-local', commitProjectSelection);
   handle('pi-update-check', runtimeUpdates.check);
   handle('pi-update-install', runtimeUpdates.install);
   handle('copy-code', text => {

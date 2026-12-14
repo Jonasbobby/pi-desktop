@@ -18,6 +18,8 @@ app.setPath('userData', profile);
 process.env.PI_CODING_AGENT_DIR = config;
 process.env.PI_OFFLINE = '1';
 process.env.PI_SKIP_VERSION_CHECK = '1';
+process.env.HOME = process.env.XDG_CONFIG_HOME = path.join(root, 'git-home');
+fs.mkdirSync(process.env.HOME);
 const registry = path.join(profile, 'project-identities.json');
 const organization = path.join(profile, 'chat-organization.json');
 const read = file => fs.readFileSync(file, 'utf8');
@@ -47,6 +49,7 @@ async function verify() {
   git('init', '--quiet', '--template=', '--initial-branch=feature/demo');
   git('config', 'user.name', 'Synthetic Git Fixture');
   git('config', 'user.email', 'fixture@example.invalid');
+  git('config', 'commit.gpgSign', 'false');
   const tracked = path.join(to, 'notiz.txt'), targetIndex = path.join(to, '.git', 'index');
   fs.writeFileSync(tracked, 'Ausgang\n');
   git('add', '--', 'notiz.txt'); git('commit', '--quiet', '--no-gpg-sign', '-m', 'Fixture');
@@ -54,6 +57,7 @@ async function verify() {
   git('add', '--', 'notiz.txt');
   fs.writeFileSync(tracked, 'Nicht vorgemerkter Inhalt\n');
   const indexBefore = fs.readFileSync(targetIndex);
+  const originalHead = git('rev-parse', 'HEAD').toString('utf8').trim();
   const journal = manager.create(from, path.join(profile, 'sessions', identity.sessionKey));
   journal.appendMessage({ role: 'user', content: [{ type: 'text', text: 'Isolated test' }], timestamp: 1700000000000 });
   journal.appendMessage({ role: 'assistant', content: [{ type: 'text', text: 'Original chat body' }], provider: 'offline', model: 'test', api: 'openai-completions',
@@ -61,8 +65,18 @@ async function verify() {
   journal.appendSessionInfo('Original chat');
   const source = journal.getSessionFile(), sessionId = journal.getSessionId(), original = read(source), initialRegistry = read(registry);
   fs.writeFileSync(path.join(profile, 'projects.json'), JSON.stringify([general, from]));
-  let relinkTarget = to;
+  let relinkTarget = to, commitAnswer = 1, beforeCommitAnswer;
+  let commitConfirmations = 0;
   dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [relinkTarget] });
+  dialog.showMessageBox = async (_window, options) => {
+    assert.equal(options.title, 'Lokalen Git-Commit bestätigen');
+    assert.equal(options.defaultId, options.cancelId);
+    assert.match(options.detail, /feature\/demo.*[\s\S]*notiz\.txt.*[\s\S]*nichts gepusht/);
+    assert.match(options.detail, /Eigene lokale Nachricht/);
+    commitConfirmations++;
+    beforeCommitAnswer?.();
+    return { response: commitAnswer };
+  };
   require('../main.cjs');
   await until('Desktop window did not appear', () => BrowserWindow.getAllWindows().some(win => win.webContents.getURL().endsWith('/index.html') && !win.webContents.isLoading()));
   const window = BrowserWindow.getAllWindows()[0];
@@ -139,6 +153,36 @@ async function verify() {
   await until('Changed stage not detected', () => run("return document.querySelector('.git-commit-preview [role=status]').textContent.includes('Git-Stand geändert');"));
   assert.deepEqual(await run("return [document.querySelector('.git-commit-message textarea').value, Boolean(document.querySelector('.git-commit-files pre'))];"), ['Eigene lokale Nachricht', false]);
   assert.deepEqual(fs.readFileSync(targetIndex), changedIndex);
+  const localCommit = () => run("document.querySelector('.git-commit-preview .primary').click();");
+  const refreshPreview = async () => {
+    await run("[...document.querySelectorAll('.git-commit-preview button')].find(button => button.textContent === 'Vorschau neu laden').click();");
+    await until('Commit action was not enabled after the new preview', () => run("return !document.querySelector('.git-commit-preview .primary').disabled;"));
+  };
+  const commitStatus = phrase => until(`Local Git commit status missing: ${phrase}`, () => run(`return document.querySelector('.git-commit-preview [role=status]').textContent.includes(${JSON.stringify(phrase)});`));
+  await refreshPreview();
+  await localCommit();
+  await commitStatus('Commit abgebrochen');
+  assert.equal(commitConfirmations, 1);
+  assert.equal(git('rev-parse', 'HEAD').toString('utf8').trim(), originalHead);
+  assert.deepEqual(fs.readFileSync(targetIndex), changedIndex);
+
+  commitAnswer = 0;
+  beforeCommitAnswer = () => {
+    fs.writeFileSync(tracked, 'Während der Bestätigung neu vorgemerkt\n');
+    git('add', '--', 'notiz.txt');
+  };
+  await localCommit();
+  await commitStatus('Git-Stand geändert');
+  assert.equal(git('rev-parse', 'HEAD').toString('utf8').trim(), originalHead);
+  const finalIndex = fs.readFileSync(targetIndex);
+  beforeCommitAnswer = undefined;
+  await refreshPreview();
+  await localCommit();
+  await commitStatus('Nicht gepusht');
+  assert.equal(commitConfirmations, 3);
+  assert.equal(git('show', 'HEAD:notiz.txt').toString('utf8'), 'Während der Bestätigung neu vorgemerkt\n');
+  assert.equal(git('show', '-s', '--format=%B', 'HEAD').toString('utf8').trim(), 'Eigene lokale Nachricht');
+  assert.deepEqual(fs.readFileSync(targetIndex), finalIndex);
   app.emit('second-instance', {}, [`--project=${general}`]);
   await until('Git panel survived a change to the folderless workspace', () => run("return $('title').textContent === 'Allgemein' && $('workspace').hidden && $('git-branch').hidden && !$('new').disabled;"));
   assert.deepEqual(await run("return window.pi['git-status']();"), { status: 'unavailable' });
@@ -188,7 +232,7 @@ async function verify() {
   await until('Favorite was lost after relinking back', () => run("return [...document.querySelectorAll('article.assistant')].find(node => node.textContent.includes('Original chat body'))?.querySelector('.answer-favorite')?.textContent === '★';"));
   await run(`menu([...document.querySelectorAll('.project-open-button')].find(button => button.title === ${JSON.stringify(from)}), 'Git-Änderungen');`);
   await until('Git panel did not explain a project without Git', () => run("return $('workspace-content').textContent.includes('liegt nicht in einem Git-Repository');"));
-  console.log('Project relink, Git changes, chat organization and favorites passed through real IPC and managed Pi');
+  console.log('Project relink, Git preview/confirmed local commit, chat organization and favorites passed through real IPC and managed Pi');
   app.quit();
 }
 verify().catch(error => { console.error(error); app.exit(1); });

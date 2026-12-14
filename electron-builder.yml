@@ -43,6 +43,7 @@ files:
   - main/pdf-text.cjs
   - main/pdf-text-worker.cjs
   - main/git-changes.cjs
+  - main/git-project-commit.cjs
   - main/project-relocation.cjs
   - main/project-cwd.cjs
   - preload.cjs

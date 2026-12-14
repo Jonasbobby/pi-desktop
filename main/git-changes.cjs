@@ -44,10 +44,15 @@ async function findGit(project) {
   }
   throw viewError('missing-git');
 }
-function git(executable, args, { signal, env, maxBuffer = 64 * 1024, encoding = 'utf8' }) {
-  return exec(executable, ['--no-pager', '--no-optional-locks', '--no-lazy-fetch', '--literal-pathspecs', ...args], {
+function git(executable, args, { signal, env, maxBuffer = 64 * 1024, encoding = 'utf8', input }) {
+  const work = exec(executable, ['--no-pager', '--no-optional-locks', '--no-lazy-fetch', '--literal-pathspecs', ...args], {
     cwd: path.dirname(executable), env, signal, maxBuffer, encoding, timeout: GIT_TIMEOUT, windowsHide: true,
-  }).then(value => value.stdout);
+  });
+  if (input !== undefined && work.child?.stdin) {
+    work.child.stdin.on('error', () => {}); // The child result is authoritative if it closes input early.
+    work.child.stdin.end(input);
+  }
+  return work.then(value => value.stdout);
 }
 async function metadata(directory, env, signal) {
   const project = await fs.realpath(directory);
@@ -72,10 +77,11 @@ async function metadata(directory, env, signal) {
   delete configEnv.GIT_CONFIG_GLOBAL;
   delete configEnv.GIT_CONFIG_NOSYSTEM;
   const optional = error => { if (error.code !== 1) throw error; return ''; };
-  const configQuery = (...opts) => git(executable, [...args, 'config', '--includes', '--null', ...opts], { env: configEnv, signal }).catch(optional);
+  const source = (opts, options = {}) => git(executable, [...args, ...opts], { env: { ...configEnv, ...options.env }, signal, input: options.input });
+  const configQuery = (...opts) => source(['config', '--includes', '--null', ...opts]).catch(optional);
   const readHead = async () => {
     const [branch, commit] = await Promise.all([
-      query('symbolic-ref', '--quiet', 'HEAD').catch(optional),
+      query('symbolic-ref', '--quiet', '--no-recurse', 'HEAD').catch(optional),
       query('rev-parse', '--verify', '--quiet', 'HEAD^{commit}').catch(optional),
     ]);
     const ref = branch.trim(), oid = commit.trim();
@@ -88,7 +94,8 @@ async function metadata(directory, env, signal) {
   ]);
   const configuredIgnore = ignoreFile.replace(/\0$/, '');
   const globalIgnore = ignoreFile ? configuredIgnore && path.resolve(root, configuredIgnore) : path.join(xdg, 'git', 'ignore');
-  return { root, project, gitDir, common, ref, branch: ref.replace(/^refs\/heads\//, ''), oid, format: lines[3], config, globalIgnore, executable, readHead };
+  return { root, project, gitDir, common, ref, branch: ref.replace(/^refs\/heads\//, ''), oid, format: lines[3], config, globalIgnore,
+    executable, readHead, source, configQuery, isSymbolic: refName => query('symbolic-ref', '--quiet', '--no-recurse', refName).catch(optional) };
 }
 
 async function copyMetadata(source, target, limit) {
@@ -98,11 +105,29 @@ async function copyMetadata(source, target, limit) {
   if (!stat.isFile() || stat.size > limit) throw viewError('unsupported');
   await fs.copyFile(source, target);
 }
-async function withReadView(directory, signal, read) {
+async function lockOriginalIndex(meta) {
+  const filename = path.join(meta.gitDir, 'index.lock');
+  let handle;
+  try { handle = await fs.open(filename, 'wx', 0o600); }
+  catch (error) { if (error.code === 'EEXIST') throw viewError('operation'); throw error; }
+  const owned = await handle.stat({ bigint: true }).catch(() => null);
+  return async () => {
+    await handle.close().catch(() => {});
+    try {
+      const current = await fs.lstat(filename, { bigint: true });
+      if (!owned || current.dev !== owned.dev || current.ino !== owned.ino || !current.isFile()) return false;
+      await fs.unlink(filename);
+      return true;
+    } catch (error) { return error.code === 'ENOENT'; }
+  };
+}
+async function withReadView(directory, signal, read, { lockIndex = false } = {}) {
   signal?.throwIfAborted();
   const scratch = await fs.mkdtemp(path.join(os.tmpdir(), 'pi-desktop-git-'));
+  let release, result;
   try {
     const env = gitEnvironment(scratch), meta = await metadata(directory, env, signal);
+    if (lockIndex) release = await lockOriginalIndex(meta);
     const objects = await fs.realpath(path.join(meta.common, 'objects'));
     // Avoid borrowing an object store that redirects to further repositories.
     if (!within(meta.common, objects)) throw viewError('unsupported');
@@ -129,13 +154,18 @@ async function withReadView(directory, signal, read) {
       resolvedIgnore && copyMetadata(resolvedIgnore, globalIgnore, 1024 * 1024),
     ]);
     const viewEnv = { ...env, GIT_OBJECT_DIRECTORY: objects };
-    const run = (args, maxBuffer, encoding) => git(meta.executable, [
+    const run = (args, maxBuffer, encoding, options = {}) => git(meta.executable, [
       '--git-dir', scratch, '--work-tree', meta.root, '-C', meta.root,
       '-c', 'core.fsmonitor=false', '-c', 'diff.autoRefreshIndex=false', '-c', `core.excludesFile=${globalIgnore}`, ...args,
-    ], { signal, env: viewEnv, maxBuffer, encoding });
+    ], { signal, env: { ...viewEnv, ...options.env }, maxBuffer, encoding, input: options.input });
     const scope = path.relative(meta.root, meta.project).split(path.sep).join('/') || '.';
-    return await read(meta, run, scope);
+    const isolatedHooks = path.join(scratch, 'disabled-hooks');
+    const refUpdate = (args, identity) => git(meta.executable, ['-C', meta.root, '--git-dir', meta.gitDir, '--work-tree', meta.root,
+      '-c', `core.hooksPath=${isolatedHooks}`, ...args], { env: { ...env, ...identity } });
+    result = await read({ ...meta, indexLocked: Boolean(release), refUpdate }, run, scope);
+    return result;
   } finally {
+    if (release && !await release() && result) result.lockWarning = true;
     await fs.rm(scratch, { recursive: true, force: true, maxRetries: 3, retryDelay: 40 }).catch(() => {});
   }
 }
@@ -210,18 +240,20 @@ function stagedInventory(raw) {
     const separator = raw.indexOf(0, offset);
     const end = separator < 0 ? -1 : raw.indexOf(0, separator + 1);
     if (end < 0) throw viewError('unsupported');
-    const header = /^:([0-7]{6}) ([0-7]{6}) [a-f0-9]+ [a-f0-9]+ ([A-Z])$/.exec(raw.toString('ascii', offset, separator));
+    const header = /^:([0-7]{6}) ([0-7]{6}) ([a-f0-9]+) ([a-f0-9]+) ([A-Z])$/.exec(raw.toString('ascii', offset, separator));
     if (!header) throw viewError('unsupported');
-    if (header[3] === 'U') conflicts = true;
+    const [, from, to, oldOid, newOid, change] = header;
+    if (change === 'U') conflicts = true;
     count++;
-    try { files.set(utf8.decode(raw.subarray(separator + 1, end)), { from: header[1], to: header[2], change: header[3] }); }
+    try { files.set(utf8.decode(raw.subarray(separator + 1, end)), { from, to, oldOid, newOid, change }); }
     catch { /* Preserve these path bytes in the digest but don't offer a lossy name as a selection. */ }
     offset = end + 1;
   }
   return { files, count, conflicts };
 }
 async function verifyCommitBasis(meta) {
-  const markers = ['MERGE_HEAD', 'CHERRY_PICK_HEAD', 'REVERT_HEAD', 'REBASE_HEAD', 'rebase-apply', 'rebase-merge', 'sequencer', 'index.lock'];
+  const markers = ['MERGE_HEAD', 'CHERRY_PICK_HEAD', 'REVERT_HEAD', 'REBASE_HEAD', 'rebase-apply', 'rebase-merge', 'sequencer'];
+  if (!meta.indexLocked) markers.push('index.lock');
   const [head, ...operation] = await Promise.all([meta.readHead(), ...markers.map(async marker => {
     try { await fs.lstat(path.join(meta.gitDir, marker)); return true; }
     catch (error) { if (error.code === 'ENOENT') return false; throw error; }
@@ -234,13 +266,15 @@ function sensitiveFilename(file) {
   return /^(\.env(?:[._-].*)?|\.netrc|\.npmrc|\.pypirc|auth\.json|credentials(?:\.json)?|secrets\.(?:json|ya?ml)|id_(?:rsa|dsa|ecdsa|ed25519))$/.test(name) ||
     /\.(?:key|pem|pfx|p12|ppk|kdbx)$/.test(name);
 }
+function sensitiveText(text) {
+  return /-----BEGIN [A-Z ]*PRIVATE KEY-----|\b(?:github_pat_[A-Za-z0-9_]{20,}|gh[pousr]_[A-Za-z0-9]{30,}|sk-(?:proj-|ant-)?[A-Za-z0-9_-]{20,}|(?:AKIA|ASIA)[A-Z0-9]{16})\b|\b(?:api[_-]?key|client[_-]?secret|access[_-]?token|password)\b["']?\s*[:=]\s*["'][^"'\r\n]{8,}["']/i.test(text);
+}
 function sensitivePatch(text) {
-  const risky = /-----BEGIN [A-Z ]*PRIVATE KEY-----|\b(?:github_pat_[A-Za-z0-9_]{20,}|gh[pousr]_[A-Za-z0-9]{30,}|sk-(?:proj-|ant-)?[A-Za-z0-9_-]{20,}|(?:AKIA|ASIA)[A-Z0-9]{16})\b|\b(?:api[_-]?key|client[_-]?secret|access[_-]?token|password)\b["']?\s*[:=]\s*["'][^"'\r\n]{8,}["']/i;
   let inHunk = false;
   for (const line of text.split('\n')) {
     if (line.startsWith('diff --git ')) inHunk = false;
     if (line.startsWith('@@ ')) inHunk = true;
-    if (inHunk && /^[ +\-]/.test(line) && risky.test(line.slice(1))) return true;
+    if (inHunk && /^[ +\-]/.test(line) && sensitiveText(line.slice(1))) return true;
   }
   return false;
 }
@@ -267,42 +301,68 @@ async function previewEntry(run, file, staged, budget) {
   }
 }
 
+const validRevision = value => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
+function validSelection(selection) {
+  return Array.isArray(selection) && selection.length > 0 && selection.length <= MAX_PREVIEW_FILES &&
+    selection.every(file => typeof file === 'string' && file.length <= 4096) && new Set(selection).size === selection.length;
+}
+async function snapshotStaging(meta, run, selection) {
+  if (selection.some(file => !insideProject(meta.root, meta.project, file))) throw viewError('invalid-selection');
+  await verifyCommitBasis(meta);
+  // Hash the full raw inventory without publishing paths or patches outside the active project.
+  const raw = await run(['diff', '--cached', '--raw', '-z', '--no-abbrev', '--no-renames', '--no-ext-diff', '--no-textconv', '--ita-invisible-in-index', '--ignore-submodules=none', '--'], 2 * 1024 * 1024, 'buffer');
+  const staged = stagedInventory(raw);
+  if (staged.conflicts) throw viewError('operation');
+  const revision = createHash('sha256').update(JSON.stringify([meta.gitDir, meta.project, meta.ref, meta.oid, [...selection].sort()])).update('\0').update(raw).digest('hex');
+  return { raw, staged, revision };
+}
+async function reviewSelection(meta, run, selection, { raw, staged }) {
+  if (!selection.every(file => staged.files.has(file))) throw viewError('changed');
+  const entries = [];
+  let budget = MAX_PREVIEW_BYTES;
+  for (const file of selection) {
+    const parts = staged.files.get(file);
+    const overlaps = raw.includes(Buffer.from(`\0${file}/`));
+    const { bytes = 0, ...preview } = overlaps ? { warning: 'unsupported' } : await previewEntry(run, file, parts, budget);
+    budget -= bytes;
+    const label = path.relative(meta.project, path.join(meta.root, ...file.split('/'))).split(path.sep).join('/');
+    entries.push({ label, change: parts.change, ...preview });
+  }
+  await verifyCommitBasis(meta);
+  return entries;
+}
 async function readGitCommitPreview(directory, selection, previousRevision, signal) {
-  if (!Array.isArray(selection) || !selection.length || selection.length > MAX_PREVIEW_FILES ||
-      selection.some(file => typeof file !== 'string' || file.length > 4096) || new Set(selection).size !== selection.length ||
-      (previousRevision !== undefined && (typeof previousRevision !== 'string' || !/^[a-f0-9]{64}$/.test(previousRevision)))) return { status: 'invalid-selection' };
+  if (!validSelection(selection) || (previousRevision !== undefined && !validRevision(previousRevision))) return { status: 'invalid-selection' };
   const readSignal = signal ? AbortSignal.any([signal, AbortSignal.timeout(15000)]) : AbortSignal.timeout(15000);
   try {
     return await withReadView(directory, readSignal, async (meta, run) => {
-      if (selection.some(file => !insideProject(meta.root, meta.project, file))) return { status: 'invalid-selection' };
-      await verifyCommitBasis(meta);
-      // Hash the full raw inventory without publishing paths or patches outside the active project.
-      const raw = await run(['diff', '--cached', '--raw', '-z', '--no-abbrev', '--no-renames', '--no-ext-diff', '--no-textconv', '--ita-invisible-in-index', '--ignore-submodules=none', '--'], 2 * 1024 * 1024, 'buffer');
-      const staged = stagedInventory(raw);
-      if (staged.conflicts) return { status: 'operation' };
-      const revision = createHash('sha256').update(JSON.stringify([meta.gitDir, meta.project, meta.ref, meta.oid, [...selection].sort()])).update('\0').update(raw).digest('hex');
+      const snapshot = await snapshotStaging(meta, run, selection);
       if (previousRevision !== undefined) {
         await verifyCommitBasis(meta);
-        return { status: revision === previousRevision ? 'unchanged' : 'changed' };
+        return { status: snapshot.revision === previousRevision ? 'unchanged' : 'changed' };
       }
-      if (!selection.every(file => staged.files.has(file))) return { status: 'changed' };
-      const entries = [];
-      let budget = MAX_PREVIEW_BYTES;
-      for (const file of selection) {
-        const parts = staged.files.get(file);
-        const overlaps = raw.includes(Buffer.from(`\0${file}/`));
-        const { bytes = 0, ...preview } = overlaps ? { warning: 'unsupported' } : await previewEntry(run, file, parts, budget);
-        budget -= bytes;
-        const label = path.relative(meta.project, path.join(meta.root, ...file.split('/'))).split(path.sep).join('/');
-        entries.push({ label, change: parts.change, ...preview });
-      }
-      await verifyCommitBasis(meta);
+      const entries = await reviewSelection(meta, run, selection, snapshot);
       const name = selection[0].split('/').at(-1).replace(/[\p{Cc}\u2028\u2029]/gu, ' ').slice(0, 60);
       const verb = { A: 'Ergänze', D: 'Entferne' }[entries[0].change] || 'Aktualisiere';
       const suggestion = entries.length === 1 ? `${verb} ${name}` : `Aktualisiere ${entries.length} Dateien`;
-      return { status: 'ready', revision, entries, suggestion, excluded: staged.count - entries.length };
+      return { status: 'ready', revision: snapshot.revision, entries, suggestion, excluded: snapshot.staged.count - entries.length };
     });
   } catch (error) { return resultError(error); }
 }
 
-module.exports = { readGitStatus, readGitDiff, readGitCommitPreview };
+async function withVerifiedSelection(directory, selection, revision, { lockIndex = false, signal } = {}, perform) {
+  if (!validSelection(selection) || !validRevision(revision)) return { status: 'invalid-selection' };
+  try {
+    return await withReadView(directory, signal, async (meta, run) => {
+      const snapshot = await snapshotStaging(meta, run, selection);
+      if (snapshot.revision !== revision) return { status: 'changed' };
+      const entries = await reviewSelection(meta, run, selection, snapshot);
+      if (entries.some(entry => entry.warning)) return { status: 'blocked' };
+      return perform(meta, run, {
+        entries, expected: selection.map(file => ({ file, ...snapshot.staged.files.get(file) })),
+        excluded: snapshot.staged.count - entries.length,
+      });
+    }, { lockIndex });
+  } catch (error) { return resultError(error); }
+}
+module.exports = { readGitStatus, readGitDiff, readGitCommitPreview, withVerifiedSelection, verifyCommitBasis, stagedInventory, sensitiveText };
