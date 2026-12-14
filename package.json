@@ -2,14 +2,14 @@
   "name": "pi-desktop",
   "productName": "Pi Desktop",
   "description": "A Windows desktop interface for a managed Pi installation.",
-  "version": "1.43.0",
+  "version": "1.44.0",
   "private": true,
   "license": "PolyForm-Noncommercial-1.0.0",
   "main": "main.cjs",
   "scripts": {
     "start": "electron .",
     "setup": "node setup.cjs",
-    "test": "node --test rpc.test.cjs artifact-chart.test.cjs pi-update.test.cjs tests/runtime-updates.test.cjs tests/project-relocation.test.cjs tests/agent-templates.test.cjs tests/chat-organization.test.cjs tests/chat-fulltext.test.cjs tests/chat-entry-target.test.cjs tests/answer-actions.test.cjs tests/message-favorites.test.cjs",
+    "test": "node --test rpc.test.cjs artifact-chart.test.cjs pi-update.test.cjs tests/runtime-updates.test.cjs tests/project-relocation.test.cjs tests/agent-templates.test.cjs tests/chat-organization.test.cjs tests/chat-fulltext.test.cjs tests/chat-entry-target.test.cjs tests/answer-actions.test.cjs tests/message-favorites.test.cjs tests/pdf-text.test.cjs",
     "test:responsive": "electron tests/responsive.smoke.cjs",
     "test:drafts": "node tests/drafts.smoke.cjs",
     "test:chat-position": "node tests/chat-position.smoke.cjs",
@@ -28,7 +28,8 @@
     "@fontsource-variable/manrope": "5.3.2",
     "@highlightjs/cdn-assets": "11.12.0",
     "dompurify": "3.5.1",
-    "marked": "18.4.1"
+    "marked": "18.4.1",
+    "unpdf": "3.1.0"
   },
   "devDependencies": {
     "electron": "45.7.0",

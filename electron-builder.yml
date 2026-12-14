@@ -27,6 +27,8 @@ asarUnpack:
   - chat-fulltext.cjs
   - chat-entry-target.cjs
   - main/project-cwd.cjs
+  - main/pdf-text-worker.cjs
+  - node_modules/unpdf/**
 npmRebuild: false
 directories:
   output: dist
@@ -38,6 +40,8 @@ files:
   - main/project-identity.cjs
   - main/chat-organization.cjs
   - main/message-favorites.cjs
+  - main/pdf-text.cjs
+  - main/pdf-text-worker.cjs
   - main/project-relocation.cjs
   - main/project-cwd.cjs
   - preload.cjs

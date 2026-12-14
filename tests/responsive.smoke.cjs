@@ -402,12 +402,12 @@ app.whenReady().then(async () => {
     $('scroll').scrollTop = 90;
     const before = $('scroll').scrollTop;
     const files = new DataTransfer();
-    files.items.add(new File(['fixture'], 'not-supported.pdf', { type: 'application/pdf' }));
+    files.items.add(new File(['fixture'], 'not-supported.docx', { type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' }));
     document.querySelector('main').dispatchEvent(new DragEvent('drop', { dataTransfer: files, bubbles: true, cancelable: true }));
     const alert = $('attachment-error'), rect = alert.getBoundingClientRect();
     return [alert.closest('form').id, alert.textContent, rect.top >= 0 && rect.bottom <= innerHeight,
       $('scroll').scrollTop === before, !$('chat').querySelector('.notice.error')];
-  `), ['compose', 'Datei wird nicht unterstützt: not-supported.pdf. Erlaubt sind Bilder sowie Textdateien (.txt, .md, .json, .csv, .log und Code).', true, true, true],
+  `), ['compose', 'Datei wird nicht unterstützt: not-supported.docx. Erlaubt sind Bilder, PDFs und Textdateien (.txt, .md, .json, .csv, .log und Code).', true, true, true],
   'invalid attachment is explained at the composer even when the reader has scrolled up');
   assert.deepEqual(await inPage(`
     return (async () => {

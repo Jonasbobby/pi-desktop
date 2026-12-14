@@ -18,6 +18,7 @@ const { builtins, commandList, parseCommand, modelInfo, findModel } = require('.
 const { contextFiles, readContext, saveContext, projectContextDraft, createProjectContext, createGlobalContext } = require(path.join(extensionDir, 'context-files.cjs'));
 const { promptImages } = require('./images.cjs');
 const { promptTextSections } = require('./prompt-attachments.cjs');
+const { createPdfReader } = require('./main/pdf-text.cjs');
 const { providerRuntime, providerList, AuthFlow } = require('./provider-auth.cjs');
 const { chatManager, normalizedChatName } = require('./chat-sessions.cjs');
 const { createChatIndex } = require('./chat-index.cjs');
@@ -30,6 +31,7 @@ const bridge = path.join(extensionDir, 'desktop-bridge.ts');
 const cwdGuard = path.join(unpackedApp, 'main', 'project-cwd.cjs');
 const chatIndex = createChatIndex(path.join(unpackedApp, 'chat-index.cjs'));
 const chatSearch = createChatSearch(path.join(unpackedApp, 'chat-search-worker.cjs'));
+const pdfReader = createPdfReader(path.join(unpackedApp, 'main', 'pdf-text-worker.cjs'));
 const internal = name => name?.startsWith('desktop-internal-');
 
 const appId = 'Pi.Desktop.Local';
@@ -1054,6 +1056,8 @@ function handlers() {
     catch (error) { throw new Error(`Projektliste konnte nicht gespeichert werden: ${error.message}`); }
     return projects.filter(item => item !== generalProject);
   });
+  handle('pdf-text', data => pdfReader.extract(data));
+  handle('pdf-text-cancel', () => pdfReader.close());
   handle('prompt', async (message, queueMode, attachments, textSections) => {
     if (!backend || changing || promptPending || stopping || quitting || (!queueMode && (busy || questions.size))) throw new Error('Pi ist noch nicht bereit.');
     checkActiveProject();
@@ -1336,7 +1340,7 @@ if (isSetup) {
   });
   app.on('window-all-closed', () => app.quit());
   app.once('will-quit', event => {
-    const closing = [chatIndex.close(), chatSearch.close()].filter(Boolean);
+    const closing = [chatIndex.close(), chatSearch.close(), pdfReader.close()].filter(Boolean);
     if (!closing.length) return;
     event.preventDefault();
     void Promise.allSettled(closing).then(() => app.quit());

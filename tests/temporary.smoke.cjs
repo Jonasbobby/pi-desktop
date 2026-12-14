@@ -4,6 +4,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
+const { pdf } = require('./pdf-fixture.cjs');
 
 const normalText = 'SYNTHETIC-NORMAL-TURN';
 const tempText = 'SYNTHETIC-TEMP-TURN';
@@ -66,6 +67,8 @@ if (!process.versions.electron) {
           assert.ok(raw.includes('Hallo Datei'), 'attached file text reaches the model');
           assert.ok(raw.includes('Datei: Eingefügter Text.txt') && raw.includes('  TEMP-ZWISCHENABLAGE'), 'the selected clipboard attachment reaches the model');
           assert.ok(raw.includes('Weblink: https://example.com/seite?x=1'), 'attached weblink reaches the model');
+          assert.ok(raw.includes('Datei: Arbeitsblatt.pdf\\n\\n--- Seite 1 ---\\nPDF-Beispiel für Seite eins\\n\\n--- Seite 2 ---\\nPDF-Beispiel für Seite zwei'), 'the model receives PDF text with original page numbers');
+          assert.ok(!raw.includes('%PDF-') && !raw.includes('JVBERi'), 'no PDF bytes reach the model');
           input = 'Bitte Datei prüfen';
         } else input = raw.includes(tempText) ? tempText : normalText;
         assert.ok(raw.includes(input));
@@ -171,7 +174,22 @@ if (!process.versions.electron) {
         $('draft').dispatchEvent(new ClipboardEvent('paste', { clipboardData, bubbles: true, cancelable: true }));
         $('paste-text-attach').click();
       }`);
-      assert.deepEqual(await run("return [$('chat-search').hidden, $('attachments').childElementCount];"), [true, 3]);
+      const dropPdf = (source, name) => run(`
+        const files = new DataTransfer();
+        const bytes = Uint8Array.from(atob('${source.toString('base64')}'), ch => ch.charCodeAt(0));
+        files.items.add(new File([bytes], '${name}', { type: 'application/pdf' }));
+        document.querySelector('main').dispatchEvent(new DragEvent('drop', { dataTransfer: files, bubbles: true, cancelable: true }));
+        return [$('attachment-status').hidden, $('draft').disabled, $('send').disabled];
+      `);
+      await dropPdf(Buffer.from('Kein PDF'), 'Kaputt.pdf');
+      await until('Invalid PDF was not rejected', () => run("return $('attachment-error').textContent.includes('PDF konnte nicht gelesen') && $('attachment-status').hidden;"));
+      await dropPdf(pdf([null]), 'Scan.pdf');
+      await until('Scan without text was not rejected', () => run("return $('attachment-error').textContent.includes('Kein auslesbarer Text') && $('attachment-status').hidden;"));
+      assert.deepEqual(await run("return [$('draft').value, $('attachments').childElementCount, $('chat-search').hidden];"), [tempDraft, 3, true]);
+      assert.deepEqual(await dropPdf(pdf([['PDF-Beispiel für Seite eins'], ['PDF-Beispiel für Seite zwei']]), 'Arbeitsblatt.pdf'), [false, false, true],
+        'the loading indicator is shown and the composer stays editable while sending is blocked');
+      await until('PDF text attachment did not appear', () => run("return $('attachments').textContent.includes('PDF-TextArbeitsblatt.pdf') && $('attachment-status').hidden;"));
+      assert.equal(await run("return $('attachments').childElementCount;"), 4);
       await run("input('Bitte Datei prüfen'); $('send').click();");
       await until('Attachment reply did not arrive', () => run("return $('chat').textContent.includes('Fixture reply Bitte Datei prüfen') && !$('new').disabled;"));
       assert.equal(requests, 5);
@@ -189,7 +207,7 @@ if (!process.versions.electron) {
     const journals = journalContents();
     assert.equal(journals.length, 1);
     assert.match(journals[0], new RegExp(normalText));
-    assert.ok(!journals[0].includes(tempText) && !journals[0].includes(tempDraft) && !journals[0].includes('Hallo Datei') && !journals[0].includes('TEMP-ZWISCHENABLAGE'));
+    assert.ok(!journals[0].includes(tempText) && !journals[0].includes(tempDraft) && !journals[0].includes('Hallo Datei') && !journals[0].includes('TEMP-ZWISCHENABLAGE') && !journals[0].includes('PDF-Beispiel'));
     const storage = await run('return Object.entries(localStorage);');
     assert.ok(!JSON.stringify(storage).includes(tempDraft));
     assert.ok(!storage.some(([key]) => (key.startsWith('pi-desktop-draft:') || key.startsWith('pi-desktop-chat-position:')) && key.includes('pi-desktop:temporary')));

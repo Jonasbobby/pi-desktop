@@ -663,6 +663,7 @@ function sync() {
   thinkingPicker.disable(!ready || unavailable || !currentModel || (activeThinking?.levels.length ?? 0) <= 1);
   draft.readOnly = sending;
   $('attach').disabled = !canReadAttachments() || attachments.length >= 4;
+  $('attachment-status').hidden = !attachmentLoad?.pdf;
   for (const button of $('attachments').querySelectorAll('button')) button.disabled = sending;
   const canSend = currentModel || (!busy && !attachments.length && isLocalCommand(promptCommand(draft.value)));
   sendButton.disabled = !ready || !activeChat || !canSend || locked || sending || stopping || Boolean(attachmentLoad) || (!draft.value.trim() && !attachments.length);
@@ -1209,6 +1210,7 @@ function selectChatDraft(state, resetTemporary = false) {
   saveDraft();
   const previous = draftScope, saved = composerDrafts.read(next);
   draftScope = next;
+  cancelPdfAttachment();
   attachmentLoad = undefined;
   setAttachmentError();
   if (previous.temporary || next.temporary) {
@@ -1437,6 +1439,7 @@ function collapseActivity() {
 }
 function resetChat() {
   closeTextPaste();
+  cancelPdfAttachment();
   answerOrdinal = 0;
   favoriteOrdinals = new Set();
   closeAnswerDetails();
@@ -2932,7 +2935,7 @@ function renderAttachments() {
     remove.type = 'button';
     remove.setAttribute('aria-label', `${attachment.name} entfernen`);
     remove.onclick = () => { attachments.splice(index, 1); setAttachmentError(); renderAttachments(); sync(); };
-    const preview = attachment.kind === 'file' ? attachmentChip('Datei', attachment.name)
+    const preview = attachment.kind === 'file' ? attachmentChip(attachment.format === 'pdf' ? 'PDF-Text' : 'Datei', attachment.name)
       : attachment.kind === 'link' ? attachmentChip('Weblink', attachment.name)
       : imagePreview(attachment);
     if (preview) item.append(preview);
@@ -2945,6 +2948,13 @@ function renderAttachments() {
 const textFileExtensions = new Set(['txt', 'md', 'markdown', 'json', 'csv', 'log', 'js', 'mjs', 'cjs', 'ts', 'tsx', 'jsx', 'py', 'rb', 'java', 'c', 'h', 'cpp', 'hpp', 'cs', 'go', 'rs', 'php', 'html', 'htm', 'css', 'xml', 'yml', 'yaml', 'toml', 'ini', 'sql', 'sh', 'ps1']);
 const maxTextAttachmentBytes = 128 * 1024;
 const maxTotalTextAttachmentBytes = 384 * 1024;
+const maxPdfBytes = 10 * 1024 * 1024;
+function cancelPdfAttachment() {
+  if (!attachmentLoad?.pdf) return;
+  attachmentLoad = undefined;
+  $('attachment-status').hidden = true;
+  void api['pdf-text-cancel']().catch(() => {});
+}
 function supportedTextFile(file) {
   const extension = file.name.toLowerCase().split('.').at(-1);
   return textFileExtensions.has(extension) || file.type.startsWith('text/');
@@ -2970,13 +2980,30 @@ async function addAttachments(files) {
           reader.readAsDataURL(file);
         });
         if (sameDraft()) attachments.push({ kind: 'image', name: file.name || 'Screenshot', mimeType: file.type, data });
+      } else if (file.type === 'application/pdf' || /\.pdf$/i.test(file.name)) {
+        if (!file.size || file.size > maxPdfBytes) { error ??= 'Wähle ein PDF bis 10 MiB.'; continue; }
+        load.pdf = true;
+        sync();
+        try {
+          const bytes = await file.arrayBuffer();
+          if (!sameDraft()) break;
+          const result = await api['pdf-text'](bytes);
+          if (!sameDraft()) break;
+          if (result.error) { error ??= result.error; continue; }
+          if (textAttachmentBytes(result.text) + attachedTextBytes() > maxTotalTextAttachmentBytes) {
+            error ??= 'Textanhänge dürfen zusammen maximal 384 KiB groß sein.';
+            continue;
+          }
+          attachments.push({ kind: 'file', format: 'pdf', name: file.name || 'Dokument.pdf', text: result.text });
+        } catch { error ??= 'Das PDF konnte nicht gelesen werden.'; }
+        finally { load.pdf = false; if (sameDraft()) sync(); }
       } else if (supportedTextFile(file)) {
         if (!file.size) { error ??= `${file.name} ist leer.`; continue; }
         if (file.size > maxTextAttachmentBytes) { error ??= `${file.name} ist größer als 128 KiB.`; continue; }
         const text = await file.text();
         if (sameDraft()) attachments.push({ kind: 'file', name: file.name || 'Datei', text });
       } else {
-        error ??= `Datei wird nicht unterstützt: ${file.name}. Erlaubt sind Bilder sowie Textdateien (.txt, .md, .json, .csv, .log und Code).`;
+        error ??= `Datei wird nicht unterstützt: ${file.name}. Erlaubt sind Bilder, PDFs und Textdateien (.txt, .md, .json, .csv, .log und Code).`;
       }
     }
   } catch { error ??= 'Die Datei konnte nicht gelesen werden.'; }
@@ -3035,6 +3062,8 @@ for (const input of [$('image-files'), $('text-files')]) {
 const textPasteDialog = $('paste-text');
 const longPasteLength = 4000;
 const textAttachmentEncoder = new TextEncoder();
+const textAttachmentBytes = text => textAttachmentEncoder.encode(text).length;
+const attachedTextBytes = () => attachments.reduce((sum, item) => item.kind === 'file' ? sum + textAttachmentBytes(item.text) : sum, 0);
 let pendingTextPaste;
 function closeTextPaste() {
   pendingTextPaste = undefined;
@@ -3043,12 +3072,10 @@ function closeTextPaste() {
 function pastedAttachmentError(text) {
   if (!canReadAttachments()) return 'Anhänge sind gerade nicht verfügbar.';
   if (attachments.length >= 4) return 'Pro Nachricht passen bis zu vier Anhänge.';
-  const bytes = text.length <= maxTextAttachmentBytes ? textAttachmentEncoder.encode(text).length : text.length;
+  const bytes = text.length <= maxTextAttachmentBytes ? textAttachmentBytes(text) : text.length;
   if (bytes > maxTextAttachmentBytes) return 'Ein Textanhang darf maximal 128 KiB groß sein.';
   if (!text.trim()) return 'Ein Textanhang darf nicht leer sein.';
-  const attachedBytes = attachments.reduce((sum, item) => item.kind === 'file'
-    ? sum + textAttachmentEncoder.encode(item.text).length : sum, 0);
-  return bytes + attachedBytes > maxTotalTextAttachmentBytes ? 'Textdateien dürfen zusammen maximal 384 KiB groß sein.' : '';
+  return bytes + attachedTextBytes() > maxTotalTextAttachmentBytes ? 'Textdateien dürfen zusammen maximal 384 KiB groß sein.' : '';
 }
 function finishTextPaste(asAttachment) {
   const paste = pendingTextPaste;

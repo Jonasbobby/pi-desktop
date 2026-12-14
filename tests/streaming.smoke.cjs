@@ -168,7 +168,7 @@ app.whenReady().then(async () => {
   await until("return $('attachments').textContent.includes('example.com');", 'weblink chip did not appear');
   await run(`{
     const files = new DataTransfer();
-    files.items.add(new File(['x'], 'doc.pdf', { type: 'application/pdf' }));
+    files.items.add(new File(['x'], 'doc.docx', { type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' }));
     $('text-files').files = files.files;
     $('text-files').dispatchEvent(new Event('change'));
   }`);

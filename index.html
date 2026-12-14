@@ -162,10 +162,11 @@
         <span class="composer-marker" aria-hidden="true">&gt;</span>
         <textarea id="draft" aria-label="Nachricht" aria-keyshortcuts="Enter Control+Enter" aria-autocomplete="list" aria-controls="commands" placeholder="Nachricht an Pi …" rows="2" maxlength="200000"></textarea>
         <div id="attachments" class="attachments" aria-label="Anhänge" hidden></div>
+        <p id="attachment-status" class="usage-note" role="status" hidden>PDF-Text wird lokal gelesen …</p>
         <p id="attachment-error" class="attachment-error" role="alert"></p>
         <p id="draft-warning" class="attachment-error" role="status"></p>
         <input id="image-files" type="file" accept="image/png,image/jpeg,image/webp" multiple hidden>
-        <input id="text-files" type="file" accept=".txt,.md,.markdown,.json,.csv,.log,.js,.mjs,.cjs,.ts,.tsx,.jsx,.py,.rb,.java,.c,.h,.cpp,.hpp,.cs,.go,.rs,.php,.html,.htm,.css,.xml,.yml,.yaml,.toml,.ini,.sql,.sh,.ps1" multiple hidden>
+        <input id="text-files" type="file" accept=".pdf,.txt,.md,.markdown,.json,.csv,.log,.js,.mjs,.cjs,.ts,.tsx,.jsx,.py,.rb,.java,.c,.h,.cpp,.hpp,.cs,.go,.rs,.php,.html,.htm,.css,.xml,.yml,.yaml,.toml,.ini,.sql,.sh,.ps1" multiple hidden>
         <div id="drop-hint" class="drop-hint" hidden>Anhang hier ablegen</div>
         <div class="compose-bottom"><button id="attach" type="button" class="secondary" aria-haspopup="menu" aria-controls="context-menu" aria-label="Anhang hinzufügen" aria-describedby="attachment-error" title="Anhang hinzufügen (auch mit Strg+V oder Ziehen)">+</button><div id="thinking" class="picker picker-up"></div><div id="model" class="picker picker-up"></div><button id="model-connect" class="secondary" type="button" aria-haspopup="dialog" hidden>Anbieter verbinden</button><button id="stop" type="button" class="secondary" aria-controls="stop-choice" aria-expanded="false" hidden>Stoppen</button><button id="send" class="primary" aria-controls="queue-choice" aria-expanded="false" disabled>Senden <span aria-hidden="true">↑</span></button></div>
       </form>
