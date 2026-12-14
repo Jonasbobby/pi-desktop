@@ -246,8 +246,9 @@
     </form>
   </dialog>
   <dialog id="usage-dialog" aria-labelledby="usage-title">
-    <h2 id="usage-title">Nutzung und Limits</h2>
+    <h2 id="usage-title" tabindex="-1" autofocus>Modell und Nutzung</h2>
     <p id="usage-status" class="path" role="status"></p>
+    <section aria-labelledby="usage-model-title"><h3 id="usage-model-title">Aktives Modell</h3><dl id="usage-model"></dl></section>
     <section aria-labelledby="usage-chat-title"><h3 id="usage-chat-title">Dieser Chat</h3><dl id="usage-chat"></dl></section>
     <section aria-labelledby="usage-limits-title"><h3 id="usage-limits-title">Anbieterlimits</h3><div id="usage-limits"></div></section>
     <div class="actions"><button id="usage-close" class="secondary" type="button">Schließen</button></div>

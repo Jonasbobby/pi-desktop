@@ -340,8 +340,8 @@ app.whenReady().then(async () => {
     picker.click();
     return [$('status').textContent, $('send').disabled, picker.textContent,
       Array.from($('model-options').querySelectorAll('.picker-detail'), node => node.textContent)];
-  `), ['Kein Modell ausgewählt', true, 'Modell auswählen', ['offline/test', 'alternative', 'offline/second-test']],
-  'unavailable selection and duplicate names have clear labels');
+  `), ['Kein Modell ausgewählt', true, 'Modell auswählen', ['offline/test', 'alternative', 'offline/second-test', 'third-provider']],
+  'every model row names its provider and duplicate names stay distinguishable');
   await inPage(`$('model-options').children[1].click();`);
   assert.deepEqual(await inPage(`
     return [$('status').textContent, $('send').disabled, $('draft').value,
@@ -445,6 +445,46 @@ app.whenReady().then(async () => {
   assert.ok(withQuota.controls && withQuota.model >= 60, 'quota labels leave room for the composer controls at 125% zoom');
   assert.equal(await inPage("return Array.from($('quota-used').children).every(period => period.scrollWidth <= period.clientWidth + 1);"), true,
     'both quota labels and values remain visible');
+  await inPage(`
+    const timestamp = Date.now();
+    testUsage.prepare({ model: { name: 'Testmodell', id: 'test', provider: 'offline', supportsImages: true,
+      contextWindow: 32000, maxOutput: 2048, prices: { input: 2.5, output: 4, cacheRead: 0 }, tieredPrices: true,
+      thinking: { level: 'low', levels: ['off', 'low', 'high'] } },
+      statistics: { tokens: { input: 100, output: 50, total: 150 }, cost: 0.001 },
+      limits: { timestamp, windows: [{ label: 'Kontingent 1', used: 12, minutes: 300, resetAfter: 60 }] } });
+    $('usage-open').focus(); $('usage-open').click();
+  `);
+  for (let attempt = 0; attempt < 100; attempt++) {
+    if (await inPage("return $('usage-status').textContent === 'Testmodell';")) break;
+    await new Promise(resolve => setTimeout(resolve, 25));
+    assert.ok(attempt < 99, 'model usage details did not load');
+  }
+  assert.deepEqual(await inPage(`
+    const model = $('usage-model').textContent, chat = $('usage-chat').textContent, limits = $('usage-limits').textContent;
+    const { top, bottom } = $('usage-dialog').getBoundingClientRect();
+    return [document.activeElement.id, top >= 0 && bottom <= innerHeight, model.includes('32.000 Tokens'),
+      model.includes('2.048 Tokens'), model.includes('Bilder als EingabeJa'), model.includes('Aus, Niedrig, Hoch'),
+      model.includes('Nicht von Pi gemeldet'), model.includes('Basisraten'), !model.includes('Cache lesen:'),
+      chat.includes('150') && chat.includes('kein Rechnungsbetrag'), limits.includes('12 % genutzt'), !model.includes('12 %')];
+  `), ['usage-title', true, true, true, true, true, true, true, true, true, true, true], 'model, chat costs and provider limits are separate at 125% zoom');
+  await inPage("$('usage-close').click(); testUsage.prepare({ model: { name: 'Veraltetes Modell', id: 'old', provider: 'offline' } }, true); $('usage-open').click();");
+  assert.equal(await inPage("testModelState(true); return $('usage-dialog').open;"), false, 'chat switch dismisses the usage dialog');
+  await inPage(`
+    testUsage.finish(); testUsage.prepare({ model: { name: 'Anderes Modell', id: 'test', provider: 'alternative', prices: {} } });
+    $('usage-open').click();
+  `);
+  for (let attempt = 0; attempt < 100; attempt++) {
+    if (await inPage("return $('usage-status').textContent === 'Anderes Modell';")) break;
+    await new Promise(resolve => setTimeout(resolve, 25));
+    assert.ok(attempt < 99, 'updated model usage details did not load');
+  }
+  assert.deepEqual(await inPage(`
+    const model = $('usage-model').textContent;
+    const details = [model.includes('Anbieteralternative'), model.includes('KontextfensterNicht verfügbar'),
+      model.includes('Bilder als EingabeNicht verfügbar'), !$('usage-limits').textContent.includes('12 %')];
+    $('usage-close').click();
+    return details;
+  `), [true, true, true, true], 'missing fields stay unknown and another provider’s quota is not carried over');
   assert.deepEqual(await inPage(`
     testModelState(true);
     $('settings-open').click(); $('models-open').click();

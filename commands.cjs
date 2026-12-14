@@ -49,10 +49,23 @@ function modelInfo(model) {
     ...(model.api === 'pi-virtual' && { virtual: true }),
   };
 }
+function modelUsageInfo(model, thinking) {
+  const info = modelInfo(model);
+  if (!info) return null;
+  const tokenLimit = value => Number.isSafeInteger(value) && value > 0 ? value : undefined;
+  // Some catalogs use zero for an unknown price. Only show known positive base rates.
+  const prices = Object.fromEntries(['input', 'output', 'cacheRead', 'cacheWrite']
+    .filter(key => Number.isFinite(model.cost?.[key]) && model.cost[key] > 0)
+    .map(key => [key, model.cost[key]]));
+  return {
+    ...info, contextWindow: tokenLimit(model.contextWindow), maxOutput: tokenLimit(model.maxTokens),
+    prices, tieredPrices: Boolean(model.cost?.tiers?.length), thinking,
+  };
+}
 function findModel(models, query) {
   const key = query.toLowerCase();
   const exact = models.filter(model => `${model.provider}/${model.id}`.toLowerCase() === key);
   return exact.length ? exact : models.filter(model => model.id.toLowerCase() === key);
 }
 
-module.exports = { builtins, commandList, parseCommand, modelInfo, findModel };
+module.exports = { builtins, commandList, parseCommand, modelInfo, modelUsageInfo, findModel };

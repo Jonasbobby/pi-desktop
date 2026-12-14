@@ -10,6 +10,7 @@ const state = {
 };
 let onEvent, fixtureSessionId = state.sessionId, pendingPrompt, releaseRuntimeCheck, checks = 0, installs = 0;
 let runtimeReply = { status: 'error', current: '1.10.0' }, holdRuntimeCheck = false;
+let usageReply, holdUsage = false, releaseUsage;
 const stops = [], prompts = [], promptCalls = [], replies = [], copiedCode = [], copiedAnswers = [], savedSubagentPolicies = [], removedProjects = [];
 let subagentPolicy = { mode: 'selected', allowed: [JSON.stringify(['offline', 'test'])] };
 let agentTemplates = [];
@@ -18,7 +19,8 @@ let favorites = [{ projectId: 'fixture-main', chatId: 'chat-0', entryId: 'fixtur
   preview: 'Testantwort 0 als gespeicherter Ausschnitt', projectLabel: 'main', chatName: 'Testchat 0',
   model: 'test', provider: 'offline', timestamp: 1700000000000, createdAt: 1700000000000, status: 'ready', ordinal: 0 }];
 let chatOrg = { chats: {}, groups: [] };
-const availableModels = [model, { ...model, provider: 'alternative' }, { ...model, id: 'second-test' }];
+const availableModels = [model, { ...model, provider: 'alternative' }, { ...model, id: 'second-test' },
+  { id: 'unique', provider: 'third-provider', name: 'Eindeutiger Modellname' }];
 contextBridge.exposeInMainWorld('pi', {
   init: async () => state,
   chats: async () => ({ chats, activeId: fixtureSessionId }),
@@ -75,6 +77,11 @@ contextBridge.exposeInMainWorld('pi', {
   },
   'favorite-open': async () => state,
   'git-branch': async () => 'feature/demo',
+  usage: async () => {
+    const reply = usageReply;
+    if (holdUsage) await new Promise(resolve => { releaseUsage = resolve; });
+    return reply;
+  },
   'set-model': async (provider, id) => ({
     model: availableModels.find(item => item.provider === provider && item.id === id), thinking: state.thinking
   }),
@@ -104,6 +111,10 @@ contextBridge.exposeInMainWorld('testRuntime', {
   prepare(result, hold = false) { runtimeReply = result; holdRuntimeCheck = hold; },
   finish() { holdRuntimeCheck = false; releaseRuntimeCheck(); },
   counts() { return { checks, installs }; },
+});
+contextBridge.exposeInMainWorld('testUsage', {
+  prepare(reply, hold = false) { usageReply = reply; holdUsage = hold; },
+  finish() { holdUsage = false; releaseUsage?.(); releaseUsage = undefined; },
 });
 contextBridge.exposeInMainWorld('finishTestPrompt', success => {
   const complete = pendingPrompt;

@@ -87,7 +87,11 @@ if (!process.versions.electron) {
     await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
     const provider = 'loopback-fixture';
     fs.writeFileSync(path.join(config, 'models.json'), JSON.stringify({ providers: { [provider]: {
-      baseUrl: `http://127.0.0.1:${server.address().port}/v1`, api: 'openai-completions', apiKey: 'fixture', models: [{ id: 'local-test' }],
+      baseUrl: `http://127.0.0.1:${server.address().port}/v1`, api: 'openai-completions', apiKey: 'fixture', models: [
+        { id: 'local-test', name: 'Lokales Testmodell', contextWindow: 32000, maxTokens: 2048, input: ['text', 'image'],
+          cost: { input: 1.2, output: 4, cacheRead: 0, cacheWrite: 0 } },
+        { id: 'local-sparse', name: 'Lokales Testmodell', contextWindow: 16000, maxTokens: 1024, input: ['text'] },
+      ],
     } } }));
     fs.writeFileSync(path.join(config, 'settings.json'), JSON.stringify({ defaultProvider: provider, defaultModel: 'local-test' }));
     fs.writeFileSync(path.join(config, 'AGENTS.md'), globalText);
@@ -123,6 +127,33 @@ if (!process.versions.electron) {
     };
     const clean = () => run(`return [$('chat').childElementCount, $('draft').value, $('attachments').childElementCount];`);
     await workspace('Allgemein');
+    await run("$('usage-open').click();");
+    await until('Active model details not loaded', () => run("return $('usage-model').textContent.includes('32.000 Tokens');"));
+    assert.deepEqual(await run(`
+      const model = $('usage-model').textContent;
+      return [model.includes('Modell-IDlocal-test'), model.includes('2.048 Tokens'), model.includes('Bilder als EingabeJa'),
+        model.includes('Eingabe: 1,20'), model.includes('Verfügbare DenkstufenAus'),
+        $('usage-limits').textContent.includes('Noch kein zeitbezogenes Kontingent')];
+    `), [true, true, true, true, true, true]);
+    await run("$('usage-close').click();");
+    if (phase === 'write') {
+      const chooseModel = async id => {
+        await run(`
+          $('model').querySelector('.picker-trigger').click();
+          [...$('model-options').querySelectorAll('[role=option]')].find(item => item.textContent.endsWith('/${id}')).click();
+        `);
+        await until(`Model ${id} not selected`, () => run(`return !$('usage-open').disabled && $('model').querySelector('.picker-trigger').title.endsWith('/${id}');`));
+      };
+      await chooseModel('local-sparse');
+      await run("$('usage-open').click();");
+      await until('New model details not loaded', () => run("return $('usage-model').textContent.includes('16.000 Tokens');"));
+      assert.deepEqual(await run(`
+        const model = $('usage-model').textContent;
+        return [model.includes('Modell-IDlocal-sparse'), model.includes('Bilder als EingabeNein'), model.includes('TokensNicht verfügbar')];
+      `), [true, true, true]);
+      await run("$('usage-close').click();");
+      await chooseModel('local-test');
+    }
     const recent = path.join(profile, 'projects.json');
     const recentBefore = fs.readFileSync(recent, 'utf8');
     if (phase === 'write') {

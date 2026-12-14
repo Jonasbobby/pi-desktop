@@ -6,7 +6,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { Rpc, managedPi } = require('./rpc.cjs');
-const { commandList, parseCommand, findModel, modelInfo } = require('./commands.cjs');
+const { commandList, parseCommand, findModel, modelInfo, modelUsageInfo } = require('./commands.cjs');
 const { contextFiles, readContext, readContextPath, saveContext, projectContextDraft, createProjectContext, createGlobalContext } = require('./context-files.cjs');
 const { promptImages } = require('./images.cjs');
 const { promptTextSections } = require('./prompt-attachments.cjs');
@@ -264,6 +264,22 @@ test('lists, opens and renames project-scoped chats through the background index
     await index.close();
     fs.rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test('serializes only known model limits and positive catalog rates, without inferring billing', () => {
+  const thinking = { level: 'low', levels: ['off', 'low'] };
+  const model = { provider: 'fixture', id: 'm', name: 'Demo', input: ['text', 'image'], contextWindow: 32000,
+    maxTokens: 2048, api: 'openai-completions', baseUrl: 'https://example.invalid', billing: 'unverified',
+    cost: { input: 2, output: 5, cacheRead: 0, cacheWrite: -1, tiers: [{ inputTokensAbove: 10000 }] } };
+  assert.deepEqual(modelUsageInfo(model, thinking), { id: 'm', provider: 'fixture', name: 'Demo', supportsImages: true,
+    contextWindow: 32000, maxOutput: 2048, thinking, prices: { input: 2, output: 5 }, tieredPrices: true });
+  const sparse = modelUsageInfo({ id: 'm', provider: 'other', contextWindow: 0, maxTokens: Infinity, cost: { input: 0, output: NaN } });
+  assert.equal(sparse.supportsImages, undefined);
+  assert.equal(sparse.contextWindow, undefined);
+  assert.equal(sparse.maxOutput, undefined);
+  assert.deepEqual(sparse.prices, {});
+  assert.equal(sparse.thinking, undefined);
+  assert.equal(modelUsageInfo({ id: 'unknown', provider: 'unknown' }), null);
 });
 
 test('calculates quota deadlines from the actual response time and never assumes a refill', () => {

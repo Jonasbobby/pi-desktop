@@ -14,7 +14,7 @@ const { getChatOrganization, loadChatOrganization, removeChatOrganization, setCh
 const { getMessageFavorites, findMessageFavorite, removeMessageFavorite, removeMessageFavoritesForChat, saveMessageFavorite } = require('./main/message-favorites.cjs');
 const { assertProjectLocation, listedProjectIdentities, manualMoveFor, projectIdentities, projectIdentityById, prepareProjectMove, projectIdentityFor, ProjectMovedError, ProjectMoveOldPathBlockedError, ProjectUnavailableError, recentProjectPaths, startupProject, verifiedMove } = require('./main/project-identity.cjs');
 const { relocateProject } = require('./main/project-relocation.cjs');
-const { builtins, commandList, parseCommand, modelInfo, findModel } = require('./commands.cjs');
+const { builtins, commandList, parseCommand, modelInfo, modelUsageInfo, findModel } = require('./commands.cjs');
 const { contextFiles, readContext, saveContext, projectContextDraft, createProjectContext, createGlobalContext } = require(path.join(extensionDir, 'context-files.cjs'));
 const { promptImages } = require('./images.cjs');
 const { promptTextSections } = require('./prompt-attachments.cjs');
@@ -1000,12 +1000,16 @@ function handlers() {
   handle('usage', async () => {
     const client = backend;
     if (!client) return null;
-    const [stats, state] = await Promise.all([client.request('get_session_stats'), client.request('get_state')]);
-    if (client !== backend) return null;
+    const generation = client.chatGeneration;
+    const stateRequest = client.request('get_state');
+    const [state, stats, thinking] = await Promise.all([
+      stateRequest, client.request('get_session_stats').catch(() => null), thinkingProfile(client, stateRequest).catch(() => undefined),
+    ]);
+    if (client !== backend || generation !== client.chatGeneration || client.switchingTranscript) return null;
+    const model = modelUsageInfo(state.model, thinking);
     return {
-      context: stats.contextUsage, tokens: stats.tokens, cost: stats.cost?.total,
-      model: state.model?.name || state.model?.id, maxOutput: state.model?.maxTokens,
-      provider: state.model?.provider, limits: client.reportedLimits?.get(state.model?.provider),
+      model, statistics: stats && { context: stats.contextUsage, tokens: stats.tokens, cost: stats.cost?.total },
+      limits: model && client.reportedLimits?.get(model.provider),
     };
   });
   handle('providers', async () => {

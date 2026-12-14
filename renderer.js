@@ -695,9 +695,8 @@ async function refreshTemplateChoices() {
 function renderModels() {
   const index = models.findIndex(item => item.provider === currentModel?.provider && item.id === currentModel?.id);
   if (index < 0) currentModel = undefined;
-  const names = new Map(), providerNames = new Map();
+  const providerNames = new Map();
   for (const { name, provider } of models) {
-    names.set(name, (names.get(name) || 0) + 1);
     const key = JSON.stringify([provider, name]);
     providerNames.set(key, (providerNames.get(key) || 0) + 1);
   }
@@ -713,7 +712,7 @@ function renderModels() {
   const modelRows = models.map((model, id) => {
     const keywords = `${model.provider}/${model.id}`;
     const sharedProvider = providerNames.get(JSON.stringify([model.provider, model.name])) > 1;
-    const detail = names.get(model.name) > 1 ? (sharedProvider ? keywords : model.provider) : undefined;
+    const detail = sharedProvider ? keywords : model.provider;
     return { id, label: model.name, keywords, detail, searchOnly: !modelVisible(model), group: templateRows.length ? 'Einzelmodelle' : '' };
   });
   const fallback = activeTemplate ? { label: `Vorlage: ${activeTemplate.name}`, detail: `${activeTemplate.provider}/${activeTemplate.modelId}` }
@@ -1440,6 +1439,7 @@ function collapseActivity() {
 function resetChat() {
   closeTextPaste();
   cancelPdfAttachment();
+  if (usageDialog.open) usageDialog.close();
   answerOrdinal = 0;
   favoriteOrdinals = new Set();
   closeAnswerDetails();
@@ -2446,24 +2446,48 @@ function updateUsageClocks() {
 }
 setInterval(updateUsageClocks, 1000);
 document.addEventListener('visibilitychange', updateUsageClocks);
-function showUsage(info) {
-  const chatStats = $('usage-chat'), limitStats = $('usage-limits');
-  chatStats.replaceChildren();
-  limitStats.replaceChildren();
+function clearUsageDetails() {
+  for (const id of ['usage-model', 'usage-chat', 'usage-limits']) $(id).replaceChildren();
   usageClocks.length = 0;
-  if (!info) { $('usage-status').textContent = 'Noch keine Nutzungsdaten verfügbar.'; return; }
-  $('usage-status').textContent = [info.model, info.provider].filter(Boolean).join(' · ');
-  if (info.context) {
-    const { tokens, contextWindow, percent } = info.context;
-    usageRow(chatStats, 'Kontext (geschätzt)', Number.isFinite(tokens)
+}
+function showModelUsage(model) {
+  const list = $('usage-model'), unknown = 'Nicht verfügbar';
+  if (!model) { usageRow(list, 'Modell', 'Kein aktives Modell'); return; }
+  const tokenLimit = value => Number.isSafeInteger(value) && value > 0 ? `${formatCount(value)} Tokens` : unknown;
+  usageRow(list, 'Anbieter', model.provider);
+  usageRow(list, 'Modell-ID', model.id);
+  usageRow(list, 'Kontextfenster', tokenLimit(model.contextWindow));
+  usageRow(list, 'Ausgabelimit pro Antwort', tokenLimit(model.maxOutput));
+  usageRow(list, 'Bilder als Eingabe', model.supportsImages === true ? 'Ja' : model.supportsImages === false ? 'Nein' : unknown);
+  const level = id => thinkingLabels[id] ?? id;
+  usageRow(list, 'Aktive Denkstufe', level(model.thinking?.level) || unknown);
+  usageRow(list, 'Verfügbare Denkstufen', model.thinking?.levels?.map(level).join(', ') || unknown);
+  usageRow(list, 'Abrechnung (Abo/API)', 'Nicht von Pi gemeldet');
+  const prices = Object.entries({ input: 'Eingabe', output: 'Ausgabe', cacheRead: 'Cache lesen', cacheWrite: 'Cache schreiben' })
+    .filter(([id]) => Number.isFinite(model.prices?.[id]) && model.prices[id] > 0)
+    .map(([id, label]) => `${label}: ${usageCost.format(model.prices[id])}`);
+  usageRow(list, 'Katalogpreise in USD je 1 Mio. Tokens', prices.length
+    ? `${prices.join(' · ')}${model.tieredPrices ? ' (Basisraten vor Preisstaffeln)' : ''}` : unknown);
+}
+function showUsage(info) {
+  clearUsageDetails();
+  const chatStats = $('usage-chat'), limitStats = $('usage-limits'), status = $('usage-status');
+  if (!info) { status.textContent = 'Noch keine Nutzungsdaten verfügbar.'; return; }
+  status.textContent = info.model?.name || 'Kein aktives Modell';
+  status.title = status.textContent;
+  showModelUsage(info.model);
+  const stats = info.statistics;
+  if (stats?.context) {
+    const { tokens, contextWindow, percent } = stats.context;
+    usageRow(chatStats, 'Kontextverbrauch (geschätzt)', Number.isFinite(tokens)
       ? `${formatCount(tokens)} / ${formatCount(contextWindow)} Tokens (${formatCount(percent)} %)`
       : `Noch kein Wert / ${formatCount(contextWindow)} Tokens`);
   }
-  usageRow(chatStats, 'Tokens in diesem Chat', formatCount(info.tokens?.total));
-  if (Number.isFinite(info.tokens?.input)) usageRow(chatStats, 'Davon Eingabe', formatCount(info.tokens.input));
-  if (Number.isFinite(info.tokens?.output)) usageRow(chatStats, 'Davon Ausgabe', formatCount(info.tokens.output));
-  usageRow(chatStats, 'Modelllimit pro Antwort', Number.isFinite(info.maxOutput) ? `${formatCount(info.maxOutput)} Tokens` : '–');
-  if (Number.isFinite(info.cost)) usageRow(chatStats, 'Geschätzte API-Kosten', usageCost.format(info.cost));
+  usageRow(chatStats, 'Tokens in diesem Chat', formatCount(stats?.tokens?.total));
+  if (Number.isFinite(stats?.tokens?.input)) usageRow(chatStats, 'Davon Eingabe', formatCount(stats.tokens.input));
+  if (Number.isFinite(stats?.tokens?.output)) usageRow(chatStats, 'Davon Ausgabe', formatCount(stats.tokens.output));
+  usageRow(chatStats, 'Geschätzter Verbrauchswert', Number.isFinite(stats?.cost) && stats.cost > 0
+    ? `${usageCost.format(stats.cost)} (kein Rechnungsbetrag)` : 'Nicht verfügbar');
   const report = info.limits;
   if (report) {
     limitStats.append(mk('p', 'usage-note', `Zuletzt vom Anbieter gemeldet: ${new Date(report.timestamp).toLocaleTimeString('de-DE')}.`));
@@ -2482,7 +2506,7 @@ function showUsage(info) {
     if (summary.childElementCount) limitStats.append(summary);
     if (report.limited) limitStats.append(mk('p', 'usage-note', `Der Anbieter meldete HTTP 429.${Number.isFinite(report.retryAfter) ? ` Wartezeit: ${formatCount(report.retryAfter)} s.` : ''}`));
   }
-  if (!report?.windows?.length) limitStats.append(mk('p', 'usage-note', 'Für dieses Konto wurde noch kein Abo-Kontingent gemeldet. Chat-Tokens und Abo-Limits sind getrennte Angaben.'));
+  if (!report?.windows?.length) limitStats.append(mk('p', 'usage-note', 'Noch kein zeitbezogenes Kontingent für diesen Anbieter gemeldet. Chat-Tokens und Anbieterlimits sind getrennte Angaben.'));
   updateUsageClocks();
 }
 async function refreshUsage() {
@@ -2491,7 +2515,7 @@ async function refreshUsage() {
   try {
     const info = await api.usage();
     if (usageDialog.open && read === usageRead) {
-      recordQuota(info?.provider, info?.limits);
+      recordQuota(info?.model?.provider, info?.limits);
       showUsage(info);
     }
   } catch {
@@ -2499,10 +2523,9 @@ async function refreshUsage() {
   }
 }
 $('usage-open').onclick = () => {
-  usageClocks.length = 0;
-  $('usage-chat').replaceChildren();
-  $('usage-limits').replaceChildren();
-  $('usage-status').textContent = 'Nutzung wird geladen …';
+  clearUsageDetails();
+  $('usage-status').removeAttribute('title');
+  $('usage-status').textContent = 'Modell und Nutzung werden geladen …';
   usageDialog.showModal();
   void refreshUsage();
 };
@@ -3416,6 +3439,7 @@ function receiveEvent(event) {
     }
     case 'snapshot': void apply(event.state).catch(error => notice(error.message, true)); return;
     case 'disconnected':
+      if (usageDialog.open) usageDialog.close();
       closeTextPaste();
       clearSearchJump();
       if (endHistoryLoad() || temporary) resetChat();
