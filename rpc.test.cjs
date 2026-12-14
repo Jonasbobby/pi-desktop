@@ -37,7 +37,7 @@ test('highlights common Markdown markers without altering the input', () => {
   assert.equal(tokens.map(([text]) => text).join(''), source);
   assert.deepEqual(tokens.filter(([, kind]) => kind).map(([text]) => text), ['#', '-', '[ ]', '`<tag>`', '```', '```']);
 });
-const { modelKey, normalizePolicy, routeSubagent: decideSubagent, subagentThinkingLevel } = require('./subagent-routing.cjs');
+const { modelKey, taskLevels, validModelUses, normalizePolicy, parsePolicy, routeSubagent: decideSubagent, subagentThinkingLevel } = require('./subagent-routing.cjs');
 const routeSubagent = (...args) => decideSubagent(...args)?.model;
 const routingModel = (id, fields = {}) => ({ provider: 'one', id, name: 'Same display name', api: 'openai-completions',
   input: ['text'], contextWindow: 32000, maxTokens: 4096, reasoning: true, ...fields });
@@ -116,6 +116,45 @@ test('returns the reason from the actual subagent routing decision', () => {
     assert.deepEqual(decideSubagent([...pool].reverse(), parent, allModels, task), { model, reason });
   }
   assert.equal(decideSubagent([unknown], mainModel, { mode: 'selected', allowed: [] }, simpleTask), undefined);
+});
+
+test('prefers the exact model tier for all five task levels rather than a cheaper automatic model', () => {
+  const assigned = taskLevels.map(level => routingModel(level));
+  const auto = routingModel('auto-budget', { reasoning: false, cost: { input: 0.1, output: 0.1 } });
+  const policy = parsePolicy({ mode: 'all', allowed: [], uses: assigned.map((model, index) => [modelKey(model), taskLevels[index]]) });
+  assert.equal(taskLevels.length, 5);
+  for (const [index, complexity] of taskLevels.entries()) {
+    assert.deepEqual(decideSubagent([auto, ...assigned], mainModel, policy, { ...simpleTask, complexity }), {
+      model: assigned[index], reason: 'single-fit', tierMatch: 'assigned',
+    });
+  }
+});
+
+test('falls back only to eligible automatic models and never bypasses provider/model permissions', () => {
+  const sameIdOtherProvider = routingModel('special', { provider: 'two' });
+  const marked = routingModel('special');
+  const ineligible = routingModel('too-small', { maxTokens: 1024 });
+  const auto = routingModel('auto');
+  const uses = [[modelKey(marked), 'simple'], [modelKey(sameIdOtherProvider), 'advanced'], [modelKey(ineligible), 'advanced']];
+  const task = { ...complexTask, complexity: 'advanced' };
+  const pool = [marked, sameIdOtherProvider, ineligible, auto];
+  assert.deepEqual(decideSubagent(pool, mainModel, { mode: 'provider', allowed: [], uses }, task), {
+    model: auto, reason: 'single-fit', tierMatch: 'automatic',
+  });
+  assert.equal(routeSubagent(pool, mainModel, { mode: 'all', allowed: [], uses }, task), sameIdOtherProvider);
+  assert.equal(routeSubagent(pool, mainModel, { mode: 'selected', allowed: [modelKey(marked), modelKey(ineligible)], uses }, task), undefined);
+  assert.equal(routeSubagent(pool, mainModel, { mode: 'selected', allowed: [modelKey(auto)], uses }, task), auto);
+});
+
+test('reads legacy policies as automatic and does not normalize invalid saved tiers into permissions', () => {
+  const legacy = { mode: 'selected', allowed: [modelKey(mainModel)] };
+  assert.deepEqual(parsePolicy(legacy), { ...legacy, uses: [] });
+  for (const uses of [null, { parent: 'complex' }, [[modelKey(mainModel), 'invalid']],
+    [[modelKey(mainModel), 'simple'], [modelKey(mainModel), 'medium']], [['["one", "parent"]', 'medium']]]) {
+    assert.throws(() => parsePolicy({ ...legacy, uses }), /Ungültige Subagent-Einstellungen/);
+  }
+  assert.equal(validModelUses([[modelKey(mainModel), 'automatic']]), false);
+  assert.equal(validModelUses([[modelKey(mainModel), 'automatic']], true), true);
 });
 
 test('uses the child’s supported thinking levels for simple and complex tasks', () => {

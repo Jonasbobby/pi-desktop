@@ -1619,6 +1619,10 @@ function syncActivity() {
   }
   activityToggle.hidden = !labels.length;
 }
+const taskUseLabels = new Map([
+  ['automatic', 'Automatisch'], ['trivial', 'Sehr leichte Aufgaben'], ['simple', 'Leichte Aufgaben'],
+  ['medium', 'Mittlere Aufgaben'], ['complex', 'Schwere Aufgaben'], ['advanced', 'Sehr schwere Aufgaben'],
+]);
 const subagentSelectionLabels = new Map([
   ['single-fit', 'Einziges verfügbares, freigegebenes Modell, das zur Aufgabe passt.'],
   ['reasoning', 'Für die komplexe Aufgabe wurde ein Modell mit Denkfunktion bevorzugt.'],
@@ -1714,7 +1718,11 @@ function updateSubagentCard(agent, details, content, phase) {
     if (Number.isFinite(details.durationMs)) agent.durationMs = details.durationMs;
     const reason = subagentSelectionLabels.get(details.selectionReason);
     if (reason) {
-      agent.reason.textContent = `Modellwahl: ${reason}`;
+      const level = taskUseLabels.get(details.taskComplexity);
+      const tier = level && details.tierMatch === 'assigned' ? `Passend für „${level}“ eingestuft. `
+        : level && details.tierMatch === 'automatic' ? `Kein passendes Modell für „${level}“ eingestuft; Auswahl aus „Automatisch“. `
+          : level ? `Aufgabenstufe: ${level}. ` : '';
+      agent.reason.textContent = `Modellwahl: ${tier}${reason}`;
       agent.reason.hidden = false;
     }
   }
@@ -2547,7 +2555,7 @@ $('usage-close').onclick = () => usageDialog.close();
 const providerPanel = settingsPanels.providers, visibilitySearch = $('models-search');
 const templateView = createAgentTemplatesPanel({ api, confirmAction, thinkingLabels, onChange: setTemplateChoices });
 function settingsSwitchBlocked(panel) {
-  return subagentSaving || templateView.pending() || runtimeUpdateView.isInstalling()
+  return subagentSaving || modelSettingsSaving || templateView.pending() || runtimeUpdateView.isInstalling()
     || (activeSettingsPanel === 'providers' && providerBusy && panel !== 'providers');
 }
 function selectSettingsPanel(panel, { focus = false } = {}) {
@@ -2573,12 +2581,22 @@ function openSettings(panel = activeSettingsPanel) {
   if (panel === 'templates' && panel === activeSettingsPanel) templateView.open();
   selectSettingsPanel(panel, { focus: true });
 }
-let pendingHiddenModels;
+let pendingHiddenModels, savedModelUses = null, pendingModelUses = new Map(), modelUsesRead = 0, modelSettingsSaving = false;
+function setModelUsesStatus(text = '') {
+  const status = $('models-use-status');
+  status.textContent = text;
+  status.hidden = !text;
+}
 function updateModelVisibilityStatus() {
   const count = models.filter(model => !pendingHiddenModels.has(modelKey(model))).length;
-  $('models-save').disabled = count === 0;
+  $('models-save').disabled = modelSettingsSaving || count === 0;
+  $('models-cancel').disabled = modelSettingsSaving;
+  $('models-list').inert = modelSettingsSaving;
+  $('models-all').disabled = $('models-none').disabled = visibilitySearch.disabled = modelSettingsSaving || !models.length;
+  const changed = pendingModelUses.size === 1 ? ' Eine Einsatzstufe geändert.'
+    : pendingModelUses.size ? ` ${pendingModelUses.size} Einsatzstufen geändert.` : '';
   $('models-status').textContent = !models.length ? 'Öffne zuerst ein Projekt, um seine verfügbaren Modelle zu sehen.'
-    : !count ? 'Wähle mindestens ein Modell aus.' : `${count} von ${models.length} Modellen im Chat sichtbar.`;
+    : !count ? 'Wähle mindestens ein Modell aus.' : `${count} von ${models.length} Modellen im Chat sichtbar.${changed}`;
 }
 function renderModelVisibility() {
   const list = $('models-list');
@@ -2596,19 +2614,54 @@ function renderModelVisibility() {
       else pendingHiddenModels.add(key);
       updateModelVisibilityStatus();
     };
-    label.append(check, mk('span', '', model.name));
-    if (nameCount.get(model.name) > 1) label.append(mk('small', '', `${model.provider}/${model.id}`));
-    list.append(label);
+    const name = mk('span', 'model-setting-name');
+    name.append(mk('span', '', model.name), mk('small', '', nameCount.get(model.name) > 1 ? `${model.provider}/${model.id}` : model.provider));
+    label.append(check, name);
+    const row = mk('div', 'model-setting-row');
+    row.append(label);
+    if (!model.virtual) {
+      const useLabel = mk('label', 'model-use-field'), select = mk('select', 'model-use-select');
+      select.setAttribute('aria-label', `Subagenten-Einsatz für ${model.name} (${model.provider}/${model.id})`);
+      for (const [level, text] of taskUseLabels) {
+        const option = mk('option', '', text);
+        option.value = level;
+        select.append(option);
+      }
+      const original = savedModelUses?.get(key) || 'automatic';
+      select.value = pendingModelUses.get(key) || original;
+      select.disabled = !savedModelUses;
+      select.onchange = () => {
+        if (select.value === original) pendingModelUses.delete(key);
+        else pendingModelUses.set(key, select.value);
+        updateModelVisibilityStatus();
+      };
+      useLabel.append(mk('span', '', 'Subagenten-Einsatz'), select);
+      row.append(useLabel);
+    }
+    list.append(row);
   }
   if (models.length && !list.childElementCount) list.append(mk('p', 'usage-note', 'Keine Treffer.'));
-  $('models-all').disabled = $('models-none').disabled = visibilitySearch.disabled = !models.length;
   updateModelVisibilityStatus();
 }
-$('models-open').onclick = () => {
+$('models-open').onclick = async () => {
+  if (settingsSwitchBlocked('models')) return;
+  const read = ++modelUsesRead;
   pendingHiddenModels = new Set(hiddenModels);
+  savedModelUses = null;
+  pendingModelUses = new Map();
   visibilitySearch.value = '';
+  setModelUsesStatus('Einsatzstufen werden geladen …');
   renderModelVisibility();
   openSettings('models');
+  try {
+    const policy = await api['subagent-policy']();
+    if (read !== modelUsesRead || !settingsPanelActive('models')) return;
+    savedModelUses = new Map(policy.uses || []);
+    setModelUsesStatus();
+    renderModelVisibility();
+  } catch (error) {
+    if (read === modelUsesRead && settingsPanelActive('models')) setModelUsesStatus(error.message);
+  }
 };
 visibilitySearch.oninput = renderModelVisibility;
 function selectAllModels(selected) {
@@ -2621,18 +2674,34 @@ function selectAllModels(selected) {
 $('models-all').onclick = () => selectAllModels(true);
 $('models-none').onclick = () => selectAllModels(false);
 $('models-cancel').onclick = () => {
+  if (modelSettingsSaving) return;
+  modelUsesRead++;
   pendingHiddenModels = new Set(hiddenModels);
+  pendingModelUses.clear();
   visibilitySearch.value = '';
   selectSettingsPanel('appearance');
 };
-$('models-save').onclick = () => {
-  if ($('models-save').disabled) return;
-  hiddenModels = pendingHiddenModels;
-  try { localStorage.setItem(hiddenModelsKey, JSON.stringify([...hiddenModels])); }
-  catch { notice('Die Modellauswahl konnte nicht dauerhaft gespeichert werden.', true); }
-  renderModels();
-  sync();
-  if (pendingHiddenModels) $('models-status').textContent += ' Gespeichert.';
+$('models-save').onclick = async () => {
+  if ($('models-save').disabled || modelSettingsSaving) return;
+  modelSettingsSaving = true;
+  updateModelVisibilityStatus();
+  let failure;
+  try {
+    if (pendingModelUses.size) {
+      const policy = await api['subagent-uses-save']([...pendingModelUses]);
+      savedModelUses = new Map(policy.uses);
+      pendingModelUses.clear();
+    }
+    localStorage.setItem(hiddenModelsKey, JSON.stringify([...pendingHiddenModels]));
+    hiddenModels = new Set(pendingHiddenModels);
+  } catch (error) { failure = error.message || 'Die Modelleinstellungen konnten nicht gespeichert werden.'; }
+  finally {
+    modelSettingsSaving = false;
+    renderModels();
+    sync();
+    if (failure) $('models-status').textContent = failure;
+    else $('models-status').textContent += ' Gespeichert.';
+  }
 };
 const subagentsPanel = settingsPanels.subagents, subagentSearch = $('subagent-search');
 let subagentDraft, subagentRead = 0, subagentSaving = false;
@@ -2847,11 +2916,11 @@ function closeProviderPanel() {
 $('settings-open').onclick = () => openSettings();
 $('settings-close').onclick = () => {
   if (providerBusy) closeProviderPanel();
-  else if (!subagentSaving && !templateView.pending() && !runtimeUpdateView.isInstalling()) settingsDialog.close();
+  else if (!subagentSaving && !modelSettingsSaving && !templateView.pending() && !runtimeUpdateView.isInstalling()) settingsDialog.close();
 };
 settingsDialog.oncancel = event => {
   if (providerBusy) { event.preventDefault(); closeProviderPanel(); }
-  else if (subagentSaving || templateView.pending() || runtimeUpdateView.isInstalling()) event.preventDefault();
+  else if (subagentSaving || modelSettingsSaving || templateView.pending() || runtimeUpdateView.isInstalling()) event.preventDefault();
 };
 settingsDialog.addEventListener('close', () => {
   templateView.closePicker();

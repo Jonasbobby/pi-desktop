@@ -12,7 +12,8 @@ let onEvent, fixtureSessionId = state.sessionId, pendingPrompt, releaseRuntimeCh
 let runtimeReply = { status: 'error', current: '1.10.0' }, holdRuntimeCheck = false;
 let usageReply, holdUsage = false, releaseUsage;
 const stops = [], prompts = [], promptCalls = [], replies = [], copiedCode = [], copiedAnswers = [], savedSubagentPolicies = [], removedProjects = [];
-let subagentPolicy = { mode: 'selected', allowed: [JSON.stringify(['offline', 'test'])] };
+let subagentPolicy = { mode: 'selected', allowed: [JSON.stringify(['offline', 'test'])], uses: [] };
+const savedModelUses = [];
 let agentTemplates = [];
 const favoriteOrdinalsFixture = new Set();
 let favorites = [{ projectId: 'fixture-main', chatId: 'chat-0', entryId: 'fixture-entry', checksum: 'a'.repeat(64),
@@ -37,7 +38,14 @@ contextBridge.exposeInMainWorld('pi', {
   reply: async (id, answer) => { replies.push({ id, answer }); },
   providers: async () => [{ id: 'offline', name: 'Testanbieter', methods: [] }],
   'subagent-policy': async () => subagentPolicy,
-  'subagent-policy-save': async policy => { subagentPolicy = policy; savedSubagentPolicies.push(policy); return policy; },
+  'subagent-policy-save': async policy => { subagentPolicy = { ...subagentPolicy, ...policy }; savedSubagentPolicies.push(policy); return subagentPolicy; },
+  'subagent-uses-save': async changes => {
+    savedModelUses.push(changes);
+    const uses = new Map(subagentPolicy.uses);
+    for (const [key, level] of changes) if (level === 'automatic') uses.delete(key); else uses.set(key, level);
+    subagentPolicy = { ...subagentPolicy, uses: [...uses] };
+    return subagentPolicy;
+  },
   'agent-templates-list': async () => agentTemplates,
   'agent-templates-summary': async () => agentTemplates.map(({ instructions, ...template }) => template),
   'agent-template-apply': async id => {
@@ -106,6 +114,7 @@ contextBridge.exposeInMainWorld('testCopiedCode', () => copiedCode.slice());
 contextBridge.exposeInMainWorld('testCopiedAnswers', () => copiedAnswers.slice());
 contextBridge.exposeInMainWorld('testPromptCalls', () => promptCalls.slice());
 contextBridge.exposeInMainWorld('testSubagentPolicies', () => savedSubagentPolicies.slice());
+contextBridge.exposeInMainWorld('testSavedModelUses', () => savedModelUses.slice());
 contextBridge.exposeInMainWorld('testRemovedProjects', () => removedProjects.slice());
 contextBridge.exposeInMainWorld('testRuntime', {
   prepare(result, hold = false) { runtimeReply = result; holdRuntimeCheck = hold; },

@@ -485,15 +485,31 @@ app.whenReady().then(async () => {
     $('usage-close').click();
     return details;
   `), [true, true, true, true], 'missing fields stay unknown and another provider’s quota is not carried over');
+  await inPage("testModelState(true); $('settings-open').click(); $('models-open').click();");
+  const useSelector = 'select[aria-label$="(alternative/test)"]';
+  for (let attempt = 0; attempt < 100; attempt++) {
+    if (await inPage(`return document.querySelector(${JSON.stringify(useSelector)})?.disabled === false;`)) break;
+    await new Promise(resolve => setTimeout(resolve, 25));
+    assert.ok(attempt < 99, 'model tiers did not load');
+  }
   assert.deepEqual(await inPage(`
-    testModelState(true);
-    $('settings-open').click(); $('models-open').click();
-    const modelsVisible = !$('models-panel').hidden;
-    $('models-list').querySelector('input').click(); $('models-save').click();
-    const modelsSaved = $('models-status').textContent.includes('Gespeichert.');
-    $('subagents-open').click();
-    return [modelsVisible, modelsSaved, !$('subagents-panel').hidden];
-  `), [true, true, true], 'model and subagent panels open in the same settings window');
+    const select = document.querySelector(${JSON.stringify(useSelector)});
+    const options = Array.from(select.options, option => option.value);
+    const checkbox = select.closest('.model-setting-row').querySelector('input');
+    checkbox.click();
+    select.value = 'advanced'; select.dispatchEvent(new Event('change', { bubbles: true }));
+    $('models-save').click();
+    return [!$('models-panel').hidden, checkbox.checked, options];
+  `), [true, false, ['automatic', 'trivial', 'simple', 'medium', 'complex', 'advanced']],
+  'there are five manual tiers independent of chat visibility');
+  for (let attempt = 0; attempt < 100; attempt++) {
+    if (await inPage("return $('models-status').textContent.includes('Gespeichert.');")) break;
+    await new Promise(resolve => setTimeout(resolve, 25));
+    assert.ok(attempt < 99, 'model tier was not saved');
+  }
+  assert.deepEqual(await inPage('return testSavedModelUses();'), [[[JSON.stringify(['alternative', 'test']), 'advanced']]],
+    'the tier edit uses the exact provider and id');
+  await inPage("$('subagents-open').click();");
   for (let attempt = 0; attempt < 100; attempt++) {
     if (await inPage('return $("subagent-status").textContent.includes("ausgewählt");')) break;
     await new Promise(resolve => setTimeout(resolve, 25));
@@ -510,6 +526,13 @@ app.whenReady().then(async () => {
   }
   assert.deepEqual(await inPage('return testSubagentPolicies();'),
     [{ mode: 'all', allowed: [JSON.stringify(['offline', 'test'])] }]);
+  await inPage("$('models-open').click();");
+  for (let attempt = 0; attempt < 100; attempt++) {
+    if (await inPage(`return document.querySelector(${JSON.stringify(useSelector)})?.value === 'advanced';`)) break;
+    await new Promise(resolve => setTimeout(resolve, 25));
+    assert.ok(attempt < 99, 'saved model tier was not restored after changing the allowed pool');
+  }
+  assert.equal(await inPage(`return document.querySelector(${JSON.stringify(useSelector)}).closest('.model-setting-row').querySelector('input').checked;`), false);
   assert.deepEqual(await inPage(`
     $('settings-open').click(); $('runtime-open').click();
     return [$('settings-dialog').open, $('runtime-panel').hidden, $('appearance-panel').hidden,

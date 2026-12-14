@@ -324,13 +324,14 @@
           </section>
           <section id="models-panel" class="settings-panel" data-settings-panel="models" aria-labelledby="models-title" tabindex="-1" hidden>
             <h3 id="models-title" class="settings-panel-title">Modelle im Chat</h3>
-            <p class="usage-note">Wähle die Modelle, die standardmäßig im Chat-Menü stehen. Die Suche findet auch ausgeblendete Modelle. Dein aktives Modell und die Freigaben unter „Subagenten“ bleiben unverändert.</p>
+            <p class="usage-note">Der Haken bestimmt die Sichtbarkeit im Chat-Menü. Über „Subagenten-Einsatz“ ordnest du Modelle unabhängig davon einer Aufgabenstufe zu. Fehlt ein passendes freigegebenes Modell, kommen nur Modelle auf „Automatisch“ infrage.</p>
             <input id="models-search" type="search" aria-label="Modelle suchen" placeholder="Modelle suchen …" autocomplete="off">
             <div class="model-filter-actions">
               <button id="models-all" class="secondary" type="button">Alle auswählen</button>
               <button id="models-none" class="secondary" type="button">Alle abwählen</button>
             </div>
-            <div id="models-list" class="model-filter-list" role="group" aria-label="Sichtbare Modelle"></div>
+            <div id="models-list" class="model-filter-list" role="group" aria-label="Sichtbarkeit und Subagenten-Einsatz"></div>
+            <p id="models-use-status" class="usage-note" role="status" hidden></p>
             <p id="models-status" class="usage-note" role="status"></p>
             <div class="actions">
               <button id="models-cancel" class="secondary" type="button">Abbrechen</button>
@@ -368,7 +369,7 @@
           </section>
           <section id="subagents-panel" class="settings-panel" data-settings-panel="subagents" aria-labelledby="subagents-title" tabindex="-1" hidden>
             <h3 id="subagents-title" class="settings-panel-title">Subagenten</h3>
-            <p class="usage-note">Pi wählt aus den hier freigegebenen Modellen, auch wenn sie im Chat-Menü ausgeblendet sind. Andere Anbieter können separate Kosten verursachen.</p>
+            <p class="usage-note">Pi wählt nur aus freigegebenen Modellen, auch wenn sie im Chat-Menü ausgeblendet sind. Einsatzstufen stellst du unter „Modelle im Chat“ ein. Andere Anbieter können separate Kosten verursachen.</p>
             <fieldset id="subagent-policy" class="subagent-policy">
               <legend>Erlaubte Modelle</legend>
               <label class="model-filter-item"><input type="radio" name="subagent-policy" value="provider"> Nur der Anbieter des Hauptmodells</label>

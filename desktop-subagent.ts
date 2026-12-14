@@ -3,7 +3,7 @@ import type { ExtensionAPI } from '@earendil-works/pi-coding-agent';
 import type { AssistantMessage } from '@earendil-works/pi-ai';
 import { StringEnum, Type } from '@earendil-works/pi-ai';
 import { Rpc } from './rpc.cjs';
-import { normalizePolicy, routeSubagent, subagentThinkingLevel } from './subagent-routing.cjs';
+import { normalizePolicy, parsePolicy, routeSubagent, subagentThinkingLevel, taskLevels } from './subagent-routing.cjs';
 
 const roles = {
   scout: 'Explore the project. Return relevant paths and facts. Do not edit files.',
@@ -32,22 +32,22 @@ export function registerDesktopSubagent(pi: ExtensionAPI) {
   pi.registerTool({
     name: 'desktop_subagent',
     label: 'Subagent',
-    description: 'Delegate one focused development task in an isolated Pi session using an automatically selected, user-approved model. Call this tool separately for independent tasks. Role controls capabilities; complexity controls whether a cheaper model or a stronger model is preferred.',
+    description: 'Delegate one focused development task in an isolated Pi session using an automatically selected, user-approved model. Call this tool separately for independent tasks. Role controls capabilities; complexity selects one of five task tiers and respects user-defined model assignments.',
     promptSnippet: 'Delegate focused development tasks to subagents with automatic model selection.',
     promptGuidelines: [
       'Use desktop_subagent only when an isolated, focused task can save context or run productively in parallel. Do small tasks yourself. Give each subagent only the context it needs, and review its result.',
       'When a workflow asks for the subagent tool, use desktop_subagent for each step, in the requested order if tasks depend on each other.',
-      'Use desktop_subagent with simple complexity for exploration and straightforward work, and complex for architecture, risky changes, or difficult reviews. Do not delegate file edits unless the user asked to make changes.',
+      'Set complexity to trivial (mechanical lookup), simple (straightforward work), medium (work with several interacting details), complex (architecture or difficult review), or advanced (particularly difficult reasoning). Choose by the actual task, not by role or desired model. Do not delegate file edits unless the user asked to make changes.',
     ],
     parameters: Type.Object({
       task: Type.String({ minLength: 1, maxLength: 20000, description: 'A focused, self-contained task' }),
       summary: Type.Optional(Type.String({ description: 'Short display label in the user’s language. Use 2–6 words (at most 56 characters), e.g. Tests prüfen. Describe the goal without file names, paths, commands or punctuation.' })),
       role: StringEnum(['scout', 'planner', 'reviewer', 'worker'] as const),
-      complexity: StringEnum(['simple', 'complex'] as const),
+      complexity: StringEnum(taskLevels, { description: 'Task difficulty: trivial, simple, medium, complex, or advanced.' }),
     }),
     async execute(_id, args, signal, onUpdate, ctx) {
       let selectedModel: { provider: string; id: string; name?: string } | undefined;
-      let selectionReason: string | undefined;
+      let selectionReason: string | undefined, tierMatch: string | undefined;
       const usageMessages: AssistantMessage[] = [];
       const startedAt = Date.now();
       const reportedTokens = (messages: AssistantMessage[]) => messages.reduce((total, message) => {
@@ -57,7 +57,8 @@ export function registerDesktopSubagent(pi: ExtensionAPI) {
       }, 0);
       const answer = (text: string, failed = false, phase = signal?.aborted ? 'aborted' : failed ? 'failed' : 'done', tool?: string) => ({
         content: [{ type: 'text' as const, text }],
-        details: { role: args.role, provider: selectedModel?.provider, model: selectedModel?.id, modelName: selectedModel?.name, selectionReason,
+        details: { role: args.role, provider: selectedModel?.provider, model: selectedModel?.id, modelName: selectedModel?.name,
+          selectionReason, taskComplexity: args.complexity, tierMatch,
           durationMs: Date.now() - startedAt, tokens: reportedTokens(usageMessages), phase, tool, failed },
       });
       if (ctx.mode !== 'rpc') return answer('Subagent-Routing ist nur in Pi Desktop verfügbar.', true);
@@ -65,9 +66,7 @@ export function registerDesktopSubagent(pi: ExtensionAPI) {
       if (running >= maxAgents) return answer('Vier Subagenten laufen bereits. Führe diese Aufgabe nach den laufenden Aufträgen aus.', true);
       let policy;
       try {
-        const saved = JSON.parse(readFileSync(policyFile, 'utf8'));
-        policy = normalizePolicy(saved);
-        if (saved?.mode !== policy.mode || !Array.isArray(saved.allowed)) throw new Error('Invalid policy');
+        policy = parsePolicy(JSON.parse(readFileSync(policyFile, 'utf8')));
       } catch (error) {
         if ((error as NodeJS.ErrnoException).code !== 'ENOENT') return answer('Subagent-Einstellungen konnten nicht gelesen werden. Es wurde keine Anfrage gestartet.', true);
         policy = normalizePolicy(undefined);
@@ -76,12 +75,13 @@ export function registerDesktopSubagent(pi: ExtensionAPI) {
       const decision = routeSubagent(ctx.modelRegistry.getAvailable(), ctx.model, policy, {
         complexity: args.complexity, prompt, systemPrompt: ctx.getSystemPrompt(),
       });
-      if (!decision) return answer('Kein verfügbares, freigegebenes Subagent-Modell passt zur Aufgabe (Texteingabe und Kontextgröße). Prüfe Einstellungen → Subagenten. Es wurde keine Anfrage gestartet.', true);
+      if (!decision) return answer('Kein verfügbares, freigegebenes Subagent-Modell passt zu Einsatzstufe, Texteingabe und Kontextgröße. Prüfe Einstellungen → Modelle im Chat und Subagenten. Es wurde keine Anfrage gestartet.', true);
       const cli = process.argv[1];
       if (!cli) return answer('Pi konnte den Subagent-Prozess nicht starten.', true);
       const { model, reason } = decision;
       selectedModel = model;
       selectionReason = reason;
+      tierMatch = decision.tierMatch;
       const chosen = `${model.provider}/${model.id}`;
       const taskTitle = `${args.role} → ${chosen}`;
       let complete!: (error?: string) => void;

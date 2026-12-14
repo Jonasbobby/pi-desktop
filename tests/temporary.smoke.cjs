@@ -127,6 +127,20 @@ if (!process.versions.electron) {
     };
     const clean = () => run(`return [$('chat').childElementCount, $('draft').value, $('attachments').childElementCount];`);
     await workspace('Allgemein');
+    const stagedUses = [[JSON.stringify([provider, 'local-sparse']), 'advanced']];
+    const allowed = [JSON.stringify([provider, 'local-test'])];
+    if (phase === 'write') {
+      const savePolicy = (mode, list) => run(`return window.pi['subagent-policy-save'](${JSON.stringify({ mode, allowed: list })});`);
+      await savePolicy('selected', allowed);
+      const used = await run(`return window.pi['subagent-uses-save'](${JSON.stringify(stagedUses)});`);
+      assert.deepEqual(used, { mode: 'selected', allowed, uses: stagedUses }, 'tier edits do not change the allowed pool');
+      const reset = await run(`return window.pi['subagent-uses-save'](${JSON.stringify([[stagedUses[0][0], 'automatic']])});`);
+      assert.deepEqual(reset, { mode: 'selected', allowed, uses: [] }, 'automatic removes just the assignment');
+      await run(`return window.pi['subagent-uses-save'](${JSON.stringify(stagedUses)});`);
+      await savePolicy('all', allowed);
+    }
+    assert.deepEqual(await run("return window.pi['subagent-policy']();"), { mode: 'all', allowed, uses: stagedUses },
+      'changing the allowed pool or restarting does not erase the assignment');
     await run("$('usage-open').click();");
     await until('Active model details not loaded', () => run("return $('usage-model').textContent.includes('32.000 Tokens');"));
     assert.deepEqual(await run(`

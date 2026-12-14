@@ -28,7 +28,7 @@ const { createChatSearch } = require('./chat-search-worker.cjs');
 const { chatMessageChecksum } = require('./chat-entry-target.cjs');
 const { chatMessageMatches } = require('./chat-fulltext.cjs');
 const { windowIconPixels } = require('./app-icon.cjs');
-const { normalizePolicy } = require(path.join(extensionDir, 'subagent-routing.cjs'));
+const { normalizePolicy, parsePolicy, validModelUses } = require(path.join(extensionDir, 'subagent-routing.cjs'));
 const bridge = path.join(extensionDir, 'desktop-bridge.ts');
 const cwdGuard = path.join(unpackedApp, 'main', 'project-cwd.cjs');
 const chatIndex = createChatIndex(path.join(unpackedApp, 'chat-index.cjs'));
@@ -62,6 +62,24 @@ const agentTemplatesFile = () => path.join(app.getPath('userData'), 'agent-templ
 const chatOrganizationFile = () => path.join(app.getPath('userData'), 'chat-organization.json');
 const messageFavoritesFile = () => path.join(app.getPath('userData'), 'message-favorites.json');
 const subagentPolicyFile = () => path.join(app.getPath('userData'), 'subagent-models.json');
+function readSubagentPolicy() {
+  try { return parsePolicy(JSON.parse(fs.readFileSync(subagentPolicyFile(), 'utf8'))); }
+  catch (error) {
+    if (error.code === 'ENOENT') return normalizePolicy(undefined);
+    throw new Error('Subagent-Einstellungen konnten nicht gelesen werden.');
+  }
+}
+function saveSubagentPolicy(policy) {
+  const file = subagentPolicyFile(), temporary = `${file}.${randomUUID()}.tmp`;
+  try {
+    fs.writeFileSync(temporary, JSON.stringify(policy, null, 2), { flag: 'wx', flush: true });
+    fs.renameSync(temporary, file);
+    return policy;
+  } finally { fs.rmSync(temporary, { force: true }); }
+}
+function assertSubagentPolicyIdle() {
+  if (busy || changing || promptPending || stopping || quitting) throw new Error('Warte, bis Pi fertig ist, bevor du die Modellauswahl änderst.');
+}
 function projectArg(args) {
   const arg = args.find(arg => arg.startsWith('--project='));
   return arg?.slice('--project='.length);
@@ -1042,13 +1060,25 @@ function handlers() {
     try { await clearActiveTemplate(client); }
     finally { changing = false; }
   });
-  handle('subagent-policy', () => normalizePolicy(json(subagentPolicyFile(), null)));
+  handle('subagent-policy', readSubagentPolicy);
   handle('subagent-policy-save', value => {
-    if (busy || changing || promptPending || stopping || quitting) throw new Error('Warte, bis Pi fertig ist, bevor du die Modellauswahl änderst.');
-    const policy = normalizePolicy(value);
-    if (value?.mode !== policy.mode || (policy.mode === 'selected' && !policy.allowed.length)) throw new Error('Wähle mindestens ein Modell aus.');
-    fs.writeFileSync(subagentPolicyFile(), JSON.stringify(policy, null, 2));
-    return policy;
+    assertSubagentPolicyIdle();
+    const previous = readSubagentPolicy();
+    const policy = parsePolicy({ mode: value?.mode, allowed: value?.allowed, uses: previous.uses });
+    if (policy.mode === 'selected' && !policy.allowed.length) throw new Error('Wähle mindestens ein Modell aus.');
+    return saveSubagentPolicy(policy);
+  });
+  handle('subagent-uses-save', changes => {
+    assertSubagentPolicyIdle();
+    if (!validModelUses(changes, true)) throw new Error('Ungültige Einsatzstufen für Subagenten.');
+    const policy = readSubagentPolicy(), uses = new Map(policy.uses);
+    for (const [key, level] of changes) {
+      if (level === 'automatic') uses.delete(key);
+      else uses.set(key, level);
+    }
+    policy.uses = [...uses];
+    if (!validModelUses(policy.uses)) throw new Error('Es können höchstens 1.000 Modelle eingestuft werden.');
+    return saveSubagentPolicy(policy);
   });
   handle('window-icon', (background, foreground) => {
     if (process.platform !== 'win32') return;

@@ -1,4 +1,9 @@
 const modes = ['provider', 'selected', 'all'];
+const taskLevels = Object.freeze(['trivial', 'simple', 'medium', 'complex', 'advanced']);
+const taskBudgets = new Map([
+  ['trivial', [2048, 512]], ['simple', [3072, 768]], ['medium', [5120, 1280]],
+  ['complex', [8192, 2048]], ['advanced', [12288, 3072]],
+]);
 const modelKey = model => JSON.stringify([model.provider, model.id]);
 function isModelKey(key) {
   if (typeof key !== 'string' || key.length > 1500) return false;
@@ -7,20 +12,31 @@ function isModelKey(key) {
     return Array.isArray(parts) && parts.length === 2 && parts.every(part => typeof part === 'string' && part.length > 0);
   } catch { return false; }
 }
+function validModelUses(value, allowAutomatic = false) {
+  return Array.isArray(value) && value.length <= 1000 && value.every(pair => Array.isArray(pair) && pair.length === 2 &&
+    isModelKey(pair[0]) && JSON.stringify(JSON.parse(pair[0])) === pair[0] &&
+    (taskLevels.includes(pair[1]) || (allowAutomatic && pair[1] === 'automatic'))) && new Map(value).size === value.length;
+}
 function normalizePolicy(value) {
-  if (!modes.includes(value?.mode) || !Array.isArray(value?.allowed)) return { mode: 'provider', allowed: [] };
-  return { mode: value.mode, allowed: [...new Set(value.allowed.slice(0, 1000).filter(isModelKey))] };
+  if (!modes.includes(value?.mode) || !Array.isArray(value?.allowed)) return { mode: 'provider', allowed: [], uses: [] };
+  return { mode: value.mode, allowed: [...new Set(value.allowed.slice(0, 1000).filter(isModelKey))], uses: validModelUses(value.uses) ? value.uses : [] };
+}
+function parsePolicy(value) {
+  if (!modes.includes(value?.mode) || !Array.isArray(value?.allowed) || (value.uses !== undefined && !validModelUses(value.uses))) {
+    throw new Error('Ungültige Subagent-Einstellungen.');
+  }
+  return normalizePolicy(value);
 }
 const compact = model => /(?:^|[-_ /])(?:mini|nano|flash|haiku|lite|small)(?:$|[-_ /])/i.test(`${model.id} ${model.name}`);
 const thinkingLevels = ['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'];
 const compareKey = (a, b) => a < b ? -1 : a > b ? 1 : 0;
 
 function estimateWork({ complexity, prompt, systemPrompt = '' }) {
-  const complex = complexity === 'complex';
-  // A child starts without chat history. Approximate the shared instructions
-  // and task, plus room for its own tools. This is not a tokenizer or a limit.
-  const input = Math.ceil((Buffer.byteLength(prompt) + Buffer.byteLength(systemPrompt)) / 3) + (complex ? 8192 : 3072);
-  return { input, output: complex ? 2048 : 768 };
+  const [toolBudget, output] = taskBudgets.get(complexity) || taskBudgets.get('simple');
+  // A child starts without chat history. Approximate instructions and the task,
+  // plus room for its tools. This is not a tokenizer or a limit.
+  const input = Math.ceil((Buffer.byteLength(prompt) + Buffer.byteLength(systemPrompt)) / 3) + toolBudget;
+  return { input, output };
 }
 function estimatedPrice(model, work) {
   const { input, output } = model.cost || {};
@@ -37,12 +53,20 @@ function fitsTask(model, { input, output }) {
 }
 
 function routeSubagent(models, current, policy, task) {
-  if (!current) return undefined;
-  const work = estimateWork(task), complex = task.complexity === 'complex';
-  const allowed = new Set(policy.allowed), currentKey = modelKey(current);
-  let candidates = models.filter(model => (policy.mode === 'all' || (policy.mode === 'selected'
+  if (!current || !taskLevels.includes(task.complexity)) return undefined;
+  const work = estimateWork(task);
+  const allowed = new Set(policy.allowed), uses = new Map(policy.uses || []);
+  const eligible = models.filter(model => (policy.mode === 'all' || (policy.mode === 'selected'
     ? allowed.has(modelKey(model)) : model.provider === current.provider)) && fitsTask(model, work));
+  const matched = eligible.filter(model => uses.get(modelKey(model)) === task.complexity);
+  const candidates = matched.length ? matched : eligible.filter(model => !uses.has(modelKey(model)));
   if (!candidates.length) return undefined;
+  const ranked = rankSubagent(candidates, current, work, task.complexity);
+  return uses.size ? { ...ranked, tierMatch: matched.length ? 'assigned' : 'automatic' } : ranked;
+}
+function rankSubagent(candidates, current, work, complexity) {
+  const complex = complexity === 'complex' || complexity === 'advanced';
+  const currentKey = modelKey(current);
   if (candidates.length === 1) return { model: candidates[0], reason: 'single-fit' };
   let reasoningPreferred = false;
   if (complex) {
@@ -80,7 +104,7 @@ function routeSubagent(models, current, policy, task) {
 }
 
 function subagentThinkingLevel(levels, parentLevel, complexity) {
-  if (complexity === 'simple') return levels[0];
+  if (complexity === 'trivial' || complexity === 'simple') return levels[0];
   if (levels.includes(parentLevel)) return parentLevel;
   const preferred = thinkingLevels.indexOf(parentLevel);
   for (let index = preferred - 1; index >= 0; index--) {
@@ -89,4 +113,4 @@ function subagentThinkingLevel(levels, parentLevel, complexity) {
   return levels[0];
 }
 
-module.exports = { modelKey, normalizePolicy, routeSubagent, subagentThinkingLevel };
+module.exports = { modelKey, taskLevels, validModelUses, normalizePolicy, parsePolicy, routeSubagent, subagentThinkingLevel };
