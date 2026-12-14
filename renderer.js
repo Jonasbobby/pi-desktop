@@ -1436,6 +1436,7 @@ function collapseActivity() {
   liveDetails.clear();
 }
 function resetChat() {
+  closeTextPaste();
   answerOrdinal = 0;
   favoriteOrdinals = new Set();
   closeAnswerDetails();
@@ -2943,6 +2944,7 @@ function renderAttachments() {
 }
 const textFileExtensions = new Set(['txt', 'md', 'markdown', 'json', 'csv', 'log', 'js', 'mjs', 'cjs', 'ts', 'tsx', 'jsx', 'py', 'rb', 'java', 'c', 'h', 'cpp', 'hpp', 'cs', 'go', 'rs', 'php', 'html', 'htm', 'css', 'xml', 'yml', 'yaml', 'toml', 'ini', 'sql', 'sh', 'ps1']);
 const maxTextAttachmentBytes = 128 * 1024;
+const maxTotalTextAttachmentBytes = 384 * 1024;
 function supportedTextFile(file) {
   const extension = file.name.toLowerCase().split('.').at(-1);
   return textFileExtensions.has(extension) || file.type.startsWith('text/');
@@ -3030,9 +3032,81 @@ for (const input of [$('image-files'), $('text-files')]) {
     void addAttachments(files);
   };
 }
+const textPasteDialog = $('paste-text');
+const longPasteLength = 4000;
+const textAttachmentEncoder = new TextEncoder();
+let pendingTextPaste;
+function closeTextPaste() {
+  pendingTextPaste = undefined;
+  if (textPasteDialog.open) textPasteDialog.close();
+}
+function pastedAttachmentError(text) {
+  if (!canReadAttachments()) return 'Anhänge sind gerade nicht verfügbar.';
+  if (attachments.length >= 4) return 'Pro Nachricht passen bis zu vier Anhänge.';
+  const bytes = text.length <= maxTextAttachmentBytes ? textAttachmentEncoder.encode(text).length : text.length;
+  if (bytes > maxTextAttachmentBytes) return 'Ein Textanhang darf maximal 128 KiB groß sein.';
+  if (!text.trim()) return 'Ein Textanhang darf nicht leer sein.';
+  const attachedBytes = attachments.reduce((sum, item) => item.kind === 'file'
+    ? sum + textAttachmentEncoder.encode(item.text).length : sum, 0);
+  return bytes + attachedBytes > maxTotalTextAttachmentBytes ? 'Textdateien dürfen zusammen maximal 384 KiB groß sein.' : '';
+}
+function finishTextPaste(asAttachment) {
+  const paste = pendingTextPaste;
+  closeTextPaste();
+  if (!paste || paste.scope !== draftScope || paste.scopeKey !== draftScope.key) return;
+  if (draft.value !== paste.original) return setAttachmentError('Der Entwurf hat sich geändert. Bitte füge den Text erneut ein.');
+  if (asAttachment) {
+    const error = pastedAttachmentError(paste.text);
+    if (error) return setAttachmentError(error);
+    let name = 'Eingefügter Text.txt';
+    for (let number = 2; attachments.some(item => item.name === name); number++) name = `Eingefügter Text ${number}.txt`;
+    attachments.push({ kind: 'file', name, text: paste.text });
+    renderAttachments();
+    saveDraft();
+    sync();
+    return;
+  }
+  if (draft.disabled || draft.readOnly || draft.value.length - (paste.end - paste.start) + paste.inline.length > draft.maxLength) {
+    return setAttachmentError('Der Text lässt sich gerade nicht vollständig in die Nachricht einfügen.');
+  }
+  draft.focus({ preventScroll: true });
+  draft.setSelectionRange(paste.start, paste.end);
+  // Use native editing when possible so Ctrl+Z can undo the insertion.
+  if (!document.execCommand('insertText', false, paste.inline)) {
+    draft.setRangeText(paste.inline, paste.start, paste.end, 'end');
+    draft.dispatchEvent(new Event('input', { bubbles: true }));
+  }
+}
+$('paste-text-cancel').onclick = closeTextPaste;
+$('paste-text-inline').onclick = () => finishTextPaste(false);
+$('paste-text-attach').onclick = () => finishTextPaste(true);
+textPasteDialog.oncancel = event => { event.preventDefault(); closeTextPaste(); };
 draft.onpaste = event => {
-  const files = [...event.clipboardData.files];
-  if (files.length) { event.preventDefault(); void addAttachments(files); }
+  const clipboard = event.clipboardData;
+  if (!clipboard) return;
+  const files = [...clipboard.files];
+  if (files.length) { event.preventDefault(); void addAttachments(files); return; }
+  const text = clipboard.getData('text/plain');
+  if (!text || draft.disabled || draft.readOnly) return;
+  const inline = text.replace(/\r\n?/g, '\n');
+  const start = draft.selectionStart, end = draft.selectionEnd;
+  const fits = draft.value.length - (end - start) + inline.length <= draft.maxLength;
+  if (fits && (inline.length < longPasteLength || !inline.trim())) return;
+  event.preventDefault();
+  if (textPasteDialog.open) return;
+  const attachmentError = pastedAttachmentError(text);
+  const inlineError = fits ? '' : 'Der Text passt nicht vollständig in die Nachricht.';
+  if (attachmentError && inlineError) return setAttachmentError(`${inlineError} ${attachmentError} Die Zwischenablage bleibt unverändert.`);
+  setAttachmentError();
+  pendingTextPaste = { text, inline, start, end, original: draft.value, scope: draftScope, scopeKey: draftScope.key };
+  $('paste-text-size').textContent = `Der Text umfasst ${inline.length.toLocaleString('de-DE')} Zeichen. Wie möchtest du ihn übernehmen?`;
+  const limit = $('paste-text-limit');
+  limit.textContent = attachmentError || inlineError;
+  limit.hidden = !limit.textContent;
+  $('paste-text-inline').disabled = Boolean(inlineError);
+  $('paste-text-attach').disabled = Boolean(attachmentError);
+  textPasteDialog.showModal();
+  (fits ? $('paste-text-inline') : $('paste-text-attach')).focus();
 };
 const dropArea = document.querySelector('main'), dropHint = $('drop-hint');
 let dragDepth = 0;
@@ -3315,6 +3389,7 @@ function receiveEvent(event) {
     }
     case 'snapshot': void apply(event.state).catch(error => notice(error.message, true)); return;
     case 'disconnected':
+      closeTextPaste();
       clearSearchJump();
       if (endHistoryLoad() || temporary) resetChat();
       if (temporary) selectChatDraft({}, true);

@@ -189,6 +189,16 @@
       <div class="actions" id="ask-actions"></div>
     </form>
   </dialog>
+  <dialog id="paste-text" aria-labelledby="paste-text-title" aria-describedby="paste-text-size paste-text-limit">
+    <h2 id="paste-text-title">Text aus der Zwischenablage</h2>
+    <p id="paste-text-size"></p>
+    <p id="paste-text-limit" class="usage-note" hidden></p>
+    <div class="actions">
+      <button id="paste-text-cancel" type="button" class="secondary">Abbrechen</button>
+      <button id="paste-text-inline" type="button" class="secondary">In Nachricht einfügen</button>
+      <button id="paste-text-attach" type="button" class="primary">Als Anhang übernehmen</button>
+    </div>
+  </dialog>
   <dialog id="link-attach" aria-labelledby="link-attach-heading">
     <h2 id="link-attach-heading">Weblink anhängen</h2>
     <form id="link-form">

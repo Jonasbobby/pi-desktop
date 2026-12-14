@@ -64,6 +64,7 @@ if (!process.versions.electron) {
         let input;
         if (raw.includes('Bitte Datei prüfen')) {
           assert.ok(raw.includes('Hallo Datei'), 'attached file text reaches the model');
+          assert.ok(raw.includes('Datei: Eingefügter Text.txt') && raw.includes('  TEMP-ZWISCHENABLAGE'), 'the selected clipboard attachment reaches the model');
           assert.ok(raw.includes('Weblink: https://example.com/seite?x=1'), 'attached weblink reaches the model');
           input = 'Bitte Datei prüfen';
         } else input = raw.includes(tempText) ? tempText : normalText;
@@ -164,7 +165,13 @@ if (!process.versions.electron) {
       await until('Weblink dialog did not open', () => run("return $('link-attach').open;"));
       await run("$('link-url').value = 'https://example.com/seite?x=1'; $('link-form').dispatchEvent(new Event('submit', { cancelable: true }));");
       await until('Weblink chip did not appear', () => run("return $('attachments').textContent.includes('example.com');"));
-      assert.equal(await run("return $('chat-search').hidden;"), true, 'temporary chat has no chat search');
+      await run(`{
+        const clipboardData = new DataTransfer();
+        clipboardData.setData('text/plain', '  TEMP-ZWISCHENABLAGE\\n'.repeat(220));
+        $('draft').dispatchEvent(new ClipboardEvent('paste', { clipboardData, bubbles: true, cancelable: true }));
+        $('paste-text-attach').click();
+      }`);
+      assert.deepEqual(await run("return [$('chat-search').hidden, $('attachments').childElementCount];"), [true, 3]);
       await run("input('Bitte Datei prüfen'); $('send').click();");
       await until('Attachment reply did not arrive', () => run("return $('chat').textContent.includes('Fixture reply Bitte Datei prüfen') && !$('new').disabled;"));
       assert.equal(requests, 5);
@@ -182,7 +189,7 @@ if (!process.versions.electron) {
     const journals = journalContents();
     assert.equal(journals.length, 1);
     assert.match(journals[0], new RegExp(normalText));
-    assert.ok(!journals[0].includes(tempText) && !journals[0].includes(tempDraft) && !journals[0].includes('Hallo Datei'));
+    assert.ok(!journals[0].includes(tempText) && !journals[0].includes(tempDraft) && !journals[0].includes('Hallo Datei') && !journals[0].includes('TEMP-ZWISCHENABLAGE'));
     const storage = await run('return Object.entries(localStorage);');
     assert.ok(!JSON.stringify(storage).includes(tempDraft));
     assert.ok(!storage.some(([key]) => (key.startsWith('pi-desktop-draft:') || key.startsWith('pi-desktop-chat-position:')) && key.includes('pi-desktop:temporary')));
