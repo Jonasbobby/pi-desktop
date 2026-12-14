@@ -3,6 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const { execFileSync } = require('node:child_process');
 const { app, BrowserWindow, dialog } = require('electron');
 const { chatManager } = require('../chat-sessions.cjs');
 const { projectIdentityFor } = require('../main/project-identity.cjs');
@@ -41,6 +42,18 @@ async function verify() {
     app.exit(0);
     return;
   }
+  const git = (...args) => execFileSync('git', ['-C', to, ...args], { windowsHide: true,
+    env: { ...process.env, GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: path.join(root, 'absent-git-config') } });
+  git('init', '--quiet', '--template=', '--initial-branch=feature/demo');
+  git('config', 'user.name', 'Synthetic Git Fixture');
+  git('config', 'user.email', 'fixture@example.invalid');
+  const tracked = path.join(to, 'notiz.txt'), targetIndex = path.join(to, '.git', 'index');
+  fs.writeFileSync(tracked, 'Ausgang\n');
+  git('add', '--', 'notiz.txt'); git('commit', '--quiet', '--no-gpg-sign', '-m', 'Fixture');
+  fs.writeFileSync(tracked, 'Vorgemerkter Inhalt\n');
+  git('add', '--', 'notiz.txt');
+  fs.writeFileSync(tracked, 'Nicht vorgemerkter Inhalt\n');
+  const indexBefore = fs.readFileSync(targetIndex);
   const journal = manager.create(from, path.join(profile, 'sessions', identity.sessionKey));
   journal.appendMessage({ role: 'user', content: [{ type: 'text', text: 'Isolated test' }], timestamp: 1700000000000 });
   journal.appendMessage({ role: 'assistant', content: [{ type: 'text', text: 'Original chat body' }], provider: 'offline', model: 'test', api: 'openai-completions',
@@ -90,6 +103,29 @@ async function verify() {
   const { hits } = await run("return window.pi['chat-search']('Original chat body');");
   assert.deepEqual(hits.map(hit => [hit.projectId, hit.id, hit.projectLabel]), [[identity.projectId, sessionId, 'project-copy']]);
 
+  const initialSize = window.getContentSize();
+  window.setContentSize(690, 500);
+  await until('Real Git branch did not appear in a narrow window', () => run("return innerWidth < 750 && !$('git-branch').hidden && $('git-branch').textContent === 'feature/demo';"));
+  const chatWidth = await run("return $('chat-column').getBoundingClientRect().width;");
+  await run("$('git-branch').click();");
+  await until('Real Git status did not show both layers', () => run("return document.querySelectorAll('.git-changes-group button').length === 2;"));
+  assert.equal(await run("return $('chat-column').getBoundingClientRect().width;"), chatWidth, 'the Git view overlays rather than squeezes the chat on a narrow window');
+  const selectDiff = index => run(`document.querySelectorAll('.git-changes-group button')[${index}].click();`);
+  const patch = prefix => until(`Git diff did not show ${prefix}`, () => run(`return document.querySelector('.git-changes-patch').textContent.includes(${JSON.stringify(prefix)});`));
+  await selectDiff(0);
+  await patch('+Vorgemerkter Inhalt');
+  assert.ok(!(await run("return document.querySelector('.git-changes-patch').textContent;")).includes('Nicht vorgemerkter Inhalt'));
+  await run("document.querySelector('.git-changes-detail > button').click();");
+  await selectDiff(1);
+  await patch('+Nicht vorgemerkter Inhalt');
+  assert.deepEqual(fs.readFileSync(targetIndex), indexBefore);
+  app.emit('second-instance', {}, [`--project=${general}`]);
+  await until('Git panel survived a change to the folderless workspace', () => run("return $('title').textContent === 'Allgemein' && $('workspace').hidden && $('git-branch').hidden && !$('new').disabled;"));
+  assert.deepEqual(await run("return window.pi['git-status']();"), { status: 'unavailable' });
+  window.setContentSize(...initialSize);
+  app.emit('second-instance', {}, [`--project=${to}`]);
+  await until('Could not restore the project after the Git check', () => run("return $('title').textContent === 'project-copy / Original chat' && !$('new').disabled;"));
+
   await run("menu(document.querySelector('.chat-row'), 'Eigener Titel…'); $('chat-title-input').value = 'Local title'; $('chat-title-save').click();");
   await until('Title was not saved through real IPC', () => run("return $('title').textContent.endsWith(' / Local title');"));
   assert.equal(JSON.parse(read(organization)).projects[identity.projectId].chats[sessionId].title, 'Local title');
@@ -130,7 +166,9 @@ async function verify() {
     article.querySelector('.answer-head').focus();
   `);
   await until('Favorite was lost after relinking back', () => run("return [...document.querySelectorAll('article.assistant')].find(node => node.textContent.includes('Original chat body'))?.querySelector('.answer-favorite')?.textContent === '★';"));
-  console.log('Project relink, chat organization and favorites passed through real IPC and managed Pi');
+  await run(`menu([...document.querySelectorAll('.project-open-button')].find(button => button.title === ${JSON.stringify(from)}), 'Git-Änderungen');`);
+  await until('Git panel did not explain a project without Git', () => run("return $('workspace-content').textContent.includes('liegt nicht in einem Git-Repository');"));
+  console.log('Project relink, Git changes, chat organization and favorites passed through real IPC and managed Pi');
   app.quit();
 }
 verify().catch(error => { console.error(error); app.exit(1); });

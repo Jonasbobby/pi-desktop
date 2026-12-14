@@ -211,6 +211,7 @@ main { min-height: 0; display: flex; flex-direction: column; }
   padding: 4px 9px; border: 1px solid var(--tint-line); border-radius: 999px;
   background: var(--tint); color: var(--tint-text); font-size: 12px; font-weight: 650;
 }
+.git-branch:hover { background: var(--tint-strong); border-color: var(--accent); }
 .chat-find {
   display: flex; flex: none; align-items: center; gap: 8px;
   padding: 8px clamp(14px, 4vw, 34px); border-bottom: 1px solid var(--line); background: var(--panel);
@@ -246,6 +247,17 @@ h1 { margin: 0; font-size: 19px; }
 }
 .workspace-head h2 { flex: 1; min-width: 0; margin: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 16px; }
 .workspace-content { flex: 1; min-height: 0; overflow: auto; padding: 14px; outline: none; }
+.git-changes-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.git-changes-heading button, .git-changes-detail > button { flex: none; padding: 5px 8px; font-size: 12px; }
+.git-changes-branch { min-width: 0; margin: 0; overflow-wrap: anywhere; font-weight: 650; }
+.git-changes h3 { margin: 14px 0 6px; font-size: 13px; overflow-wrap: anywhere; }
+.git-changes-group ul { list-style: none; display: grid; gap: 4px; padding: 0; margin: 0; }
+.git-change-row { display: flex; width: 100%; gap: 8px; padding: 5px 7px; align-items: baseline; text-align: start; }
+button.git-change-row { background: var(--button); border-color: var(--line); }
+.git-change-kind { color: var(--muted); font-size: 11px; flex: none; }
+.git-change-path { min-width: 0; font-size: 13px; overflow-wrap: anywhere; }
+.git-changes-detail { margin-top: 12px; }
+.git-changes-patch { margin: 8px 0 0; padding: 10px; overflow: auto; max-width: 100%; border: 1px solid var(--line); border-radius: var(--control-radius); font-size: 12px; white-space: pre; }
 .workspace-resize { position: absolute; z-index: 2; top: 0; bottom: 0; inset-inline-start: -5px; width: 10px; cursor: col-resize; touch-action: none; }
 .workspace-resize:hover, .workspace-resize:focus-visible { background: var(--tint-strong); outline: none; }
 .workspace.expanded .workspace-resize { display: none; }

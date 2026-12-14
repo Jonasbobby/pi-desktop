@@ -42,6 +42,7 @@ files:
   - main/message-favorites.cjs
   - main/pdf-text.cjs
   - main/pdf-text-worker.cjs
+  - main/git-changes.cjs
   - main/project-relocation.cjs
   - main/project-cwd.cjs
   - preload.cjs
@@ -53,6 +54,7 @@ files:
   - renderer/chat-scroll.js
   - renderer/search-jump.js
   - renderer/answer-actions.js
+  - renderer/git-changes.js
   - renderer/markdown-stream.js
   - renderer/tool-output.js
   - renderer/theme-selection.js

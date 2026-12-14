@@ -19,6 +19,7 @@ const { contextFiles, readContext, saveContext, projectContextDraft, createProje
 const { promptImages } = require('./images.cjs');
 const { promptTextSections } = require('./prompt-attachments.cjs');
 const { createPdfReader } = require('./main/pdf-text.cjs');
+const { readGitStatus, readGitDiff } = require('./main/git-changes.cjs');
 const { providerRuntime, providerList, AuthFlow } = require('./provider-auth.cjs');
 const { chatManager, normalizedChatName } = require('./chat-sessions.cjs');
 const { createChatIndex } = require('./chat-index.cjs');
@@ -922,9 +923,31 @@ function gitBranch(directory) {
     });
   });
 }
+let gitInspection;
+const gitInspections = new Set();
+async function inspectGit(read) {
+  if (!backend || !cwd || general || changing || quitting) return { status: 'unavailable' };
+  checkActiveProject();
+  const directory = cwd, identity = projectIdentity, client = backend;
+  gitInspection?.abort();
+  const job = gitInspection = new AbortController();
+  const work = read(directory, job.signal);
+  gitInspections.add(work);
+  try {
+    const result = await work;
+    if (job.signal.aborted || identity !== projectIdentity || client !== backend || changing) return { status: 'unavailable' };
+    checkActiveProject();
+    return result;
+  } finally {
+    gitInspections.delete(work);
+    if (gitInspection === job) gitInspection = undefined;
+  }
+}
 function handlers() {
   handle('close-window', () => { if (window && !window.isDestroyed()) window.close(); });
   handle('git-branch', () => { checkActiveProject(); return gitBranch(cwd); });
+  handle('git-status', () => inspectGit(readGitStatus));
+  handle('git-diff', (file, layer) => inspectGit((directory, signal) => readGitDiff(directory, file, layer, signal)));
   handle('pi-update-check', runtimeUpdates.check);
   handle('pi-update-install', runtimeUpdates.install);
   handle('copy-code', text => {
@@ -1344,7 +1367,7 @@ if (isSetup) {
   });
   app.on('window-all-closed', () => app.quit());
   app.once('will-quit', event => {
-    const closing = [chatIndex.close(), chatSearch.close(), pdfReader.close()].filter(Boolean);
+    const closing = [chatIndex.close(), chatSearch.close(), pdfReader.close(), ...gitInspections].filter(Boolean);
     if (!closing.length) return;
     event.preventDefault();
     void Promise.allSettled(closing).then(() => app.quit());
@@ -1358,6 +1381,7 @@ if (isSetup) {
       return;
     }
     quitting = true;
+    gitInspection?.abort();
     const pendingUpdate = runtimeUpdates.cancelInstallation();
     if (pendingUpdate) {
       event.preventDefault();

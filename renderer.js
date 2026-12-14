@@ -576,8 +576,8 @@ function setWorkspaceExpanded(expanded) {
   button.title = button.getAttribute('aria-label');
   if (expanded) workspaceContent.focus({ preventScroll: true });
 }
-function openWorkspace(title, node) {
-  workspaceReturnFocus = document.activeElement;
+function openWorkspace(title, node, returnFocus = document.activeElement) {
+  workspaceReturnFocus = returnFocus;
   $('workspace-title').textContent = title || 'Arbeitsbereich';
   workspaceContent.replaceChildren();
   if (node) workspaceContent.append(node);
@@ -890,6 +890,8 @@ function openWorkspaceMenu(event, key, trigger) {
     action: () => $('context-open').click(),
   });
   if (key !== 'general') {
+    if (isActive) items.push({ label: 'Git-Änderungen', disabled: !ready || locked,
+      action: () => openProjectGitChanges(trigger) });
     items.push({
       label: 'Projekt erneut verknüpfen…', disabled: unavailable || isActive,
       action: () => runChange(() => api['project-relink'](key), true),
@@ -1180,7 +1182,8 @@ function setChatProject(state) {
     scheduleChatSearch();
     if (renameDialog.open) renameDialog.close();
   }
-  if (modeChanged || projectId !== chatProject?.projectId || cwd !== chatProject?.cwd) {
+  if (modeChanged || general !== chatProject?.general || projectId !== chatProject?.projectId || cwd !== chatProject?.cwd) {
+    closeGitWorkspace();
     chatOrgRequest++;
     chatOrgProjectId = chatOrgTarget = undefined;
     chatOrg = { chats: {}, groups: [] };
@@ -1260,6 +1263,17 @@ function displayPath() {
     : general ? 'Stelle eine Frage oder lass dir etwas erklären – ohne Projektordner.'
     : cwd ? 'Beschreibe deine Aufgabe oder stelle eine Frage zum Projekt.' : 'Schreib schon mal deine Nachricht. Zum Senden wähle links Allgemein oder einen Projektordner.';
 }
+function openProjectGitChanges(trigger) {
+  if (!ready || !cwd || general || locked) return;
+  if (narrowWindow.matches) setNavigation(false);
+  const view = createGitChangesView({ api, mk });
+  openWorkspace('Git-Änderungen', view.node, trigger);
+  void view.load();
+}
+function closeGitWorkspace() {
+  if (workspaceContent.firstElementChild?.classList.contains('git-changes')) closeWorkspace();
+}
+$('git-branch').onclick = () => openProjectGitChanges($('git-branch'));
 let branchRequest = 0;
 async function refreshGitBranch() {
   const request = ++branchRequest, project = cwd, isGeneral = general, chip = $('git-branch');
@@ -1268,7 +1282,7 @@ async function refreshGitBranch() {
   try {
     const branch = await api['git-branch']();
     if (request !== branchRequest || project !== cwd || general !== isGeneral) return;
-    if (branch) { chip.textContent = branch; chip.title = `Git-Branch: ${branch}`; chip.hidden = false; }
+    if (branch) { chip.textContent = branch; chip.title = `Git-Änderungen anzeigen · Branch: ${branch}`; chip.setAttribute('aria-label', chip.title); chip.hidden = false; }
     else chip.textContent = '';
   } catch { /* No branch chip outside a repository or without Git. */ }
 }
@@ -3440,6 +3454,7 @@ function receiveEvent(event) {
     case 'snapshot': void apply(event.state).catch(error => notice(error.message, true)); return;
     case 'disconnected':
       if (usageDialog.open) usageDialog.close();
+      closeGitWorkspace();
       closeTextPaste();
       clearSearchJump();
       if (endHistoryLoad() || temporary) resetChat();
