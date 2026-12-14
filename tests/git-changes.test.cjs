@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { test } = require('node:test');
-const { readGitStatus, readGitDiff } = require('../main/git-changes.cjs');
+const { readGitStatus, readGitDiff, readGitCommitPreview } = require('../main/git-changes.cjs');
 
 function fixture(t) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'pi-git-test-'));
@@ -110,6 +110,76 @@ test('keeps effective line endings and ignore rules without importing the Git co
   const expected = git('--no-optional-locks', 'status', '--porcelain', '--', 'zeilen.txt').trim() ? ['zeilen.txt'] : [];
   assert.deepEqual((await readGitStatus(root)).files.map(file => file.path), expected);
   assert.deepEqual(await readGitDiff(root, 'zeilen.txt', 'worktree'), { status: 'empty' });
+});
+
+test('previews exactly the chosen staged snapshots and detects changes outside that selection', async t => {
+  const { root, git, write, init, commit } = fixture(t);
+  init();
+  write('arbeit.txt', 'Basis\n');
+  write('andere.txt', 'Andere Basis\n');
+  commit();
+  write('arbeit.txt', 'Nur Vorgemerkt\n');
+  write('andere.txt', 'Andere vorgemerkte Arbeit\n');
+  git('add', '--all');
+  write('arbeit.txt', 'Nicht im Index\n');
+  const index = path.join(root, '.git', 'index'), before = fs.readFileSync(index);
+  const preview = await readGitCommitPreview(root, ['arbeit.txt']);
+  assert.equal(preview.status, 'ready');
+  assert.equal(preview.excluded, 1);
+  assert.match(preview.suggestion, /arbeit\.txt/);
+  assert.deepEqual(preview.entries.map(entry => entry.label), ['arbeit.txt']);
+  assert.match(preview.entries[0].text, /\+Nur Vorgemerkt/);
+  assert.doesNotMatch(preview.entries[0].text, /Nicht im Index|Andere vorgemerkte Arbeit/);
+  write('arbeit.txt', 'Noch ein ungestagter Stand\n');
+  assert.deepEqual(await readGitCommitPreview(root, ['arbeit.txt'], preview.revision), { status: 'unchanged' });
+  assert.deepEqual(fs.readFileSync(index), before);
+  write('andere.txt', 'Zweiter vorgemerkter Stand\n');
+  git('add', '--', 'andere.txt');
+  assert.deepEqual(await readGitCommitPreview(root, ['arbeit.txt'], preview.revision), { status: 'changed' });
+  const refreshed = await readGitCommitPreview(root, ['arbeit.txt']);
+  git('switch', '-q', '-c', 'same-head');
+  assert.deepEqual(await readGitCommitPreview(root, ['arbeit.txt'], refreshed.revision), { status: 'changed' });
+});
+
+test('marks unreviewable staged changes without returning sensitive diff text or other files', async t => {
+  const { root, git, init, write, commit } = fixture(t);
+  init();
+  write('wechsel', 'Alte Datei\n');
+  commit();
+  fs.unlinkSync(path.join(root, 'wechsel'));
+  fs.mkdirSync(path.join(root, 'wechsel'));
+  write('wechsel/innen.txt', 'Darf nicht ins Diff der Löschung\n');
+  write('.env.fixture', 'synthetischer Wert\n');
+  write('config.txt', `apiKey = '${'gh' + 'p_' + 'X'.repeat(36)}'\n`);
+  write('binär.bin', Buffer.from([0, 0, 123, 5]));
+  write('gross.txt', 'Befüllter synthetischer Text.\n'.repeat(18000));
+  git('add', '--all');
+  const result = await readGitCommitPreview(root, ['.env.fixture', 'config.txt', 'binär.bin', 'gross.txt', 'wechsel']);
+  assert.equal(result.status, 'ready');
+  assert.equal(result.excluded, 1);
+  assert.deepEqual(result.entries.map(entry => entry.warning), ['sensitive-path', 'sensitive-content', 'binary', 'large', 'unsupported']);
+  assert.ok(result.entries.every(entry => !Object.hasOwn(entry, 'text')));
+});
+
+test('previews staged additions on an unborn branch but rejects intent-to-add, out-of-scope paths and merge state', async t => {
+  const { root, git, init, write } = fixture(t);
+  init();
+  fs.mkdirSync(path.join(root, 'projekt'));
+  write('projekt/neu.txt', 'Vorgemerkter Anfang\n');
+  write('projekt/absicht.txt', 'Noch nicht vorgemerkt\n');
+  write('fremd.txt', 'Andere Auswahl\n');
+  git('add', '--', 'projekt/neu.txt', 'fremd.txt');
+  git('add', '-N', '--', 'projekt/absicht.txt');
+  const sub = path.join(root, 'projekt');
+  const result = await readGitCommitPreview(sub, ['projekt/neu.txt']);
+  assert.equal(result.status, 'ready');
+  assert.equal(result.excluded, 1);
+  assert.equal(result.entries[0].label, 'neu.txt');
+  assert.match(result.entries[0].text, /\+Vorgemerkter Anfang/);
+  assert.deepEqual(await readGitCommitPreview(sub, ['projekt/absicht.txt']), { status: 'changed' });
+  assert.deepEqual(await readGitCommitPreview(sub, ['fremd.txt']), { status: 'invalid-selection' });
+  write('.git/MERGE_HEAD', `${'0'.repeat(40)}\n`);
+  assert.deepEqual(await readGitCommitPreview(root, ['projekt/neu.txt'], result.revision), { status: 'operation' });
 });
 
 test('does not use configured filter helpers for the read-only view', async t => {

@@ -19,7 +19,7 @@ const { contextFiles, readContext, saveContext, projectContextDraft, createProje
 const { promptImages } = require('./images.cjs');
 const { promptTextSections } = require('./prompt-attachments.cjs');
 const { createPdfReader } = require('./main/pdf-text.cjs');
-const { readGitStatus, readGitDiff } = require('./main/git-changes.cjs');
+const { readGitStatus, readGitDiff, readGitCommitPreview } = require('./main/git-changes.cjs');
 const { providerRuntime, providerList, AuthFlow } = require('./provider-auth.cjs');
 const { chatManager, normalizedChatName } = require('./chat-sessions.cjs');
 const { createChatIndex } = require('./chat-index.cjs');
@@ -948,6 +948,7 @@ function handlers() {
   handle('git-branch', () => { checkActiveProject(); return gitBranch(cwd); });
   handle('git-status', () => inspectGit(readGitStatus));
   handle('git-diff', (file, layer) => inspectGit((directory, signal) => readGitDiff(directory, file, layer, signal)));
+  handle('git-commit-preview', (selection, revision) => inspectGit((directory, signal) => readGitCommitPreview(directory, selection, revision, signal)));
   handle('pi-update-check', runtimeUpdates.check);
   handle('pi-update-install', runtimeUpdates.install);
   handle('copy-code', text => {

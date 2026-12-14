@@ -55,6 +55,7 @@ files:
   - renderer/search-jump.js
   - renderer/answer-actions.js
   - renderer/git-changes.js
+  - renderer/git-commit-preview.js
   - renderer/markdown-stream.js
   - renderer/tool-output.js
   - renderer/theme-selection.js

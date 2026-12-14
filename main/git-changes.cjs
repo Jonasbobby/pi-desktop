@@ -1,4 +1,5 @@
 const { execFile } = require('node:child_process');
+const { createHash } = require('node:crypto');
 const fs = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
@@ -8,6 +9,9 @@ const exec = promisify(execFile);
 const MAX_ROWS = 300;
 const MAX_INDEX = 16 * 1024 * 1024;
 const MAX_PATCH = 256 * 1024;
+const MAX_PREVIEW_BYTES = 384 * 1024;
+const MAX_PREVIEW_FILES = 20;
+const utf8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
 const GIT_TIMEOUT = 5000;
 const viewError = code => Object.assign(new Error(code), { viewCode: code });
 
@@ -40,9 +44,9 @@ async function findGit(project) {
   }
   throw viewError('missing-git');
 }
-function git(executable, args, { signal, env, maxBuffer = 64 * 1024 }) {
+function git(executable, args, { signal, env, maxBuffer = 64 * 1024, encoding = 'utf8' }) {
   return exec(executable, ['--no-pager', '--no-optional-locks', '--no-lazy-fetch', '--literal-pathspecs', ...args], {
-    cwd: path.dirname(executable), env, signal, maxBuffer, timeout: GIT_TIMEOUT, windowsHide: true,
+    cwd: path.dirname(executable), env, signal, maxBuffer, encoding, timeout: GIT_TIMEOUT, windowsHide: true,
   }).then(value => value.stdout);
 }
 async function metadata(directory, env, signal) {
@@ -69,17 +73,22 @@ async function metadata(directory, env, signal) {
   delete configEnv.GIT_CONFIG_NOSYSTEM;
   const optional = error => { if (error.code !== 1) throw error; return ''; };
   const configQuery = (...opts) => git(executable, [...args, 'config', '--includes', '--null', ...opts], { env: configEnv, signal }).catch(optional);
-  const [branch, commit, config, ignoreFile] = await Promise.all([
-    query('symbolic-ref', '--quiet', '--short', 'HEAD').catch(optional),
-    query('rev-parse', '--verify', '--quiet', 'HEAD^{commit}').catch(optional),
-    configQuery('--get-regexp', '^core\\.(filemode|ignorecase|autocrlf|eol|symlinks)$'),
+  const readHead = async () => {
+    const [branch, commit] = await Promise.all([
+      query('symbolic-ref', '--quiet', 'HEAD').catch(optional),
+      query('rev-parse', '--verify', '--quiet', 'HEAD^{commit}').catch(optional),
+    ]);
+    const ref = branch.trim(), oid = commit.trim();
+    if ((oid && !new RegExp(`^[a-f0-9]{${lines[3] === 'sha256' ? 64 : 40}}$`).test(oid)) || (!oid && !ref)) throw viewError('unsupported');
+    return { ref, oid };
+  };
+  const [{ ref, oid }, config, ignoreFile] = await Promise.all([
+    readHead(), configQuery('--get-regexp', '^core\\.(filemode|ignorecase|autocrlf|eol|symlinks)$'),
     configQuery('--path', '--get', 'core.excludesFile'),
   ]);
-  const oid = commit.trim();
-  if ((oid && !new RegExp(`^[a-f0-9]{${lines[3] === 'sha256' ? 64 : 40}}$`).test(oid)) || (!oid && !branch.trim())) throw viewError('unsupported');
   const configuredIgnore = ignoreFile.replace(/\0$/, '');
   const globalIgnore = ignoreFile ? configuredIgnore && path.resolve(root, configuredIgnore) : path.join(xdg, 'git', 'ignore');
-  return { root, project, gitDir, common, branch: branch.trim(), oid, format: lines[3], config, globalIgnore, executable };
+  return { root, project, gitDir, common, ref, branch: ref.replace(/^refs\/heads\//, ''), oid, format: lines[3], config, globalIgnore, executable, readHead };
 }
 
 async function copyMetadata(source, target, limit) {
@@ -119,11 +128,11 @@ async function withReadView(directory, signal, read) {
       copyMetadata(path.join(meta.common, 'info', 'attributes'), path.join(info, 'attributes'), 1024 * 1024),
       resolvedIgnore && copyMetadata(resolvedIgnore, globalIgnore, 1024 * 1024),
     ]);
-    env.GIT_OBJECT_DIRECTORY = objects;
-    const run = (args, maxBuffer) => git(meta.executable, [
+    const viewEnv = { ...env, GIT_OBJECT_DIRECTORY: objects };
+    const run = (args, maxBuffer, encoding) => git(meta.executable, [
       '--git-dir', scratch, '--work-tree', meta.root, '-C', meta.root,
       '-c', 'core.fsmonitor=false', '-c', 'diff.autoRefreshIndex=false', '-c', `core.excludesFile=${globalIgnore}`, ...args,
-    ], { signal, env, maxBuffer });
+    ], { signal, env: viewEnv, maxBuffer, encoding });
     const scope = path.relative(meta.root, meta.project).split(path.sep).join('/') || '.';
     return await read(meta, run, scope);
   } finally {
@@ -160,7 +169,7 @@ function statusRows(output, root, project) {
 function resultError(error) {
   if (error.viewCode) return { status: error.viewCode };
   if (error.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER') return { status: 'large' };
-  if (/shared index|sharedindex\./i.test(error.stderr || '')) return { status: 'unsupported' };
+  if (/shared index|sharedindex\./i.test(String(error.stderr || ''))) return { status: 'unsupported' };
   return { status: 'unavailable' };
 }
 
@@ -194,4 +203,106 @@ async function readGitDiff(directory, file, layer, signal) {
   } catch (error) { return resultError(error); }
 }
 
-module.exports = { readGitStatus, readGitDiff };
+function stagedInventory(raw) {
+  const files = new Map();
+  let conflicts = false, count = 0;
+  for (let offset = 0; offset < raw.length;) {
+    const separator = raw.indexOf(0, offset);
+    const end = separator < 0 ? -1 : raw.indexOf(0, separator + 1);
+    if (end < 0) throw viewError('unsupported');
+    const header = /^:([0-7]{6}) ([0-7]{6}) [a-f0-9]+ [a-f0-9]+ ([A-Z])$/.exec(raw.toString('ascii', offset, separator));
+    if (!header) throw viewError('unsupported');
+    if (header[3] === 'U') conflicts = true;
+    count++;
+    try { files.set(utf8.decode(raw.subarray(separator + 1, end)), { from: header[1], to: header[2], change: header[3] }); }
+    catch { /* Preserve these path bytes in the digest but don't offer a lossy name as a selection. */ }
+    offset = end + 1;
+  }
+  return { files, count, conflicts };
+}
+async function verifyCommitBasis(meta) {
+  const markers = ['MERGE_HEAD', 'CHERRY_PICK_HEAD', 'REVERT_HEAD', 'REBASE_HEAD', 'rebase-apply', 'rebase-merge', 'sequencer', 'index.lock'];
+  const [head, ...operation] = await Promise.all([meta.readHead(), ...markers.map(async marker => {
+    try { await fs.lstat(path.join(meta.gitDir, marker)); return true; }
+    catch (error) { if (error.code === 'ENOENT') return false; throw error; }
+  })]);
+  if (operation.some(Boolean)) throw viewError('operation');
+  if (head.oid !== meta.oid || head.ref !== meta.ref) throw viewError('changed');
+}
+function sensitiveFilename(file) {
+  const name = file.split('/').at(-1).toLowerCase();
+  return /^(\.env(?:[._-].*)?|\.netrc|\.npmrc|\.pypirc|auth\.json|credentials(?:\.json)?|secrets\.(?:json|ya?ml)|id_(?:rsa|dsa|ecdsa|ed25519))$/.test(name) ||
+    /\.(?:key|pem|pfx|p12|ppk|kdbx)$/.test(name);
+}
+function sensitivePatch(text) {
+  const risky = /-----BEGIN [A-Z ]*PRIVATE KEY-----|\b(?:github_pat_[A-Za-z0-9_]{20,}|gh[pousr]_[A-Za-z0-9]{30,}|sk-(?:proj-|ant-)?[A-Za-z0-9_-]{20,}|(?:AKIA|ASIA)[A-Z0-9]{16})\b|\b(?:api[_-]?key|client[_-]?secret|access[_-]?token|password)\b["']?\s*[:=]\s*["'][^"'\r\n]{8,}["']/i;
+  let inHunk = false;
+  for (const line of text.split('\n')) {
+    if (line.startsWith('diff --git ')) inHunk = false;
+    if (line.startsWith('@@ ')) inHunk = true;
+    if (inHunk && /^[ +\-]/.test(line) && risky.test(line.slice(1))) return true;
+  }
+  return false;
+}
+const allowedModes = new Set(['000000', '100644', '100755']);
+const cachedPatchArgs = ['diff', '--cached', '--no-ext-diff', '--no-textconv', '--ignore-submodules=all', '--no-renames', '--no-color', '--ita-invisible-in-index', '--unified=3'];
+async function previewEntry(run, file, staged, budget) {
+  if (sensitiveFilename(file)) return { warning: 'sensitive-path' };
+  if (!allowedModes.has(staged.from) || !allowedModes.has(staged.to) || !['A', 'D', 'M', 'T'].includes(staged.change)) {
+    return { warning: 'unsupported' };
+  }
+  if (!budget) return { warning: 'large' };
+  try {
+    const raw = await run([...cachedPatchArgs, '--', file], Math.min(MAX_PATCH, budget), 'buffer');
+    let text;
+    try { text = utf8.decode(raw); } catch { return { warning: 'binary', bytes: raw.length }; }
+    if (/^Binary files .* differ\r?$/m.test(text) || text.includes('\0')) return { warning: 'binary', bytes: raw.length };
+    // A Git pathspec can match a directory too; never show a multi-file patch here.
+    if ((text.match(/^diff --git /gm) || []).length !== 1) return { warning: 'unsupported' };
+    if (sensitivePatch(text)) return { warning: 'sensitive-content', bytes: raw.length };
+    return { text, bytes: raw.length };
+  } catch (error) {
+    if (resultError(error).status === 'large') return { warning: 'large' };
+    throw error;
+  }
+}
+
+async function readGitCommitPreview(directory, selection, previousRevision, signal) {
+  if (!Array.isArray(selection) || !selection.length || selection.length > MAX_PREVIEW_FILES ||
+      selection.some(file => typeof file !== 'string' || file.length > 4096) || new Set(selection).size !== selection.length ||
+      (previousRevision !== undefined && (typeof previousRevision !== 'string' || !/^[a-f0-9]{64}$/.test(previousRevision)))) return { status: 'invalid-selection' };
+  const readSignal = signal ? AbortSignal.any([signal, AbortSignal.timeout(15000)]) : AbortSignal.timeout(15000);
+  try {
+    return await withReadView(directory, readSignal, async (meta, run) => {
+      if (selection.some(file => !insideProject(meta.root, meta.project, file))) return { status: 'invalid-selection' };
+      await verifyCommitBasis(meta);
+      // Hash the full raw inventory without publishing paths or patches outside the active project.
+      const raw = await run(['diff', '--cached', '--raw', '-z', '--no-abbrev', '--no-renames', '--no-ext-diff', '--no-textconv', '--ita-invisible-in-index', '--ignore-submodules=none', '--'], 2 * 1024 * 1024, 'buffer');
+      const staged = stagedInventory(raw);
+      if (staged.conflicts) return { status: 'operation' };
+      const revision = createHash('sha256').update(JSON.stringify([meta.gitDir, meta.project, meta.ref, meta.oid, [...selection].sort()])).update('\0').update(raw).digest('hex');
+      if (previousRevision !== undefined) {
+        await verifyCommitBasis(meta);
+        return { status: revision === previousRevision ? 'unchanged' : 'changed' };
+      }
+      if (!selection.every(file => staged.files.has(file))) return { status: 'changed' };
+      const entries = [];
+      let budget = MAX_PREVIEW_BYTES;
+      for (const file of selection) {
+        const parts = staged.files.get(file);
+        const overlaps = raw.includes(Buffer.from(`\0${file}/`));
+        const { bytes = 0, ...preview } = overlaps ? { warning: 'unsupported' } : await previewEntry(run, file, parts, budget);
+        budget -= bytes;
+        const label = path.relative(meta.project, path.join(meta.root, ...file.split('/'))).split(path.sep).join('/');
+        entries.push({ label, change: parts.change, ...preview });
+      }
+      await verifyCommitBasis(meta);
+      const name = selection[0].split('/').at(-1).replace(/[\p{Cc}\u2028\u2029]/gu, ' ').slice(0, 60);
+      const verb = { A: 'Ergänze', D: 'Entferne' }[entries[0].change] || 'Aktualisiere';
+      const suggestion = entries.length === 1 ? `${verb} ${name}` : `Aktualisiere ${entries.length} Dateien`;
+      return { status: 'ready', revision, entries, suggestion, excluded: staged.count - entries.length };
+    });
+  } catch (error) { return resultError(error); }
+}
+
+module.exports = { readGitStatus, readGitDiff, readGitCommitPreview };

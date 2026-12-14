@@ -9,7 +9,14 @@ function createGitChangesView({ api, mk }) {
   const status = mk('p', 'usage-note');
   status.setAttribute('role', 'status');
   const groups = mk('div');
-  summary.append(status, groups);
+  const prepare = mk('button', 'secondary', 'Commit-Vorschau …');
+  prepare.type = 'button';
+  const selectedCount = mk('span', 'usage-note');
+  selectedCount.setAttribute('role', 'status');
+  const selectionBar = mk('div', 'git-commit-actions');
+  selectionBar.hidden = true;
+  selectionBar.append(prepare, selectedCount);
+  summary.append(status, selectionBar, groups);
   const detail = mk('section', 'git-changes-detail');
   detail.hidden = true;
   const back = mk('button', 'secondary', '← Zur Übersicht');
@@ -41,6 +48,28 @@ function createGitChangesView({ api, mk }) {
   ];
   let revision = 0, selectedButton, summaryScroll = 0;
   const current = request => revision === request && node.isConnected;
+  const selected = new Set(), selectionLimit = 20;
+  const preview = createGitCommitPreview({ api, mk, errorMessages: messages, onBack: () => {
+    preview.close();
+    summary.hidden = false;
+    prepare.focus({ preventScroll: true });
+    node.parentElement.scrollTop = summaryScroll;
+  } });
+  node.append(preview.node);
+  function updateSelection() {
+    prepare.disabled = selected.size === 0;
+    selectedCount.textContent = `${selected.size} von max. ${selectionLimit} ausgewählt`;
+    for (const input of groups.querySelectorAll('input[type="checkbox"]')) input.disabled = selected.size >= selectionLimit && !input.checked;
+  }
+  prepare.onclick = () => {
+    if (!selected.size) return;
+    revision++;
+    summaryScroll = node.parentElement.scrollTop;
+    summary.hidden = true;
+    detail.hidden = true;
+    node.parentElement.scrollTop = 0;
+    preview.open([...selected]);
+  };
 
   async function showDiff(file, layer, group, trigger) {
     const request = ++revision;
@@ -88,6 +117,18 @@ function createGitChangesView({ api, mk }) {
           control.setAttribute('aria-label', `${label}: ${file.label} – ${title}, Diff anzeigen`);
           control.onclick = () => void showDiff(file, layer, title, control);
         }
+        if (layer === 'index') {
+          const box = mk('input');
+          box.type = 'checkbox';
+          box.setAttribute('aria-label', `Vorgemerkte Fassung auswählen: ${file.label}`);
+          box.onchange = () => {
+            if (box.checked && selected.size < selectionLimit) selected.add(file.path);
+            else { selected.delete(file.path); box.checked = false; }
+            updateSelection();
+          };
+          row.classList.add('git-selectable-row');
+          row.append(box);
+        }
         row.append(control);
         list.append(row);
       }
@@ -98,7 +139,10 @@ function createGitChangesView({ api, mk }) {
   async function load() {
     const request = ++revision;
     detail.hidden = true;
+    preview.close();
     summary.hidden = false;
+    selectionBar.hidden = true;
+    selected.clear();
     selectedButton = undefined;
     patch.textContent = '';
     branch.textContent = 'Git · Nur lesen';
@@ -109,8 +153,12 @@ function createGitChangesView({ api, mk }) {
       if (!current(request)) return;
       if (result.status !== 'ready') { status.textContent = messages[result.status] ?? messages.unavailable; return; }
       branch.textContent = result.branch ? `Branch: ${result.branch}` : `Losgelöster HEAD · ${result.detached}`;
-      status.textContent = !result.files.length ? 'Keine Änderungen im Projekt.' : result.truncated ? 'Die Liste ist auf 300 Dateien begrenzt.' : 'Nur lesen · Umbenennungen erscheinen als Löschen und Hinzufügen.';
       showFiles(result.files);
+      selectionBar.hidden = !groups.querySelector('input[type="checkbox"]');
+      status.textContent = !result.files.length ? 'Keine Änderungen im Projekt.' : result.truncated ? 'Die Liste ist auf 300 Dateien begrenzt.'
+        : selectionBar.hidden ? 'Keine vorgemerkten Dateien. Für die Commit-Vorschau musst du Dateien zuerst außerhalb von Pi Desktop vormerken.'
+          : 'Nur lesen · Umbenennungen erscheinen als Löschen und Hinzufügen.';
+      updateSelection();
     } catch { if (current(request)) status.textContent = messages.unavailable; }
   }
   refresh.onclick = () => void load();

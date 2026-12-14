@@ -118,7 +118,27 @@ async function verify() {
   await run("document.querySelector('.git-changes-detail > button').click();");
   await selectDiff(1);
   await patch('+Nicht vorgemerkter Inhalt');
+  await run(`
+    document.querySelector('.git-changes-detail > button').click();
+    const options = document.querySelectorAll('.git-changes-group input[type=checkbox]');
+    if (options.length !== 1) throw new Error('Only the staged layer should offer selection');
+    options[0].click();
+    [...document.querySelectorAll('.git-commit-actions button')].find(button => button.textContent === 'Commit-Vorschau …').click();
+  `);
+  await until('Commit preview did not load', () => run("return document.querySelector('.git-commit-files pre')?.textContent.includes('+Vorgemerkter Inhalt');"));
+  assert.ok(!(await run("return document.querySelector('.git-commit-files pre').textContent;")).includes('Nicht vorgemerkter Inhalt'));
+  assert.match(await run("return document.querySelector('.git-commit-message textarea').value;"), /notiz\.txt/);
+  const recheck = () => run("[...document.querySelectorAll('.git-commit-preview button')].find(button => button.textContent === 'Vorschau prüfen').click();");
+  await run("document.querySelector('.git-commit-message textarea').value = 'Eigene lokale Nachricht';");
+  await recheck();
+  await until('Unchanged stage not confirmed', () => run("return document.querySelector('.git-commit-preview [role=status]').textContent.includes('sind unverändert');"));
   assert.deepEqual(fs.readFileSync(targetIndex), indexBefore);
+  git('add', '--', 'notiz.txt'); // Explicit test-only edit to the isolated index.
+  const changedIndex = fs.readFileSync(targetIndex);
+  await recheck();
+  await until('Changed stage not detected', () => run("return document.querySelector('.git-commit-preview [role=status]').textContent.includes('Git-Stand geändert');"));
+  assert.deepEqual(await run("return [document.querySelector('.git-commit-message textarea').value, Boolean(document.querySelector('.git-commit-files pre'))];"), ['Eigene lokale Nachricht', false]);
+  assert.deepEqual(fs.readFileSync(targetIndex), changedIndex);
   app.emit('second-instance', {}, [`--project=${general}`]);
   await until('Git panel survived a change to the folderless workspace', () => run("return $('title').textContent === 'Allgemein' && $('workspace').hidden && $('git-branch').hidden && !$('new').disabled;"));
   assert.deepEqual(await run("return window.pi['git-status']();"), { status: 'unavailable' });

@@ -258,6 +258,18 @@ button.git-change-row { background: var(--button); border-color: var(--line); }
 .git-change-path { min-width: 0; font-size: 13px; overflow-wrap: anywhere; }
 .git-changes-detail { margin-top: 12px; }
 .git-changes-patch { margin: 8px 0 0; padding: 10px; overflow: auto; max-width: 100%; border: 1px solid var(--line); border-radius: var(--control-radius); font-size: 12px; white-space: pre; }
+.git-selectable-row, .git-commit-actions { display: flex; align-items: center; gap: 8px; }
+.git-selectable-row input { flex: none; accent-color: var(--accent); margin: 0 0 0 4px; }
+.git-selectable-row button { min-width: 0; }
+.git-commit-actions { flex-wrap: wrap; margin-block: 8px; }
+.git-commit-actions button, .git-commit-preview > button { padding: 5px 8px; font-size: 12px; }
+.git-commit-preview { margin-top: 12px; }
+.git-commit-message { display: grid; gap: 4px; font-size: 13px; }
+.git-commit-message textarea { width: 100%; min-width: 0; min-height: 60px; padding: 7px; resize: vertical; font: inherit; }
+.git-commit-files { display: grid; gap: 8px; }
+.git-commit-file { overflow-wrap: anywhere; font-size: 13px; }
+.git-commit-warning { padding: 6px 8px; border: 1px solid var(--tint-line); border-radius: var(--control-radius); }
+.git-commit-warning h4 { margin: 0; }
 .workspace-resize { position: absolute; z-index: 2; top: 0; bottom: 0; inset-inline-start: -5px; width: 10px; cursor: col-resize; touch-action: none; }
 .workspace-resize:hover, .workspace-resize:focus-visible { background: var(--tint-strong); outline: none; }
 .workspace.expanded .workspace-resize { display: none; }
