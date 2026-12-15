@@ -1052,6 +1052,11 @@ function renderChats() {
         { label: org.pinned ? 'Loslösen' : 'Anheften', disabled: unavailable, action: () => void setChatOrganization(target, { pinned: !org.pinned }) },
         { label: 'Eigener Titel…', disabled: unavailable, action: () => openChatTitle(item) },
         { label: 'Gruppe…', disabled: unavailable, action: () => openChatGroup(item) },
+        { label: 'In anderes Projekt kopieren…', disabled: unavailable || temporary || !Number.isFinite(item.updated),
+          action: () => runChange(async () => {
+            const destination = await api['chat-copy'](target.projectId, item.id);
+            if (destination) notice(`Chat nach „${destination}“ kopiert. Das Original bleibt erhalten.`);
+          }) },
         { label: 'Umbenennen oder löschen…', disabled: unavailable, action: () => openChatRename(item) },
       ], select);
     };

@@ -13,7 +13,7 @@ const { loadAgentTemplates, saveAgentTemplate, saveAgentTemplateInstructions, de
 const { getChatOrganization, loadChatOrganization, removeChatOrganization, setChatOrganization } = require('./main/chat-organization.cjs');
 const { getMessageFavorites, findMessageFavorite, removeMessageFavorite, removeMessageFavoritesForChat, saveMessageFavorite } = require('./main/message-favorites.cjs');
 const { assertProjectLocation, listedProjectIdentities, manualMoveFor, projectIdentities, projectIdentityById, prepareProjectMove, projectIdentityFor, ProjectMovedError, ProjectMoveOldPathBlockedError, ProjectUnavailableError, recentProjectPaths, startupProject, verifiedMove } = require('./main/project-identity.cjs');
-const { relocateProject } = require('./main/project-relocation.cjs');
+const { relocateProject, copyChat } = require('./main/project-relocation.cjs');
 const { builtins, commandList, parseCommand, modelInfo, modelUsageInfo, findModel } = require('./commands.cjs');
 const { contextFiles, readContext, saveContext, projectContextDraft, createProjectContext, createGlobalContext } = require(path.join(extensionDir, 'context-files.cjs'));
 const { promptImages } = require('./images.cjs');
@@ -1227,6 +1227,43 @@ function handlers() {
     }
   });
   handle('chat-open', id => openChat(id));
+  handle('chat-copy', async (projectId, id) => {
+    const client = idleProjectClient();
+    if (isTemporary() || projectId !== projectIdentity.projectId) throw new Error('Das Quellprojekt ist nicht mehr aktiv.');
+    changing = true;
+    try {
+      const profile = fs.realpathSync(app.getPath('userData'));
+      const targets = () => listedProjectIdentities(profile, projects).filter(item => item.projectId !== projectId);
+      const choices = targets();
+      if (!choices.length) throw new Error('Öffne zuerst ein weiteres Projekt.');
+      const options = choices.map(item => item.projectId === generalProject ? 'Allgemein' : item.directory);
+      const selected = await askDesktop({ method: 'select', title: 'Chat kopieren', message: 'Wähle das Zielprojekt.', options, confirmLabel: 'Weiter' });
+      const target = choices[options.indexOf(selected)];
+      if (!target || backend !== client || quitting) return;
+      const verify = () => {
+        const current = targets().find(item => item.projectId === target.projectId);
+        if (backend !== client || busy || quitting || projectIdentity?.projectId !== projectId || !current ||
+            current.directory !== target.directory || current.sessionKey !== target.sessionKey || current.folderId !== target.folderId) {
+          throw new Error('Das Projekt hat sich geändert. Bitte erneut auswählen.');
+        }
+        checkActiveProject();
+        assertProjectLocation(current);
+      };
+      verify();
+      const packageDir = managedPi(agentDir).packageDir;
+      const source = await chatIndex.resolve(packageDir, cwd, sessionDir(), id);
+      const before = fs.statSync(source, { bigint: true });
+      const confirmed = await askDesktop({ method: 'confirm', title: 'Chat kopieren?',
+        message: `Ziel: ${selected}\n\nDer gesamte gespeicherte Verlauf einschließlich aller Zweige, Anhänge und Werkzeugausgaben wird kopiert. Er kann vertrauliche Daten enthalten. Beim Weiterschreiben gilt der Kontext des Ziels. Das Original bleibt erhalten.`,
+        confirmLabel: 'Kopieren', cancelLabel: 'Abbrechen' });
+      if (!confirmed) return;
+      verify();
+      if (target.projectId === generalProject) fs.mkdirSync(path.join(profile, 'general-workspace'), { recursive: true });
+      const destination = locationForIdentity(target);
+      await copyChat(source, id, cwd, destination, before, verify);
+      return destination.label;
+    } finally { changing = false; }
+  });
   handle('chat-search', async query => {
     if (typeof query !== 'string' || query.length > 120 || query.trim().length < 2) throw new Error('Gib zwischen 2 und 120 Zeichen ein.');
     const locations = searchLocations();

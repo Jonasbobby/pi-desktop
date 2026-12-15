@@ -1,7 +1,7 @@
 const fs = require('node:fs/promises');
 const { lstatSync, realpathSync, readdirSync } = require('node:fs');
 const path = require('node:path');
-const { createHash, randomBytes } = require('node:crypto');
+const { createHash, randomBytes, randomUUID } = require('node:crypto');
 const { commitProjectMove, verifiedMove } = require('./project-identity.cjs');
 
 const limit = 64n * 1024n * 1024n;
@@ -142,4 +142,38 @@ async function relocateProject(userData, manager, move, { cancelled = () => fals
   }
 }
 
-module.exports = { relocateProject };
+async function copyChat(source, id, from, to, expected, verify) {
+  const { buffer, stat } = await readFile(source);
+  if (stamp(expected) !== stamp(stat)) throw new Error('Der Chat hat sich geändert. Bitte erneut auswählen.');
+  const { header, entries } = parseSession(buffer);
+  if (header.id !== id || !samePath(path.resolve(header.cwd), from) || samePath(from, to.project) ||
+      !entries.some(entry => entry.type === 'message')) throw new Error('Der Chat kann nicht übernommen werden.');
+  const directory = to.directory;
+  await fs.mkdir(directory, { recursive: true });
+  if (!(await fs.lstat(directory)).isDirectory() || !samePath(await fs.realpath(directory), directory)) {
+    throw new Error('Ungültiger Zielordner für Chats.');
+  }
+  // Preserve the complete entry tree, but never link back to the original session file.
+  const timestamp = new Date().toISOString(), newId = randomUUID();
+  const next = { type: 'session', version: 3, id: newId, timestamp, cwd: to.project };
+  const filename = `${timestamp.replace(/[:.]/g, '-')}_${newId}.jsonl`;
+  const temporary = path.join(directory, `${filename}.tmp`);
+  const handle = await fs.open(temporary, 'wx', 0o600);
+  try {
+    try {
+      await handle.writeFile(`${JSON.stringify(next)}\n`);
+      await handle.writeFile(buffer.subarray(buffer.indexOf(10) + 1));
+      if (buffer.at(-1) !== 10) await handle.writeFile('\n');
+      await handle.sync();
+    } finally { await handle.close(); }
+    if (stamp(await fs.lstat(source, { bigint: true })) !== stamp(stat) || !samePath(await fs.realpath(directory), directory)) {
+      throw new Error('Chat oder Zielordner hat sich während des Kopierens geändert.');
+    }
+    verify();
+    // Publish only the finished journal, without replacing an existing file.
+    await fs.link(temporary, path.join(directory, filename));
+    return newId;
+  } finally { await fs.unlink(temporary).catch(() => {}); }
+}
+
+module.exports = { relocateProject, copyChat };
