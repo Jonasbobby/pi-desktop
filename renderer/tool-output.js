@@ -1,5 +1,33 @@
 const toolOutputLimit = 16_384;
 
+function toolCaption(name, args) {
+  const shorten = value => {
+    const text = typeof value === 'string' ? value.replace(/[\u202a-\u202e\u2066-\u2069]/g, '').replace(/\s+/g, ' ').trim() : '';
+    return text.length > 56 ? `${text.slice(0, 55)}…` : text;
+  };
+  const file = shorten(typeof args?.path === 'string' ? args.path.split(/[\\/]/).at(-1) : '');
+  switch (name) {
+    case 'read': return `Liest ${file || 'eine Datei'}`;
+    case 'write': return `Schreibt ${file || 'eine Datei'}`;
+    case 'edit': return `Bearbeitet ${file || 'eine Datei'}`;
+    case 'ls': return file && file !== '.' ? `Listet Inhalt von ${file} auf` : 'Listet Ordnerinhalt auf';
+    case 'find': return 'Sucht Dateien';
+    case 'grep': {
+      const pattern = shorten(args?.pattern);
+      return pattern ? `Sucht nach „${pattern}“` : 'Durchsucht Dateien';
+    }
+    case 'bash': {
+      const command = typeof args?.command === 'string' ? args.command.trim() : '';
+      if (/^(?:(?:npm|pnpm|yarn) (?:run )?test(?::[\w-]+)?|node --test)(?:\s|$)/.test(command)) return 'Führt Tests aus';
+      if (/^git status(?:\s|$)/.test(command)) return 'Prüft den Git-Status';
+      if (/^git diff(?:\s|$)/.test(command)) return 'Vergleicht Änderungen';
+      if (/^(?:npm|pnpm|yarn) (?:run )?build(?:\s|$)/.test(command)) return 'Erstellt den Build';
+      return 'Führt einen Terminalbefehl aus';
+    }
+    default: return name ? `Verwendet ${shorten(name)}` : 'Führt ein Werkzeug aus';
+  }
+}
+
 function toolOutputLength(content) {
   if (typeof content === 'string') return content.length;
   if (!Array.isArray(content)) return 0;

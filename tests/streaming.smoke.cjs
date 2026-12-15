@@ -192,7 +192,8 @@ app.whenReady().then(async () => {
   assert.deepEqual(await run(`return [tool('small').querySelector('pre').textContent,
     tool('large').querySelector('.tool-output-details').open, tool('large').querySelector('pre').textContent.length];`),
   ['Sofort sichtbar', false, 0]);
-  await run(`tool('large').querySelector('.tool-output-details summary').click();`);
+  assert.equal(await run(`return tool('small').open || tool('large').open;`), false, 'updates do not expand tools');
+  await run(`tool('large').querySelector('summary').click(); tool('large').querySelector('.tool-output-details summary').click();`);
   await until("return tool('large').querySelector('pre').textContent.length > 20000;", 'large output was not rendered when opened');
   assert.equal(await run(`return tool('large').querySelector('pre').textContent === 'Ausgabe B\\n'.repeat(3000);`), true);
   await run(`tool('large').querySelector('.tool-output-details summary').click(); toolUpdate('large', 'Ausgabe C\\n'.repeat(3000));`);
@@ -207,6 +208,15 @@ app.whenReady().then(async () => {
   `), true);
   await run("testDraftState('main', 'fixture-new-chat');");
   assert.equal(await run("return document.getElementById('answer-details').matches(':popover-open');"), false, 'chat switch dismisses the old details');
+  assert.deepEqual(await run(`
+    showMessage({ role: 'assistant', content: [{ type: 'toolCall', id: 'history-read', name: 'read', arguments: { path: 'src/file.js' } }] }, false);
+    showMessage({ role: 'toolResult', toolCallId: 'history-read', toolName: 'read', isError: true, content: 'Nicht gefunden' }, false);
+    const item = tool('history-read');
+    return [item.open, item.querySelector('.tool-caption').textContent, item.querySelector('.tool-status').textContent,
+      item.textContent.includes('Nicht gefunden'), toolCaption('bash', { command: 'npm run test:streaming' }),
+      toolCaption('bash', { command: 'unknown --private' }), toolCaption('grep', { pattern: 'showTool' })];
+  `), [false, 'Liest file.js', 'Fehler', true, 'Führt Tests aus', 'Führt einen Terminalbefehl aus', 'Sucht nach „showTool“'],
+  'history keeps errors closed and offers concise local descriptions');
   await run('testMediaHistory();');
   await until("return transcript.querySelectorAll('.chat-thumbnail img').length === 2 && !!reply().querySelector('.chat-image-load');", 'history was missing embedded images or the external image control');
   assert.deepEqual(await run(`

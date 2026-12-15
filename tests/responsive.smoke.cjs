@@ -201,6 +201,9 @@ app.whenReady().then(async () => {
       $('active-subagent-list').childElementCount, $('pending-list').childElementCount];
   `), [true, '2 Subagenten aktiv · 2 Nachrichten warten', false, 2, 2]);
   assert.equal((await layout()).chat, chat, 'opening details must not resize the chat');
+  assert.deepEqual(await inPage(`return [...$('chat').querySelectorAll('details.subagent-card')].map(card =>
+    [card.open, card.querySelector('summary .tool-caption').textContent]);`), [[false, 'Projekt erkunden'], [false, 'Projekt erkunden']],
+  'running subagents start closed with their short task');
   assert.deepEqual(await inPage(`
     $('active-subagent-list').querySelector('button').click();
     return [$('activity-panel').hidden, document.activeElement.tagName, document.activeElement.parentElement.open];
@@ -284,12 +287,13 @@ app.whenReady().then(async () => {
   `), [true, 'draft', true, true], 'settling closes the send menu without consuming the draft');
   assert.deepEqual(await inPage(`
     emitTestEvent({ type: 'agent_start' });
-    emitTestEvent({ type: 'tool_execution_start', toolCallId: 'live-tool', toolName: 'Fixture' });
+    emitTestEvent({ type: 'tool_execution_start', toolCallId: 'live-tool', toolName: 'read', args: { path: 'src/renderer.js' } });
     const details = $('chat').lastElementChild;
-    const initiallyOpen = details.open;
+    const initial = [details.open, details.querySelector('.tool-caption').textContent, details.querySelector('.tool-status').textContent];
     details.querySelector('summary').click();
-    return [initiallyOpen, details.open];
-  `), [true, false], 'running tool details can be collapsed');
+    emitTestEvent({ type: 'tool_execution_end', toolCallId: 'live-tool', toolName: 'read', result: { content: 'Beispiel' } });
+    return [...initial, details.open, details.querySelector('.tool-status').textContent];
+  `), [false, 'Liest renderer.js', 'Läuft', true, 'Fertig'], 'tool details stay open only when explicitly expanded');
   const beforeStopMenu = await layout();
   assert.deepEqual(await inPage(`
     $('stop').click();

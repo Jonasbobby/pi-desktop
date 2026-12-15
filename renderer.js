@@ -24,7 +24,7 @@ const searchList = $('chat-search-list'), searchStatus = $('chat-search-status')
 let searchRequest = 0, searchTimer;
 let chatEntries = [], activeChat, activeChatName, chatRead = 0, chatLoaded = false, chatListError, renameTarget;
 let chatOrg = { chats: {}, groups: [] }, chatOrgProjectId, chatOrgTarget, chatOrgRequest = 0;
-const tools = new Map(), liveDetails = new Set(), choices = new Map(), questions = [];
+const tools = new Map(), pendingTools = new Set(), choices = new Map(), questions = [];
 const composerDrafts = createComposerDrafts(() => localStorage), detachedDraft = chatStorageScope();
 let chatProject;
 let draftScope = { ...detachedDraft }, draftSaveTimer;
@@ -1459,9 +1459,9 @@ function renderQueue({ steering = [], followUp = [] } = {}) {
   }
   syncActivity();
 }
-function collapseActivity() {
-  for (const item of liveDetails) item.open = false;
-  liveDetails.clear();
+function finishPendingTools(status = 'Ohne Ergebnis') {
+  for (const tool of pendingTools) tool.status.textContent = status;
+  pendingTools.clear();
 }
 function resetChat() {
   closeTextPaste();
@@ -1486,7 +1486,7 @@ function resetChat() {
   tools.clear();
   activeSubagents.clear();
   subagentList.replaceChildren();
-  liveDetails.clear();
+  pendingTools.clear();
   renderQueue();
   cancelStreamFrame();
   partial?.markdown.dispose();
@@ -1674,7 +1674,8 @@ function renderSubagentCard(agent) {
   const caption = agent.caption || subagentRoleLabels.get(agent.role) || 'Teilaufgabe bearbeiten';
   agent.card.dataset.phase = agent.phase;
   agent.heading.textContent = `Subagent · ${agent.role}`;
-  agent.meta.textContent = meta;
+  agent.status.textContent = state;
+  agent.meta.textContent = model;
   agent.task.textContent = caption;
   agent.activity.hidden = !agent.currentTool;
   agent.activity.textContent = agent.currentTool ? `Aktuelles Werkzeug: ${agent.currentTool}` : '';
@@ -1685,10 +1686,10 @@ function renderSubagentCard(agent) {
   }
 }
 function startSubagentCard(args, live) {
-  const card = mk('article', 'subagent-card');
-  card.tabIndex = -1;
-  const heading = mk('h3', 'subagent-title'), meta = mk('span', 'subagent-meta'), task = mk('p', 'subagent-task');
-  const more = mk('details'), disclosure = mk('summary', '', 'Details');
+  const card = mk('details', 'subagent-card tool-card');
+  const heading = mk('h3', 'subagent-title'), meta = mk('span', 'subagent-meta'), task = mk('span', 'tool-caption');
+  const disclosure = mk('summary'), status = mk('span', 'tool-status');
+  disclosure.append('Subagent · ', task, status);
   const assignment = mk('pre', '', typeof args?.task === 'string' ? args.task : 'Kein Auftragstext verfügbar.');
   const reason = mk('p', 'usage-note subagent-model-reason');
   const usage = mk('p', 'usage-note subagent-usage');
@@ -1697,9 +1698,8 @@ function startSubagentCard(args, live) {
   result.append(mk('p', 'subagent-detail-label', 'Ergebnis'));
   const output = createToolOutput(result);
   result.hidden = true;
-  more.append(disclosure, reason, usage, mk('p', 'subagent-detail-label', 'Auftrag'), assignment, activity, result);
-  card.append(heading, meta, task, more);
-  const agent = { subagent: true, card, heading, meta, task, reason, usage, activity, result, output, role: args?.role || 'Unbekannt',
+  card.append(disclosure, heading, meta, reason, usage, mk('p', 'subagent-detail-label', 'Auftrag'), assignment, activity, result);
+  const agent = { subagent: true, card, heading, meta, task, status, reason, usage, activity, result, output, role: args?.role || 'Unbekannt',
     startedAt: live ? Date.now() : undefined, caption: compactSubagentSummary(args?.summary), phase: live ? 'waiting' : 'recorded' };
   if (live) {
     const listItem = mk('li'), button = mk('button', 'secondary');
@@ -1708,7 +1708,7 @@ function startSubagentCard(args, live) {
     button.append(listRole, listMeta, listTask);
     button.onclick = () => {
       setFooterPanel();
-      more.open = true;
+      card.open = true;
       chatScroller.reveal(card);
       disclosure.focus({ preventScroll: true });
     };
@@ -1770,18 +1770,16 @@ function showTool(id, name, args, live = busy) {
     tools.set(id, agent);
     return agent;
   }
-  const item = mk('details');
+  const item = mk('details', 'tool-card');
   if (typeof id === 'string') item.dataset.chatAnchor = `tool:${id}`;
-  const heading = mk('summary', '', `Tool · ${name || 'Pi'}`);
-  item.append(heading);
+  const heading = mk('summary'), status = mk('span', 'tool-status', live ? 'Wartet' : 'Auftrag');
+  heading.append(mk('span', 'tool-caption', toolCaption(name, args)), status);
+  item.append(heading, mk('div', 'subagent-detail-label', `Werkzeug · ${name || 'Pi'}`));
   if (args !== undefined) item.append(mk('pre', '', JSON.stringify(args, null, 2)));
   const output = createToolOutput(item);
-  if (live) {
-    item.open = true;
-    liveDetails.add(item);
-  }
   add(item);
-  const tool = { heading, output, name };
+  const tool = { item, status, output };
+  if (live) pendingTools.add(tool);
   tools.set(id, tool);
   return tool;
 }
@@ -1800,7 +1798,9 @@ function toolResult(id, name, content, failed, live = busy, details) {
     });
     return;
   }
-  tool.heading.textContent = `Tool · ${tool.name || name}${failed ? ' · Fehler' : ' · fertig'}`;
+  pendingTools.delete(tool);
+  tool.item.dataset.phase = failed ? 'failed' : 'done';
+  tool.status.textContent = failed ? 'Fehler' : 'Fertig';
   showToolOutput(tool, content);
 }
 function showMessage(message, live = busy) {
@@ -3530,7 +3530,7 @@ async function sendPrompt(queueMode) {
     }
   } catch (error) {
     if (leftTemporaryScope()) return;
-    if (!wasBusy) { busy = false; collapseActivity(); }
+    if (!wasBusy) { busy = false; finishPendingTools(); }
     if (submittedScope === draftScope && draft.value !== text && text) {
       const recovered = draft.value ? `${text}\n\n${draft.value}` : text;
       if (recovered.length <= draft.maxLength) draft.value = recovered;
@@ -3605,7 +3605,7 @@ function receiveEvent(event) {
       chatEntries = [];
       activeChat = activeChatName = undefined;
       renderChats();
-      collapseActivity();
+      finishPendingTools();
       finishActiveSubagents('interrupted');
       renderQueue();
       showStatus('Verbindung getrennt'); listProjects(); notice(event.reason, true);
@@ -3629,7 +3629,7 @@ function receiveEvent(event) {
     case 'agent_start': busy = true; showStatus('Pi arbeitet …'); sync(); break;
     case 'agent_settled':
       busy = false;
-      collapseActivity();
+      finishPendingTools(event.aborted ? 'Abgebrochen' : 'Ohne Ergebnis');
       finishActiveSubagents(event.aborted ? 'aborted' : 'interrupted');
       showStatus(event.aborted ? 'Gestoppt' : 'Bereit'); sync(); void refreshUsage(); void refreshChats(); refreshGitBranch();
       scheduleHistorySyntax();
@@ -3660,7 +3660,7 @@ function receiveEvent(event) {
       break;
     case 'tool_execution_start': {
       const tool = showTool(event.toolCallId, event.toolName, event.args);
-      if (!tool.subagent) tool.heading.textContent = `Tool · ${event.toolName} · läuft`;
+      if (!tool.subagent) tool.status.textContent = 'Läuft';
       break;
     }
     case 'tool_execution_update': {

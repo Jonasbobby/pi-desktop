@@ -398,8 +398,13 @@ textarea, input, select { font: inherit; color: inherit; border: 1px solid var(-
 .queue-choice, #stop-choice .actions { flex-wrap: wrap; }
 #stop-choice p { margin: 0 0 8px; color: var(--muted); font-size: 13px; }
 #stop-all { color: var(--danger-text); border-color: var(--danger-line); }
-.subagent-card { border-inline-start: 3px solid var(--tint-line); }
-.subagent-title { margin: 0 0 3px; font-size: 14px; color: var(--tint-text); }
+.tool-card { padding: 5px 9px; margin-bottom: 5px; }
+.tool-card > summary { line-height: 1.5; }
+.tool-caption { color: var(--text); }
+.tool-status { white-space: nowrap; font-size: 12px; }
+.tool-status::before { content: ' · '; }
+.tool-card[data-phase="failed"] .tool-status { color: var(--danger-text); }
+.subagent-title { margin: 8px 0 3px; font-size: 14px; color: var(--tint-text); }
 .subagent-meta { display: block; color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
 .subagent-card[data-phase="failed"] .subagent-meta { color: var(--danger-text); }
 .subagent-task { display: block; margin: 6px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
