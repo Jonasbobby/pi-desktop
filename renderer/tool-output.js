@@ -18,11 +18,68 @@ function toolCaption(name, args) {
     }
     case 'bash': {
       const command = typeof args?.command === 'string' ? args.command.trim() : '';
-      if (/^(?:(?:npm|pnpm|yarn) (?:run )?test(?::[\w-]+)?|node --test)(?:\s|$)/.test(command)) return 'Führt Tests aus';
-      if (/^git status(?:\s|$)/.test(command)) return 'Prüft den Git-Status';
-      if (/^git diff(?:\s|$)/.test(command)) return 'Vergleicht Änderungen';
-      if (/^(?:npm|pnpm|yarn) (?:run )?build(?:\s|$)/.test(command)) return 'Erstellt den Build';
-      return 'Führt einen Terminalbefehl aus';
+      if (!command) return 'Führt einen Terminalbefehl aus';
+      const first = command.split(/\s+/)[0];
+      const rest = shorten(command.slice(first.length).trim());
+      const prefix = {
+        git: cmd => {
+          const sub = cmd.split(/\s+/)[1] || '';
+          switch (sub) {
+            case 'status': return 'Prüft Git-Status';
+            case 'diff': return rest ? `Vergleicht ${rest}` : 'Vergleicht Änderungen';
+            case 'log': return 'Zeigt Git-Historie';
+            case 'branch': return rest ? `Branch ${rest}` : 'Listet Branches';
+            case 'checkout': return rest ? `Wechselt zu ${rest}` : 'Wechselt Branch';
+            case 'add': return rest ? `Fügt ${rest} hinzu` : 'Fügt Dateien hinzu';
+            case 'commit': return rest ? `Commit: ${rest}` : 'Erstellt Commit';
+            case 'push': return 'Pusht Änderungen';
+            case 'pull': return 'Holt Änderungen';
+            case 'fetch': return 'Holt Remote-Infos';
+            case 'merge': return 'Führt Merge aus';
+            case 'rebase': return 'Rebaset';
+            case 'stash': return 'Stasht Änderungen';
+            case 'reset': return 'Setzt zurück';
+            case 'show': return rest ? `Zeigt ${rest}` : 'Zeigt Objekt';
+            case 'remote': return 'Verwaltet Remotes';
+            case 'tag': return 'Verwaltet Tags';
+            default: return `git ${sub}${rest ? ` ${rest}` : ''}`;
+          }
+        },
+        npm: cmd => /run test/.test(cmd) ? 'Führt Tests aus' : /run build/.test(cmd) ? 'Erstellt Build' : /run dev|start/.test(cmd) ? 'Startet Dev-Server' : /run lint/.test(cmd) ? 'Prüft Code' : /run format|fmt/.test(cmd) ? 'Formatiert Code' : /install|ci/.test(cmd) ? 'Installiert Pakete' : /update/.test(cmd) ? 'Aktualisiert Pakete' : /audit/.test(cmd) ? 'Prüft Sicherheit' : `npm ${rest || ''}`,
+        pnpm: cmd => /run test/.test(cmd) ? 'Führt Tests aus' : /run build/.test(cmd) ? 'Erstellt Build' : /run dev|start/.test(cmd) ? 'Startet Dev-Server' : /run lint/.test(cmd) ? 'Prüft Code' : /install/.test(cmd) ? 'Installiert Pakete' : `pnpm ${rest || ''}`,
+        yarn: cmd => /test/.test(cmd) ? 'Führt Tests aus' : /build/.test(cmd) ? 'Erstellt Build' : /dev|start/.test(cmd) ? 'Startet Dev-Server' : /lint/.test(cmd) ? 'Prüft Code' : /install/.test(cmd) ? 'Installiert Pakete' : `yarn ${rest || ''}`,
+        node: cmd => /--test/.test(cmd) ? 'Führt Tests aus' : /--inspect/.test(cmd) ? 'Startet Debugger' : `node ${rest || ''}`,
+        npx: cmd => `npx ${rest || ''}`,
+        python: cmd => `python ${rest || ''}`,
+        python3: cmd => `python3 ${rest || ''}`,
+        pip: cmd => `pip ${rest || ''}`,
+        dotnet: cmd => `dotnet ${rest || ''}`,
+        cargo: cmd => `cargo ${rest || ''}`,
+        go: cmd => `go ${rest || ''}`,
+        make: cmd => `make ${rest || ''}`,
+        docker: cmd => `docker ${rest || ''}`,
+        curl: cmd => `curl ${rest || ''}`,
+        wget: cmd => `wget ${rest || ''}`,
+        ssh: cmd => `ssh ${rest || ''}`,
+        rsync: cmd => `rsync ${rest || ''}`,
+        tar: cmd => `tar ${rest || ''}`,
+        unzip: cmd => `unzip ${rest || ''}`,
+        grep: cmd => `grep ${rest || ''}`,
+        rg: cmd => `ripgrep ${rest || ''}`,
+        find: cmd => `find ${rest || ''}`,
+        ls: cmd => `ls ${rest || ''}`,
+        cat: cmd => `cat ${rest || ''}`,
+        head: cmd => `head ${rest || ''}`,
+        tail: cmd => `tail ${rest || ''}`,
+        mkdir: cmd => `mkdir ${rest || ''}`,
+        rm: cmd => `rm ${rest || ''}`,
+        cp: cmd => `cp ${rest || ''}`,
+        mv: cmd => `mv ${rest || ''}`,
+        chmod: cmd => `chmod ${rest || ''}`,
+        chown: cmd => `chown ${rest || ''}`,
+      };
+      const mapped = prefix[first]?.(command);
+      return mapped ? mapped : `${first}${rest ? ` ${rest}` : ''}`;
     }
     default: return name ? `Verwendet ${shorten(name)}` : 'Führt ein Werkzeug aus';
   }
