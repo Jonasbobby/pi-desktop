@@ -537,17 +537,35 @@ app.whenReady().then(async () => {
     await new Promise(resolve => setTimeout(resolve, 25));
     assert.ok(attempt < 99, 'subagent policy did not load');
   }
-  await inPage(`
-    document.querySelector('#subagent-policy [value=all]').click();
+  assert.deepEqual(await inPage(`
+    const search = $('subagent-search');
+    const filter = value => { search.value = value; search.dispatchEvent(new Event('input')); };
+    filter('retired');
+    const list = $('subagent-models');
+    const wasAllowed = list.querySelector('input').checked;
+    const marked = list.textContent.includes('Nicht verfügbar');
+    list.querySelector('input').click();
+    filter(''); filter('retired');
+    const revoked = !list.querySelector('input').checked;
+    filter('');
     $('subagents-save').click();
-  `);
+    return [marked, wasAllowed, revoked];
+  `), [true, true, true], 'missing models stay visible and revocable across search changes');
   for (let attempt = 0; attempt < 100; attempt++) {
     if (await inPage('return $("subagent-status").textContent === "Gespeichert.";')) break;
     await new Promise(resolve => setTimeout(resolve, 25));
     assert.ok(attempt < 99, 'subagent policy was not saved');
   }
   assert.deepEqual(await inPage('return testSubagentPolicies();'),
-    [{ mode: 'all', allowed: [JSON.stringify(['offline', 'test'])] }]);
+    [{ mode: 'selected', allowed: [JSON.stringify(['offline', 'test'])] }]);
+  assert.equal(await inPage("return $('subagent-models').textContent.includes('retired');"), false);
+  await inPage(`document.querySelector('#subagent-policy [value=all]').click(); $('subagents-save').click();`);
+  for (let attempt = 0; attempt < 100; attempt++) {
+    if (await inPage("return $('subagent-status').textContent === 'Gespeichert.';")) break;
+    await new Promise(resolve => setTimeout(resolve, 25));
+    assert.ok(attempt < 99, 'subagent pool change was not saved');
+  }
+  assert.deepEqual(await inPage('return testSubagentPolicies().at(-1);'), { mode: 'all', allowed: [JSON.stringify(['offline', 'test'])] });
   await inPage("$('models-open').click();");
   for (let attempt = 0; attempt < 100; attempt++) {
     if (await inPage(`const trigger = document.querySelector(${JSON.stringify(useSelector)});

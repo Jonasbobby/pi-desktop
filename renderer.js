@@ -1053,10 +1053,7 @@ function renderChats() {
         { label: 'Eigener Titel…', disabled: unavailable, action: () => openChatTitle(item) },
         { label: 'Gruppe…', disabled: unavailable, action: () => openChatGroup(item) },
         { label: 'In anderes Projekt kopieren…', disabled: unavailable || temporary || !Number.isFinite(item.updated),
-          action: () => runChange(async () => {
-            const destination = await api['chat-copy'](target.projectId, item.id);
-            if (destination) notice(`Chat nach „${destination}“ kopiert. Das Original bleibt erhalten.`);
-          }) },
+          action: () => runChange(() => api['chat-copy'](target.projectId, item.id), true) },
         { label: 'Umbenennen oder löschen…', disabled: unavailable, action: () => openChatRename(item) },
       ], select);
     };
@@ -2812,9 +2809,10 @@ function renderSubagentPolicy() {
   list.replaceChildren();
   $('subagent-policy').querySelector(`[value="${subagentDraft.mode}"]`).checked = true;
   const query = subagentSearch.value.trim().toLowerCase();
-  for (const model of subagentModels()) {
-    if (!`${model.name} ${model.provider} ${model.id}`.toLowerCase().includes(query)) continue;
-    const key = modelKey(model), check = mk('input'), label = mk('label', 'model-filter-item');
+  const available = subagentModels();
+  const keys = new Set(available.map(modelKey));
+  function addChoice(key, name, provider) {
+    const check = mk('input'), label = mk('label', 'model-filter-item');
     check.type = 'checkbox';
     check.checked = subagentDraft.allowed.has(key);
     check.onchange = () => {
@@ -2822,9 +2820,21 @@ function renderSubagentPolicy() {
       else subagentDraft.allowed.delete(key);
       syncSubagentPolicy();
     };
-    label.append(check, mk('span', '', model.name), mk('small', '', model.provider));
+    label.append(check, mk('span', '', name), mk('small', '', provider));
     list.append(label);
   }
+  let missing = false;
+  for (const key of new Set([...subagentDraft.original, ...subagentDraft.allowed])) {
+    if (keys.has(key)) continue;
+    const [provider, id] = JSON.parse(key);
+    if (!`${provider}/${id}`.toLowerCase().includes(query)) continue;
+    if (!missing) list.append(mk('p', 'usage-note', 'Nicht verfügbar – Haken entfernen und speichern, um die Freigabe zu widerrufen.'));
+    missing = true;
+    addChoice(key, id, provider);
+  }
+  const matches = available.filter(model => `${model.name} ${model.provider} ${model.id}`.toLowerCase().includes(query));
+  if (missing && matches.length) list.append(mk('p', 'usage-note', 'Verfügbare Modelle'));
+  for (const model of matches) addChoice(modelKey(model), model.name, model.provider);
   if (query && !list.childElementCount) list.append(mk('p', 'usage-note', 'Keine Treffer.'));
   syncSubagentPolicy();
 }
@@ -2840,7 +2850,7 @@ $('subagents-open').onclick = async () => {
   try {
     const policy = await api['subagent-policy']();
     if (read !== subagentRead || !settingsPanelActive('subagents')) return;
-    subagentDraft = { mode: policy.mode, allowed: new Set(policy.allowed) };
+    subagentDraft = { mode: policy.mode, original: policy.allowed, allowed: new Set(policy.allowed) };
     $('subagent-policy').disabled = false;
     renderSubagentPolicy();
   } catch (error) {
@@ -2860,7 +2870,9 @@ $('subagents-save').onclick = async () => {
   $('subagent-policy').disabled = true;
   $('subagents-save').disabled = true;
   try {
-    await api['subagent-policy-save']({ mode: subagentDraft.mode, allowed: [...subagentDraft.allowed] });
+    const saved = await api['subagent-policy-save']({ mode: subagentDraft.mode, allowed: [...subagentDraft.allowed] });
+    subagentDraft.original = saved.allowed;
+    renderSubagentPolicy();
     $('subagent-status').textContent = 'Gespeichert.';
   } catch (error) { $('subagent-status').textContent = error.message; }
   finally {

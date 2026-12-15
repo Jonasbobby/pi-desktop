@@ -246,6 +246,12 @@ app.whenReady().then(async () => {
     'Führt Tests aus · Liest Dateiinhalte', 'Prüft die JavaScript-Syntax', 'Führt einen Terminalbefehl aus',
     'Erstellt einen Commit', 'Durchsucht Dateiinhalte'
   ], 'terminal captions prefer a purpose and do not echo paths, quoted subcommands or private arguments');
+  assert.deepEqual(await run(`
+    const node = document.createElement('div');
+    const text = '(https://example.org/a(b)). https://example.org/?q=abc! [https://example.org/a[b]] https://[::1]/path.';
+    chatMedia.userText(node, text);
+    return [node.textContent === text, ...Array.from(node.querySelectorAll('a'), link => link.href)];
+  `), [true, 'https://example.org/a(b)', 'https://example.org/?q=abc!', 'https://example.org/a[b]', 'https://[::1]/path']);
   await run('testMediaHistory();');
   await until("return transcript.querySelectorAll('.chat-thumbnail img').length === 2 && !!reply().querySelector('.chat-image-load');", 'history was missing embedded images or the external image control');
   assert.deepEqual(await run(`

@@ -368,7 +368,7 @@ async function openChat(id, search) {
   } finally { changing = false; }
   return openProject(currentProject(), { reload: true, sessionFile, search });
 }
-async function openChatTarget(projectId, id, search, { listedOnly = true } = {}) {
+async function openChatTarget(projectId, id, search, { listedOnly = true, keepExisting = false } = {}) {
   if (search?.entryId !== undefined) {
     if ((search.entryId !== null && (typeof search.entryId !== 'string' || !search.entryId || search.entryId.length > 512)) ||
         (search.query !== undefined && (typeof search.query !== 'string' || search.query.trim().length < 2 || search.query.length > 120)) ||
@@ -392,7 +392,7 @@ async function openChatTarget(projectId, id, search, { listedOnly = true } = {})
     if (!current || current.directory !== source.directory || current.project !== source.project) throw new Error('Die Zuordnung hat sich geändert. Starte die Suche erneut.');
   } finally { changing = false; }
   const directory = source.projectId === generalProject ? generalProject : source.project;
-  return openProject(directory, { reload: true, sessionFile, expectedProjectId: projectId, expectedChatId: id, search });
+  return openProject(directory, { reload: true, sessionFile, expectedProjectId: projectId, expectedChatId: id, search, keepExisting });
 }
 async function openSearchHit(projectId, id, entryId, query) {
   const search = entryId !== undefined ? { entryId, query } : undefined;
@@ -1230,6 +1230,7 @@ function handlers() {
   handle('chat-copy', async (projectId, id) => {
     const client = idleProjectClient();
     if (isTemporary() || projectId !== projectIdentity.projectId) throw new Error('Das Quellprojekt ist nicht mehr aktiv.');
+    let destination, copyId;
     changing = true;
     try {
       const profile = fs.realpathSync(app.getPath('userData'));
@@ -1254,15 +1255,19 @@ function handlers() {
       const source = await chatIndex.resolve(packageDir, cwd, sessionDir(), id);
       const before = fs.statSync(source, { bigint: true });
       const confirmed = await askDesktop({ method: 'confirm', title: 'Chat kopieren?',
-        message: `Ziel: ${selected}\n\nDer gesamte gespeicherte Verlauf einschließlich aller Zweige, Anhänge und Werkzeugausgaben wird kopiert. Er kann vertrauliche Daten enthalten. Beim Weiterschreiben gilt der Kontext des Ziels. Das Original bleibt erhalten.`,
-        confirmLabel: 'Kopieren', cancelLabel: 'Abbrechen' });
+        message: `Ziel: ${selected}\n\nDer gesamte gespeicherte Verlauf einschließlich aller Zweige, Anhänge und Werkzeugausgaben wird kopiert. Er kann vertrauliche Daten enthalten. Die Kopie öffnet sich im Zielprojekt. Das Original bleibt erhalten.`,
+        confirmLabel: 'Kopieren und öffnen', cancelLabel: 'Abbrechen' });
       if (!confirmed) return;
       verify();
       if (target.projectId === generalProject) fs.mkdirSync(path.join(profile, 'general-workspace'), { recursive: true });
-      const destination = locationForIdentity(target);
-      await copyChat(source, id, cwd, destination, before, verify);
-      return destination.label;
+      destination = locationForIdentity(target);
+      copyId = await copyChat(source, id, cwd, destination, before, verify);
     } finally { changing = false; }
+    try {
+      return await openChatTarget(destination.projectId, copyId, undefined, { keepExisting: true });
+    } catch (error) {
+      throw new Error(`Kopie in „${destination.label}“ gespeichert, aber nicht geöffnet. ${error.message}`);
+    }
   });
   handle('chat-search', async query => {
     if (typeof query !== 'string' || query.length > 120 || query.trim().length < 2) throw new Error('Gib zwischen 2 und 120 Zeichen ein.');

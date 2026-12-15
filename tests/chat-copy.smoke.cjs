@@ -63,15 +63,21 @@ if (!process.versions.electron) {
         await run(`$('ask-actions').querySelector('${confirm ? '.primary' : '.secondary'}').click();`);
         await until(() => run("return !$('ask').open && !$('new').disabled;"), 'unlock');
       }
+      const activeId = () => run('return window.pi.chats().then(state => state.activeId);');
       await choose(to, false);
       assert.equal(list(targetDir).length, 0);
+      assert.equal(await activeId(), JSON.parse(original.split('\n')[0]).id);
       await choose(to, true);
       assert.equal(list(targetDir).length, 1);
+      assert.equal(await activeId(), manager.open(list(targetDir)[0]).getSessionId());
+      assert.equal(await run("return $('title').textContent.startsWith('target /');"), true);
+      await until(() => run("return document.querySelector('.chat-preview') && !document.querySelector('.chat-preview').textContent.includes('Noch nicht gespeichert');"), 'saved copy');
       await choose('Allgemein', true);
       const general = path.join(profile, 'general-workspace');
       const generalDir = path.join(profile, 'sessions', projectIdentityFor(profile, general, { general: true }).sessionKey);
       assert.equal(manager.open(list(generalDir)[0]).getCwd(), general);
-      assert.equal(await run("return $('title').textContent.startsWith('source /');"), true);
+      assert.equal(await activeId(), manager.open(list(generalDir)[0]).getSessionId());
+      assert.equal(await run("return $('title').textContent.startsWith('Allgemein');"), true);
     } else {
       const copy = list(targetDir)[0];
       const cloned = manager.open(copy, targetDir);

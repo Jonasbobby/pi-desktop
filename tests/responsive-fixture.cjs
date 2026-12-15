@@ -12,7 +12,7 @@ let onEvent, fixtureSessionId = state.sessionId, pendingPrompt, releaseRuntimeCh
 let runtimeReply = { status: 'error', current: '1.10.0' }, holdRuntimeCheck = false;
 let usageReply, holdUsage = false, releaseUsage;
 const stops = [], prompts = [], promptCalls = [], replies = [], copiedCode = [], copiedAnswers = [], savedSubagentPolicies = [], removedProjects = [];
-let subagentPolicy = { mode: 'selected', allowed: [JSON.stringify(['offline', 'test'])], uses: [] };
+let subagentPolicy = { mode: 'selected', allowed: [JSON.stringify(['offline', 'test']), JSON.stringify(['offline', 'retired'])], uses: [] };
 const savedModelUses = [];
 const mediaRequests = [];
 const pixel = { type: 'image', mimeType: 'image/png', data: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=' };

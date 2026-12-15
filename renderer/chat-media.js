@@ -76,8 +76,17 @@ function createChatMedia({ api, mk, imagePreview }) {
     let offset = 0;
     for (const match of text.matchAll(/\bhttps?:\/\/[^\s<>"'`]+/gi)) {
       if (match[0].length > 4096) continue;
-      let raw = match[0].replace(/[.,;:!?\]}]+$/, '');
-      if (raw.endsWith(')') && !raw.includes('(')) raw = raw.replace(/\)+$/, '');
+      // Keep balanced brackets in paths and IPv6 hosts. A final ! may be part of a query.
+      let raw = match[0];
+      const pairs = new Map([[')', '('], [']', '['], ['}', '{']]);
+      const balance = new Map();
+      for (const [close, open] of pairs) balance.set(close, raw.split(close).length - raw.split(open).length);
+      while (raw) {
+        const last = raw.at(-1);
+        if (balance.get(last) > 0) balance.set(last, balance.get(last) - 1);
+        else if (!'.,;:'.includes(last) || raw.includes('?')) break;
+        raw = raw.slice(0, -1);
+      }
       let url;
       try { url = new URL(raw); } catch { continue; }
       const link = mk('a', '', raw);
