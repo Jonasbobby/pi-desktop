@@ -32,6 +32,7 @@ test('managed Pi routes the five task tiers, falls back to automatic, and refuse
       let delta;
       if (initialParent) {
         assert.ok(body.tools.some(tool => tool.function?.name === 'desktop_subagent'));
+        assert.ok(body.messages.some(message => ['system', 'developer'].includes(message.role) && JSON.stringify(message.content).includes('# Ziel:')), 'desktop purpose guideline missing');
         delta = { role: 'assistant', tool_calls: [{ index: 0, id: 'call_local_fixture', type: 'function', function: {
           name: 'desktop_subagent', arguments: JSON.stringify({ role: 'scout', summary: 'Testauftrag prüfen', task: 'Synthetic task', complexity: currentLevel }),
         } }] };

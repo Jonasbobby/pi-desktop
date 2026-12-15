@@ -218,7 +218,7 @@ app.whenReady().then(async () => {
     return [item.open, item.querySelector('.tool-caption').textContent, item.querySelector('.tool-status').textContent,
       item.textContent.includes('Nicht gefunden'), toolCaption('bash', { command: 'npm run test:streaming' }),
       toolCaption('bash', { command: 'unknown --private' }), toolCaption('grep', { pattern: 'showTool' })];
-  `), [false, 'Liest file.js', 'Fehler', true, 'Führt Tests aus', 'unknown --private', 'Sucht nach „showTool“'],
+  `), [false, 'Liest file.js', 'Fehler', true, 'Führt Tests aus', 'Führt einen Terminalbefehl aus', 'Sucht nach „showTool“'],
   'history keeps errors closed and offers concise local descriptions');
   assert.deepEqual(await run(`
     const answer = (provider, model, content = 'Antwort') => {
@@ -234,6 +234,18 @@ app.whenReady().then(async () => {
     return [first, same, switched, missing, changed, transcript.querySelectorAll('.model-change-notice').length];
   `), ['Modell: alpha · one', null, 'Modellwechsel: alpha · two', null, 'Modellwechsel: beta · two', 3],
   'chat switch resets the marker; only visible answers with known provider and model count');
+  assert.deepEqual(await run(`return [
+    '# Ziel: Prüft ob die Chatkopie erhalten bleibt\\ncd ~/app && npm test',
+    'cd "dir && git push" && rg -n "git diff" src | head -10',
+    'cd ~/app && git -C repo status && git diff --stat',
+    'cd ~/app && npm test > log 2>&1; result=$?; tail -10 log; exit "$result"',
+    '# Ziel: https://example.org/private\\ncd ~/app && node --check renderer.js',
+    'cd ~/app && unknown --private', 'git commit -m "private"', 'git grep example'
+  ].map(command => toolCaption('bash', { command }));`), [
+    'Prüft ob die Chatkopie erhalten bleibt', 'Durchsucht Dateiinhalte', 'Prüft den Git-Status · Vergleicht Änderungen',
+    'Führt Tests aus · Liest Dateiinhalte', 'Prüft die JavaScript-Syntax', 'Führt einen Terminalbefehl aus',
+    'Erstellt einen Commit', 'Durchsucht Dateiinhalte'
+  ], 'terminal captions prefer a purpose and do not echo paths, quoted subcommands or private arguments');
   await run('testMediaHistory();');
   await until("return transcript.querySelectorAll('.chat-thumbnail img').length === 2 && !!reply().querySelector('.chat-image-load');", 'history was missing embedded images or the external image control');
   assert.deepEqual(await run(`

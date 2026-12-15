@@ -21,6 +21,14 @@ export default function (pi: ExtensionAPI) {
   pi.on('before_agent_start', (event, ctx) => {
     if (ctx.mode !== 'rpc') return;
     event.systemPromptOptions.sections.desktop_artifacts = artifactInstructions;
+    if (process.env.PI_DESKTOP_GENERAL_WORKSPACE !== '1') {
+      event.systemPromptOptions.sections.desktop_activity = [
+        'For each bash tool call, start command with a single Bash comment line: # Ziel: <short German description of the specific task>.',
+        'Example: # Ziel: Prüft ob die Chatkopie nach einem Neustart erhalten bleibt',
+        'Put the actual command on the next line. The first line is a user-visible activity label, not a result or reasoning.',
+        'Describe the goal of the whole call in at most 96 characters, using only letters, spaces, commas and hyphens. No paths, commands, secrets or private data.',
+      ].join('\n');
+    }
     if (process.env.PI_DESKTOP_GENERAL_WORKSPACE === '1') {
       event.systemPromptOptions.cwd = '(no project folder)';
       // „Allgemein“ starts Pi without context files so no project instructions leak in.

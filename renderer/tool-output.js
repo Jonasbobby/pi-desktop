@@ -16,73 +16,51 @@ function toolCaption(name, args) {
       const pattern = shorten(args?.pattern);
       return pattern ? `Sucht nach „${pattern}“` : 'Durchsucht Dateien';
     }
-    case 'bash': {
-      const command = typeof args?.command === 'string' ? args.command.trim() : '';
-      if (!command) return 'Führt einen Terminalbefehl aus';
-      const first = command.split(/\s+/)[0];
-      const rest = shorten(command.slice(first.length).trim());
-      const prefix = {
-        git: cmd => {
-          const sub = cmd.split(/\s+/)[1] || '';
-          switch (sub) {
-            case 'status': return 'Prüft Git-Status';
-            case 'diff': return rest ? `Vergleicht ${rest}` : 'Vergleicht Änderungen';
-            case 'log': return 'Zeigt Git-Historie';
-            case 'branch': return rest ? `Branch ${rest}` : 'Listet Branches';
-            case 'checkout': return rest ? `Wechselt zu ${rest}` : 'Wechselt Branch';
-            case 'add': return rest ? `Fügt ${rest} hinzu` : 'Fügt Dateien hinzu';
-            case 'commit': return rest ? `Commit: ${rest}` : 'Erstellt Commit';
-            case 'push': return 'Pusht Änderungen';
-            case 'pull': return 'Holt Änderungen';
-            case 'fetch': return 'Holt Remote-Infos';
-            case 'merge': return 'Führt Merge aus';
-            case 'rebase': return 'Rebaset';
-            case 'stash': return 'Stasht Änderungen';
-            case 'reset': return 'Setzt zurück';
-            case 'show': return rest ? `Zeigt ${rest}` : 'Zeigt Objekt';
-            case 'remote': return 'Verwaltet Remotes';
-            case 'tag': return 'Verwaltet Tags';
-            default: return `git ${sub}${rest ? ` ${rest}` : ''}`;
-          }
-        },
-        npm: cmd => /run test/.test(cmd) ? 'Führt Tests aus' : /run build/.test(cmd) ? 'Erstellt Build' : /run dev|start/.test(cmd) ? 'Startet Dev-Server' : /run lint/.test(cmd) ? 'Prüft Code' : /run format|fmt/.test(cmd) ? 'Formatiert Code' : /install|ci/.test(cmd) ? 'Installiert Pakete' : /update/.test(cmd) ? 'Aktualisiert Pakete' : /audit/.test(cmd) ? 'Prüft Sicherheit' : `npm ${rest || ''}`,
-        pnpm: cmd => /run test/.test(cmd) ? 'Führt Tests aus' : /run build/.test(cmd) ? 'Erstellt Build' : /run dev|start/.test(cmd) ? 'Startet Dev-Server' : /run lint/.test(cmd) ? 'Prüft Code' : /install/.test(cmd) ? 'Installiert Pakete' : `pnpm ${rest || ''}`,
-        yarn: cmd => /test/.test(cmd) ? 'Führt Tests aus' : /build/.test(cmd) ? 'Erstellt Build' : /dev|start/.test(cmd) ? 'Startet Dev-Server' : /lint/.test(cmd) ? 'Prüft Code' : /install/.test(cmd) ? 'Installiert Pakete' : `yarn ${rest || ''}`,
-        node: cmd => /--test/.test(cmd) ? 'Führt Tests aus' : /--inspect/.test(cmd) ? 'Startet Debugger' : `node ${rest || ''}`,
-        npx: cmd => `npx ${rest || ''}`,
-        python: cmd => `python ${rest || ''}`,
-        python3: cmd => `python3 ${rest || ''}`,
-        pip: cmd => `pip ${rest || ''}`,
-        dotnet: cmd => `dotnet ${rest || ''}`,
-        cargo: cmd => `cargo ${rest || ''}`,
-        go: cmd => `go ${rest || ''}`,
-        make: cmd => `make ${rest || ''}`,
-        docker: cmd => `docker ${rest || ''}`,
-        curl: cmd => `curl ${rest || ''}`,
-        wget: cmd => `wget ${rest || ''}`,
-        ssh: cmd => `ssh ${rest || ''}`,
-        rsync: cmd => `rsync ${rest || ''}`,
-        tar: cmd => `tar ${rest || ''}`,
-        unzip: cmd => `unzip ${rest || ''}`,
-        grep: cmd => `grep ${rest || ''}`,
-        rg: cmd => `ripgrep ${rest || ''}`,
-        find: cmd => `find ${rest || ''}`,
-        ls: cmd => `ls ${rest || ''}`,
-        cat: cmd => `cat ${rest || ''}`,
-        head: cmd => `head ${rest || ''}`,
-        tail: cmd => `tail ${rest || ''}`,
-        mkdir: cmd => `mkdir ${rest || ''}`,
-        rm: cmd => `rm ${rest || ''}`,
-        cp: cmd => `cp ${rest || ''}`,
-        mv: cmd => `mv ${rest || ''}`,
-        chmod: cmd => `chmod ${rest || ''}`,
-        chown: cmd => `chown ${rest || ''}`,
-      };
-      const mapped = prefix[first]?.(command);
-      return mapped ? mapped : `${first}${rest ? ` ${rest}` : ''}`;
-    }
+    case 'bash': return terminalCaption(args?.command);
     default: return name ? `Verwendet ${shorten(name)}` : 'Führt ein Werkzeug aus';
   }
+}
+
+const terminalActions = [
+  [/^(?:(?:npm|pnpm|yarn) (?:run )?test(?:[:\s]|$)|node --test\b|(?:cargo|go|dotnet) test\b|pytest\b|python3? -m pytest\b)/, 'Führt Tests aus'],
+  [/^(?:npm|pnpm|yarn) (?:run )?(?:lint|typecheck)\b/, 'Prüft den Code auf Fehler'],
+  [/^(?:npm|pnpm|yarn) (?:run )?(?:dev|start)\b/, 'Startet die Anwendung'],
+  [/^(?:npm|pnpm|yarn|pip3?) (?:ci|install|add)\b/, 'Installiert Abhängigkeiten'],
+  [/^(?:npm|pnpm|yarn) audit\b/, 'Prüft Abhängigkeiten auf Sicherheitsprobleme'],
+  [/^(?:(?:npm|pnpm|yarn|cargo|go|dotnet) (?:run )?build\b|make\b)/, 'Erstellt den Build'],
+  [/^node (?:--check|-c)\b/, 'Prüft die JavaScript-Syntax'],
+  [/^git status\b/, 'Prüft den Git-Status'], [/^git diff\b/, 'Vergleicht Änderungen'],
+  [/^git (?:log|show|rev-parse)\b/, 'Prüft den Git-Verlauf'], [/^git branch\b/, 'Prüft Git-Branches'],
+  [/^git add\b/, 'Merkt Änderungen für den Commit vor'], [/^git commit\b/, 'Erstellt einen Commit'],
+  [/^git push\b/, 'Überträgt Änderungen zum Remote'], [/^git (?:fetch|pull)\b/, 'Holt Änderungen vom Remote'],
+  [/^git tag\b/, 'Verwaltet Git-Tags'],
+  [/^(?:rg --files|find|fd)\b/, 'Sucht Dateien'], [/^(?:rg|grep|git grep)\b/, 'Durchsucht Dateiinhalte'],
+  [/^git\b/, 'Arbeitet mit Git'],
+  [/^(?:ls|tree|dir)\b/, 'Prüft die Ordnerstruktur'], [/^(?:cat|head|tail|less)\b/, 'Liest Dateiinhalte'],
+  [/^(?:cp|rsync)\b/, 'Kopiert Dateien'], [/^mv\b/, 'Verschiebt Dateien'], [/^rm\b/, 'Entfernt Dateien'],
+  [/^mkdir\b/, 'Erstellt einen Ordner'], [/^(?:curl|wget)\b/, 'Sendet eine Webanfrage'],
+  [/^node\b/, 'Führt JavaScript aus'], [/^python3?\b/, 'Führt Python-Code aus'],
+  [/^(?:npm|pnpm|yarn|npx)\b/, 'Führt ein Projektwerkzeug aus'], [/^docker\b/, 'Arbeitet mit Docker'],
+];
+
+function terminalCaption(value) {
+  const command = typeof value === 'string' ? value.trim() : '';
+  const purpose = /^# Ziel: ([^\r\n]{1,96})\r?\n/.exec(command)?.[1]?.trim();
+  if (purpose && /^[\p{L}][\p{L}\p{M} ,!?-]+$/u.test(purpose) && purpose.includes(' ') && !/\S{30}/u.test(purpose)) return purpose;
+
+  // Heuristic only. Ignore quoted separators and avoid echoing arguments from the shell.
+  const plain = command.slice(0, 8192).replace(/'[^']*'|"(?:\\.|[^"\\])*"|\\./g, '_').replace(/^\s*#.*$/gm, '');
+  const actions = new Set();
+  for (const part of plain.split(/&&|;|\r?\n/)) {
+    const step = part.trim().replace(/\s+/g, ' ').replace(/^git (?:-[Cc] \S+ )+/, 'git ');
+    if (!step || /^(?:#|(?:cd|pushd|popd|export|exit)\b)/.test(step)) continue;
+    const match = terminalActions.find(([pattern]) => pattern.test(step));
+    if (match) actions.add(match[1]);
+    if (actions.size === 3) break;
+  }
+  if (actions.size) return [...actions].join(' · ');
+  if (/^cd\s+[^;&\n]+$/.test(command)) return 'Wechselt den Arbeitsordner';
+  return 'Führt einen Terminalbefehl aus';
 }
 
 function toolOutputLength(content) {
