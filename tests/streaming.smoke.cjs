@@ -26,7 +26,8 @@ app.whenReady().then(async () => {
     const reply = () => transcript.lastElementChild.querySelector('.text');
     const delta = text => {
       window.fixtureSource = (window.fixtureSource || '') + text;
-      emitTestEvent({ type: 'message_update', assistantMessageEvent: { type: 'text_delta', contentIndex: 0, delta: text } });
+      emitTestEvent({ type: 'message_update', message: { role: 'assistant', provider: 'fixture-historical', model: 'first-model' },
+        assistantMessageEvent: { type: 'text_delta', contentIndex: 0, delta: text } });
     };
     const finish = () => emitTestEvent({ type: 'message_end', message: { role: 'assistant', timestamp: 1700100000000,
       provider: 'fixture-historical', model: 'first-model', content: window.fixtureSource } });
@@ -54,6 +55,8 @@ app.whenReady().then(async () => {
   `);
   await until("return reply().textContent.includes('Noch offen');", 'initial stream was not rendered');
   assert.equal(await run("return Boolean(transcript.lastElementChild.querySelector('.answer-action'));"), false, 'no actions on an unfinished response');
+  assert.equal(await run(`return transcript.lastElementChild.querySelector('.answer-head .model-change-notice')?.textContent;`),
+    'Modell: first-model · fixture-historical', 'the first model is visible above the streaming text before completion');
   await run(`
     window.fixtureFirstParagraph = reply().firstElementChild;
     window.fixtureBefore = { tokens: window.fixtureTokens, lexes: window.fixtureLexes };
@@ -217,6 +220,20 @@ app.whenReady().then(async () => {
       toolCaption('bash', { command: 'unknown --private' }), toolCaption('grep', { pattern: 'showTool' })];
   `), [false, 'Liest file.js', 'Fehler', true, 'Führt Tests aus', 'unknown --private', 'Sucht nach „showTool“'],
   'history keeps errors closed and offers concise local descriptions');
+  assert.deepEqual(await run(`
+    const answer = (provider, model, content = 'Antwort') => {
+      const view = showMessage({ role: 'assistant', provider, model, content }, false);
+      return view?.heading.querySelector('.model-change-notice')?.textContent || null;
+    };
+    const first = answer('one', 'alpha');
+    answer('two', 'beta', [{ type: 'toolCall', id: 'tool-only', name: 'read', arguments: {} }]);
+    const same = answer('one', 'alpha');
+    const switched = answer('two', 'alpha');
+    const missing = answer(undefined, undefined);
+    const changed = answer('two', 'beta');
+    return [first, same, switched, missing, changed, transcript.querySelectorAll('.model-change-notice').length];
+  `), ['Modell: alpha · one', null, 'Modellwechsel: alpha · two', null, 'Modellwechsel: beta · two', 3],
+  'chat switch resets the marker; only visible answers with known provider and model count');
   await run('testMediaHistory();');
   await until("return transcript.querySelectorAll('.chat-thumbnail img').length === 2 && !!reply().querySelector('.chat-image-load');", 'history was missing embedded images or the external image control');
   assert.deepEqual(await run(`

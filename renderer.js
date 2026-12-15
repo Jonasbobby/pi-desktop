@@ -264,12 +264,30 @@ function card(type, label) {
 }
 const answerData = new WeakMap(), answerDetails = $('answer-details'), answerToolbar = $('answer-toolbar');
 const answerCopy = $('answer-copy'), answerMore = $('answer-more'), answerFavorite = $('answer-favorite');
-let answerDetailsTrigger, activeAnswer, hoveredAnswer, answerOrdinal = 0;
+let answerDetailsTrigger, activeAnswer, hoveredAnswer, answerOrdinal = 0, lastModelKey = null;
 let favoriteOrdinals = new Set(), favoritesRead = 0, favoriteIndexesRead = 0;
-function finishAnswerHeader(view, message, source) {
-  const { model, shortTime } = answerMetadata(message, { detailed: false });
+function showAnswerModel(view, { model, provider }, final = false) {
+  const key = model && provider ? modelKey({ provider, id: model }) : null;
+  if (view.modelKey !== key) {
+    view.modelKey = key;
+    view.modelNotice?.remove();
+    view.modelNotice = null;
+    if (key && key !== lastModelKey) {
+      const label = lastModelKey ? 'Modellwechsel' : 'Modell';
+      view.modelNotice = mk('span', 'answer-meta model-change-notice', `${label}: ${model} · ${provider}`);
+      view.modelNotice.title = `${provider}/${model}`;
+      view.heading.append(view.modelNotice);
+    }
+  }
+  // A partial response may be discarded or turn out to be only a tool call.
+  if (final && key) lastModelKey = key;
+}
+function finishAnswerHeader(view, message, source, { model, shortTime }) {
   const meta = [model, shortTime].filter(Boolean).join(' · ');
-  if (meta) view.heading.append(mk('span', 'answer-meta', meta));
+  if (shortTime) {
+    if (view.modelNotice) view.modelNotice.append(` · ${shortTime}`);
+    else view.heading.append(mk('span', 'answer-meta', shortTime));
+  }
   view.heading.tabIndex = 0;
   view.heading.setAttribute('role', 'group');
   view.heading.setAttribute('aria-label', meta ? `Aktionen zur Pi-Antwort: ${meta}` : 'Aktionen zur Pi-Antwort');
@@ -1468,6 +1486,7 @@ function resetChat() {
   cancelPdfAttachment();
   if (usageDialog.open) usageDialog.close();
   answerOrdinal = 0;
+  lastModelKey = null;
   favoriteOrdinals = new Set();
   closeAnswerDetails();
   activeAnswer = hoveredAnswer = undefined;
@@ -1811,11 +1830,13 @@ function showMessage(message, live = busy) {
     const text = textOf(content);
     const images = chatMedia.attachments(content);
     if (text || images) {
+      const metadata = answerMetadata(message, { detailed: false });
+      showAnswerModel(view, text.trim() || images ? metadata : {}, true);
       view.article.dataset.chatAnchor = messageAnchor(message, anchorOccurrences);
       if (view.markdown) view.markdown.update(text, true);
       else markdown(view.text, text, { codeBlocks: true, deferSyntax: Boolean(historyLoad) });
       if (images) view.text.append(images);
-      if (text) finishAnswerHeader(view, message, text);
+      if (text) finishAnswerHeader(view, message, text, metadata);
       if (!view.article.isConnected) add(view.article);
     } else {
       view.markdown?.dispose();
@@ -1846,13 +1867,15 @@ function takePartial() {
   partial = undefined;
   return view;
 }
-function stream(update) {
+function stream(update, message) {
   if (!['text_delta', 'text_end'].includes(update?.type)) return;
   if (!partial) {
     const view = card('assistant', 'PI');
     partial = { ...view, blocks: [], markdown: createMarkdownStream(view.text, { lex: text => md.lexer(text), renderToken: renderMarkdownToken }) };
   }
   const view = partial, index = update.contentIndex;
+  const source = message || update.partial;
+  if (source && !view.modelKey) showAnswerModel(view, answerMetadata(source, { detailed: false }));
   view.blocks[index] = update.type === 'text_end' ? update.content : (view.blocks[index] || '') + update.delta;
   if (frame !== undefined) return;
   frame = requestAnimationFrame(() => {
@@ -3652,7 +3675,7 @@ function receiveEvent(event) {
     case 'compaction_end': if (busy) showStatus('Pi arbeitet …'); break;
     case 'auto_retry_start': showStatus(`Pi versucht es erneut (${event.attempt}/${event.maxAttempts}) …`); break;
     case 'auto_retry_end': if (busy) showStatus('Pi arbeitet …'); break;
-    case 'message_update': stream(event.assistantMessageEvent); break;
+    case 'message_update': stream(event.assistantMessageEvent, event.message); break;
     case 'message_end':
       if (event.message?.role === 'user' || event.message?.role === 'assistant') promoteChatDraft();
       showMessage(event.message);

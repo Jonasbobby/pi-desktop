@@ -297,6 +297,7 @@ article.error { border-color: var(--danger-line); color: var(--danger-text); }
 article .label { font-size: 11px; font-weight: 750; letter-spacing: .1em; color: var(--accent); padding-bottom: 5px; }
 .label.answer-head { position: relative; display: flex; align-items: center; gap: 5px; min-height: 25px; padding: 0 84px 3px 0; }
 .answer-meta { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--muted); font-weight: 500; letter-spacing: normal; }
+.model-change-notice { font-size: 11px; font-weight: 600; }
 .answer-toolbar { display: flex; gap: 3px; position: absolute; inset: 0 0 auto auto; }
 .answer-action { display: grid; place-items: center; flex: none; width: 25px; height: 22px; padding: 0; color: var(--muted); font-size: 15px; letter-spacing: normal; }
 .answer-action .code-copy-icon { transform: scale(.85); }
