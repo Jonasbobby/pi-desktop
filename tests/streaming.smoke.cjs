@@ -207,6 +207,31 @@ app.whenReady().then(async () => {
   `), true);
   await run("testDraftState('main', 'fixture-new-chat');");
   assert.equal(await run("return document.getElementById('answer-details').matches(':popover-open');"), false, 'chat switch dismisses the old details');
+  await run('testMediaHistory();');
+  await until("return transcript.querySelectorAll('.chat-thumbnail img').length === 2 && !!reply().querySelector('.chat-image-load');", 'history was missing embedded images or the external image control');
+  assert.deepEqual(await run(`
+    const user = transcript.querySelector('.user .text');
+    const load = reply().querySelector('.chat-image-load');
+    return [testMediaRequests(), user.textContent, [...transcript.querySelectorAll('a[href]')].map(a => a.href),
+      [...transcript.querySelectorAll('.chat-image-load')].length, load.textContent, !!transcript.querySelector('img[src^="http"]')];
+  `), [[], 'Siehe https://example.org/doc. <b>Text</b> file:///test', ['https://example.org/doc', 'https://example.org/info'], 1,
+    'Bild laden · media.example.org', false], 'no remote loads on history render; user text stays literal and code is not linked');
+  await run(`
+    for (const link of transcript.querySelectorAll('a[href]')) link.click();
+    reply().querySelector('.chat-image-load').click();
+  `);
+  await until("return reply().querySelector('.chat-thumbnail img')?.naturalWidth === 1;", 'image did not decode after explicit click');
+  assert.deepEqual(await run('return testMediaRequests();'), [['link', 'https://example.org/doc'], ['link', 'https://example.org/info'],
+    ['image', 'https://media.example.org/image.png']], 'only explicit clicks reach the browser confirmation or loader');
+  assert.equal(await run(`
+    const dialog = $('chat-image-viewer');
+    for (const button of transcript.querySelectorAll('.chat-thumbnail')) {
+      button.click();
+      if (!dialog.open || !dialog.querySelector('img').src.startsWith('data:image/png;')) return false;
+      dialog.querySelector('button').click();
+    }
+    return !dialog.open;
+  `), true, 'user, assistant and downloaded images can be enlarged');
   assert.deepEqual(pageErrors, []);
   console.log('Streaming smoke test passed: stable Markdown, coalesced updates, code, selection and deferred tool output');
   app.exit(0);

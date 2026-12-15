@@ -14,6 +14,8 @@ let usageReply, holdUsage = false, releaseUsage;
 const stops = [], prompts = [], promptCalls = [], replies = [], copiedCode = [], copiedAnswers = [], savedSubagentPolicies = [], removedProjects = [];
 let subagentPolicy = { mode: 'selected', allowed: [JSON.stringify(['offline', 'test'])], uses: [] };
 const savedModelUses = [];
+const mediaRequests = [];
+const pixel = { type: 'image', mimeType: 'image/png', data: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=' };
 let agentTemplates = [];
 const favoriteOrdinalsFixture = new Set();
 let favorites = [{ projectId: 'fixture-main', chatId: 'chat-0', entryId: 'fixture-entry', checksum: 'a'.repeat(64),
@@ -26,6 +28,8 @@ contextBridge.exposeInMainWorld('pi', {
   init: async () => state,
   chats: async () => ({ chats, activeId: fixtureSessionId }),
   'window-icon': async () => {},
+  link: async href => { mediaRequests.push(['link', href]); },
+  'chat-image': async href => { mediaRequests.push(['image', href]); return pixel; },
   'copy-code': async source => { copiedCode.push(source); },
   'copy-answer': async text => { copiedAnswers.push(text); },
   'pi-update-check': async () => {
@@ -108,6 +112,14 @@ contextBridge.exposeInMainWorld('pi', {
   onEvent: listener => { onEvent = listener; }
 });
 contextBridge.exposeInMainWorld('emitTestEvent', event => onEvent(event));
+contextBridge.exposeInMainWorld('testMediaRequests', () => mediaRequests.slice());
+contextBridge.exposeInMainWorld('testMediaHistory', () => onEvent({ type: 'snapshot', state: {
+  ...state, sessionId: 'media-history', messages: [
+    { role: 'user', content: [{ type: 'text', text: 'Siehe https://example.org/doc. <b>Text</b> file:///test' }, pixel] },
+    { role: 'assistant', content: [pixel] },
+    { role: 'assistant', content: '![Diagramm](https://media.example.org/image.png) [Doku](https://example.org/info) ![Unsicher](http://example.org/x) [Nein](javascript:alert) `https://example.org/code`' }
+  ]
+} }));
 contextBridge.exposeInMainWorld('testStops', () => stops.slice());
 contextBridge.exposeInMainWorld('testPrompts', () => prompts.slice());
 contextBridge.exposeInMainWorld('testReplies', () => replies.slice());

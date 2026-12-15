@@ -17,6 +17,7 @@ const { relocateProject } = require('./main/project-relocation.cjs');
 const { builtins, commandList, parseCommand, modelInfo, modelUsageInfo, findModel } = require('./commands.cjs');
 const { contextFiles, readContext, saveContext, projectContextDraft, createProjectContext, createGlobalContext } = require(path.join(extensionDir, 'context-files.cjs'));
 const { promptImages } = require('./images.cjs');
+const { loadChatImage } = require('./main/chat-image.cjs');
 const { promptTextSections } = require('./prompt-attachments.cjs');
 const { createPdfReader } = require('./main/pdf-text.cjs');
 const { readGitStatus, readGitDiff, readGitCommitPreview } = require('./main/git-changes.cjs');
@@ -1370,6 +1371,7 @@ function handlers() {
     client.editableContext.set(id, file);
     return { file: { id, ...file }, revision, ...await reloadEditedContext(client) };
   });
+  handle('chat-image', href => loadChatImage(href));
   handle('link', async href => {
     if (typeof href !== 'string' || href.length > 4096) return;
     let url;

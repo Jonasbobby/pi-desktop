@@ -39,6 +39,7 @@ files:
   - main/updates.cjs
   - main/project-identity.cjs
   - main/chat-organization.cjs
+  - main/chat-image.cjs
   - main/message-favorites.cjs
   - main/pdf-text.cjs
   - main/pdf-text-worker.cjs
@@ -50,6 +51,7 @@ files:
   - renderer.js
   - renderer/updates.js
   - renderer/chat-reference.js
+  - renderer/chat-media.js
   - renderer/agent-templates.js
   - renderer/chat-position.js
   - renderer/chat-scroll.js

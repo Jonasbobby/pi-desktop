@@ -18,6 +18,7 @@
   <script defer src="artifact-chart.js"></script>
   <script defer src="artifact-preview.js"></script>
   <script defer src="renderer/chat-reference.js"></script>
+  <script defer src="renderer/chat-media.js"></script>
   <script defer src="renderer/agent-templates.js"></script>
   <script defer src="composer-drafts.js"></script>
   <script defer src="renderer/updates.js"></script>
@@ -69,6 +70,10 @@
     <button id="answer-favorite" class="secondary answer-action answer-favorite" type="button" title="Als Favorit markieren" aria-label="Als Favorit markieren" aria-pressed="false">☆</button>
     <button id="answer-more" class="secondary answer-action answer-more" type="button" title="Details zur Pi-Antwort" aria-label="Details zur Pi-Antwort" aria-controls="answer-details" aria-expanded="false">⋯</button>
   </div>
+  <dialog id="chat-image-viewer" aria-label="Bildvorschau">
+    <button type="button" class="secondary" autofocus>Schließen</button>
+    <img alt="Bildvorschau">
+  </dialog>
   <div id="answer-details" class="answer-details" popover aria-labelledby="answer-details-heading" role="region">
     <div class="answer-details-head">
       <strong id="answer-details-heading">Details zur Pi-Antwort</strong>

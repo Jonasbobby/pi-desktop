@@ -74,9 +74,10 @@ const askPicker = createPicker(askPickerRoot, {
   label: 'Antwort', placeholder: 'Optionen durchsuchen …',
   onSelect: id => { if (activeQuestion?.method === 'select') selectQuestionOption(activeQuestion, id); },
 });
+const chatMedia = createChatMedia({ api, mk, imagePreview });
 const md = new marked.Marked({ gfm: true });
 md.use({ renderer: {
-  html: () => '', image: ({ text }) => `[Bild: ${String(text).replace(/[&<>"']/g, '')}]`,
+  html: () => '', image: chatMedia.marker,
   // Read-only markers without widening the sanitizer to input elements.
   checkbox: ({ checked }) => checked ? '☑ ' : '☐ ',
 } });
@@ -84,7 +85,7 @@ function markdownFragment(html, { codeBlocks = false, streaming = false, deferSy
   if (!html) return document.createDocumentFragment();
   const fragment = DOMPurify.sanitize(html, {
     RETURN_DOM_FRAGMENT: true,
-    ALLOWED_TAGS: ['p', 'br', 'em', 'strong', 'del', 'ul', 'ol', 'li', 'a', 'blockquote', 'pre', 'code', 'hr', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'table', 'thead', 'tbody', 'tr', 'th', 'td'],
+    ALLOWED_TAGS: ['p', 'span', 'br', 'em', 'strong', 'del', 'ul', 'ol', 'li', 'a', 'blockquote', 'pre', 'code', 'hr', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'table', 'thead', 'tbody', 'tr', 'th', 'td'],
     ALLOWED_ATTR: ['href', 'title', 'start'], ALLOW_DATA_ATTR: false, ALLOW_ARIA_ATTR: false,
     ADD_ATTR: (attr, tag) => codeBlocks && tag === 'code' && attr === 'class',
   });
@@ -95,7 +96,10 @@ function markdownFragment(html, { codeBlocks = false, streaming = false, deferSy
       link.href = url.href;
     } catch { link.removeAttribute('href'); }
   }
-  if (codeBlocks) decorateCodeBlocks(fragment, streaming, deferSyntax);
+  if (codeBlocks) {
+    chatMedia.decorate(fragment);
+    decorateCodeBlocks(fragment, streaming, deferSyntax);
+  }
   return fragment;
 }
 function markdown(node, text, options) {
@@ -1475,6 +1479,7 @@ function resetChat() {
   historySyntaxObserver.disconnect();
   clearTimeout(syntaxTimer);
   nearSyntax.clear();
+  chatMedia.close();
   chat.replaceChildren();
   anchorOccurrences.clear();
   $('empty').hidden = false;
@@ -1804,11 +1809,13 @@ function showMessage(message, live = busy) {
   if (role === 'assistant') {
     const view = takePartial();
     const text = textOf(content);
-    if (text) {
+    const images = chatMedia.attachments(content);
+    if (text || images) {
       view.article.dataset.chatAnchor = messageAnchor(message, anchorOccurrences);
       if (view.markdown) view.markdown.update(text, true);
       else markdown(view.text, text, { codeBlocks: true, deferSyntax: Boolean(historyLoad) });
-      finishAnswerHeader(view, message, text);
+      if (images) view.text.append(images);
+      if (text) finishAnswerHeader(view, message, text);
       if (!view.article.isConnected) add(view.article);
     } else {
       view.markdown?.dispose();
@@ -1816,13 +1823,13 @@ function showMessage(message, live = busy) {
     }
     if (message.errorMessage && message.stopReason !== 'aborted') notice(message.errorMessage, true);
     for (const block of content || []) if (block.type === 'toolCall') showTool(block.id, block.name, block.arguments, live);
-    return text ? view : undefined;
+    return text || images ? view : undefined;
   } else if (role === 'user' || (role === 'custom' && message.display)) {
     const view = card('user', role === 'user' ? 'DU' : 'EXTENSION');
     view.article.dataset.chatAnchor = messageAnchor(message, anchorOccurrences);
-    const images = Array.isArray(content) ? content.filter(block => block.type === 'image').map(imagePreview).filter(Boolean) : [];
-    view.text.textContent = textOf(content) || (images.length ? '' : '[Anhang]');
-    if (images.length) { const strip = mk('div', 'attachments'); strip.append(...images); view.text.append(strip); }
+    const images = chatMedia.attachments(content);
+    chatMedia.userText(view.text, textOf(content) || (images ? '' : '[Anhang]'));
+    if (images) view.text.append(images);
     add(view.article);
     return view;
   } else if (role === 'toolResult') {
