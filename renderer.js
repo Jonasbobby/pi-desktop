@@ -611,7 +611,16 @@ document.addEventListener('pointerdown', event => {
   if (footerPanels.some(([panel, button]) => !panel.hidden && !panel.contains(event.target) && !button.contains(event.target))) setFooterPanel();
 });
 document.addEventListener('keydown', event => {
-  if (event.key === 'Escape' && answerDetails.matches(':popover-open')) return;
+  if (event.key === 'Escape') {
+    const menu = settingsDialog.querySelector('.model-use-menu:popover-open');
+    if (menu) {
+      event.preventDefault();
+      menu.hidePopover();
+      menu.previousElementSibling.focus({ preventScroll: true });
+      return;
+    }
+    if (answerDetails.matches(':popover-open')) return;
+  }
   if (event.key === 'Escape' && !workspace.hidden && !document.querySelector('dialog[open]')) {
     event.preventDefault();
     if (workspace.classList.contains('expanded')) setWorkspaceExpanded(false);
@@ -2605,6 +2614,64 @@ function updateModelVisibilityStatus() {
   $('models-status').textContent = !models.length ? 'Öffne zuerst ein Projekt, um seine verfügbaren Modelle zu sehen.'
     : !count ? 'Wähle mindestens ein Modell aus.' : `${count} von ${models.length} Modellen im Chat sichtbar.${changed}`;
 }
+function modelUseField(model, key, index) {
+  const field = mk('div', 'model-use-field');
+  const trigger = mk('button', 'model-use-trigger');
+  const caption = mk('span', 'model-use-caption', 'Nicht verfügbar');
+  trigger.type = 'button';
+  trigger.append(caption);
+  trigger.disabled = !savedModelUses;
+  field.append(mk('span', '', 'Subagenten-Einsatz'), trigger);
+  if (!savedModelUses) return field;
+
+  const title = `Subagenten-Einsatz für ${model.name} (${model.provider}/${model.id})`;
+  const menu = mk('div', 'model-use-menu');
+  menu.id = `model-use-menu-${index}`;
+  menu.popover = 'auto';
+  menu.setAttribute('role', 'group');
+  menu.setAttribute('aria-label', title);
+  trigger.popoverTargetElement = menu;
+  const original = savedModelUses.get(key) || [];
+  const selected = pendingModelUses.get(key) || original;
+  const checks = [];
+  for (const [level, text] of taskUseLabels) {
+    if (level === 'automatic') continue;
+    const label = mk('label', 'model-use-option'), check = mk('input');
+    check.type = 'checkbox';
+    check.value = level;
+    check.checked = selected.includes(level);
+    check.onchange = updateSelection;
+    checks.push(check);
+    label.append(check, mk('span', '', text));
+    menu.append(label);
+  }
+  const reset = mk('button', 'model-use-reset', 'Automatisch');
+  reset.type = 'button';
+  reset.onclick = () => {
+    for (const check of checks) check.checked = false;
+    checks[0].focus();
+    updateSelection();
+  };
+  function updateCaption(levels) {
+    const full = levels.map(level => taskUseLabels.get(level)).join(', ') || taskUseLabels.get('automatic');
+    const short = { trivial: 'Sehr leicht', simple: 'Leicht', medium: 'Mittel', complex: 'Schwer', advanced: 'Sehr schwer' };
+    caption.textContent = levels.length > 2 ? `${levels.length} Stufen` : levels.map(level => short[level]).join(', ') || full;
+    trigger.title = full;
+    trigger.setAttribute('aria-label', `${title}: ${full}`);
+    reset.disabled = !levels.length;
+  }
+  function updateSelection() {
+    const levels = checks.filter(check => check.checked).map(check => check.value);
+    if (levels.length === original.length && levels.every(level => original.includes(level))) pendingModelUses.delete(key);
+    else pendingModelUses.set(key, levels);
+    updateCaption(levels);
+    updateModelVisibilityStatus();
+  }
+  updateCaption(checks.filter(check => check.checked).map(check => check.value));
+  menu.append(reset);
+  field.append(menu);
+  return field;
+}
 function renderModelVisibility() {
   const list = $('models-list');
   list.replaceChildren();
@@ -2626,46 +2693,7 @@ function renderModelVisibility() {
     label.append(check, name);
     const row = mk('div', 'model-setting-row');
     row.append(label);
-    if (!model.virtual) {
-      const field = mk('div', 'model-use-field'), details = mk('details'), summary = mk('summary');
-      const select = mk('select', 'model-use-select'), reset = mk('button', '', 'Auf Automatisch zurücksetzen');
-      select.setAttribute('aria-label', `Subagenten-Einsatz für ${model.name} (${model.provider}/${model.id})`);
-      select.setAttribute('aria-describedby', 'model-use-help');
-      select.multiple = true;
-      select.size = taskUseLabels.size - 1;
-      const original = savedModelUses?.get(key) || [];
-      const selected = pendingModelUses.get(key) || original;
-      for (const [level, text] of taskUseLabels) {
-        if (level === 'automatic') continue;
-        const option = mk('option', '', text);
-        option.value = level;
-        option.selected = selected.includes(level);
-        select.append(option);
-      }
-      const updateSummary = levels => {
-        summary.textContent = !savedModelUses ? 'Nicht verfügbar' : levels.length
-          ? levels.map(level => taskUseLabels.get(level)).join(', ') : taskUseLabels.get('automatic');
-        reset.disabled = !levels.length;
-      };
-      const updateSelection = () => {
-        const levels = Array.from(select.selectedOptions, option => option.value);
-        if (levels.length === original.length && levels.every(level => original.includes(level))) pendingModelUses.delete(key);
-        else pendingModelUses.set(key, levels);
-        updateSummary(levels);
-        updateModelVisibilityStatus();
-      };
-      select.onchange = updateSelection;
-      reset.type = 'button';
-      reset.onclick = () => {
-        select.selectedIndex = -1;
-        select.focus();
-        updateSelection();
-      };
-      updateSummary(Array.from(select.selectedOptions, option => option.value));
-      details.append(summary, select, reset);
-      field.append(mk('span', '', 'Subagenten-Einsatz'), savedModelUses ? details : summary.textContent);
-      row.append(field);
-    }
+    if (!model.virtual) row.append(modelUseField(model, key, list.childElementCount));
     list.append(row);
   }
   if (models.length && !list.childElementCount) list.append(mk('p', 'usage-note', 'Keine Treffer.'));

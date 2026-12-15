@@ -486,27 +486,40 @@ app.whenReady().then(async () => {
     return details;
   `), [true, true, true, true], 'missing fields stay unknown and another provider’s quota is not carried over');
   await inPage("testModelState(true); $('settings-open').click(); $('models-open').click();");
-  const useSelector = 'select[aria-label$="(alternative/test)"]';
+  const useSelector = '.model-use-trigger[aria-label*="(alternative/test):"]';
   for (let attempt = 0; attempt < 100; attempt++) {
     if (await inPage(`return document.querySelector(${JSON.stringify(useSelector)})?.disabled === false;`)) break;
     await new Promise(resolve => setTimeout(resolve, 25));
     assert.ok(attempt < 99, 'model tiers did not load');
   }
   assert.deepEqual(await inPage(`
-    const select = document.querySelector(${JSON.stringify(useSelector)});
-    const options = Array.from(select.options, option => option.value);
-    const checkbox = select.closest('.model-setting-row').querySelector('input');
+    const trigger = document.querySelector(${JSON.stringify(useSelector)});
+    const menu = trigger.popoverTargetElement;
+    const options = Array.from(menu.querySelectorAll('input'), input => input.value);
+    const checkbox = trigger.closest('.model-setting-row').querySelector('input');
     checkbox.click();
-    const details = select.closest('details');
-    details.querySelector('summary').click();
-    select.options[2].selected = true;
-    select.options[4].selected = true;
-    select.dispatchEvent(new Event('change', { bubbles: true }));
-    const summary = details.querySelector('summary').textContent;
-    $('models-save').click();
-    return [!$('models-panel').hidden, checkbox.checked, select.multiple, details.open, options, summary];
-  `), [true, false, true, true, ['trivial', 'simple', 'medium', 'complex', 'advanced'], 'Mittlere Aufgaben, Sehr schwere Aufgaben'],
-  'there are five combinable tiers independent of chat visibility');
+    trigger.scrollIntoView({ block: 'center' });
+    const height = trigger.closest('.model-setting-row').offsetHeight;
+    trigger.click();
+    menu.querySelectorAll('input')[2].click();
+    menu.querySelectorAll('input')[4].click();
+    const caption = trigger.querySelector('.model-use-caption').textContent;
+    const rect = menu.getBoundingClientRect();
+    const visible = rect.width > 0 && rect.top >= 0 && rect.bottom <= innerHeight && rect.left >= 0 && rect.right <= innerWidth;
+    menu.querySelector('input').focus();
+    return [menu.matches(':popover-open'), visible, trigger.closest('.model-setting-row').offsetHeight === height, checkbox.checked, options, caption];
+  `), [true, true, true, false, ['trivial', 'simple', 'medium', 'complex', 'advanced'], 'Mittel, Sehr schwer'],
+  'five combinable tiers overlay the list without resizing the row');
+  const pressKey = async keyCode => {
+    for (const type of ['keyDown', 'keyUp']) webContents.sendInputEvent({ type, keyCode });
+    await new Promise(resolve => setTimeout(resolve, 40));
+  };
+  await pressKey('Space');
+  assert.equal(await inPage(`return document.querySelector(${JSON.stringify(useSelector)}).textContent;`), '3 Stufen');
+  await pressKey('Space');
+  await pressKey('Escape');
+  assert.equal(await inPage(`return $('settings-dialog').open && !document.querySelector('.model-use-menu:popover-open');`), true);
+  await inPage("$('models-save').click();");
   for (let attempt = 0; attempt < 100; attempt++) {
     if (await inPage("return $('models-status').textContent.includes('Gespeichert.');")) break;
     await new Promise(resolve => setTimeout(resolve, 25));
@@ -533,8 +546,8 @@ app.whenReady().then(async () => {
     [{ mode: 'all', allowed: [JSON.stringify(['offline', 'test'])] }]);
   await inPage("$('models-open').click();");
   for (let attempt = 0; attempt < 100; attempt++) {
-    if (await inPage(`const select = document.querySelector(${JSON.stringify(useSelector)});
-      return select && Array.from(select.selectedOptions, option => option.value).join(',') === 'medium,advanced';`)) break;
+    if (await inPage(`const trigger = document.querySelector(${JSON.stringify(useSelector)});
+      return trigger && trigger.querySelector('.model-use-caption').textContent === 'Mittel, Sehr schwer';`)) break;
     await new Promise(resolve => setTimeout(resolve, 25));
     assert.ok(attempt < 99, 'saved model tier was not restored after changing the allowed pool');
   }
