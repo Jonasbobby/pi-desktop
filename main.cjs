@@ -22,6 +22,7 @@ const { promptTextSections } = require('./prompt-attachments.cjs');
 const { createPdfReader } = require('./main/pdf-text.cjs');
 const { readGitStatus, readGitDiff, readGitCommitPreview } = require('./main/git-changes.cjs');
 const { prepareGitCommit, commitGitSelection } = require('./main/git-project-commit.cjs');
+const projectPush = require('./main/git-project-push.cjs').createGitPush();
 const { providerRuntime, providerList, AuthFlow } = require('./provider-auth.cjs');
 const { chatManager, normalizedChatName } = require('./chat-sessions.cjs');
 const { createChatIndex } = require('./chat-index.cjs');
@@ -947,7 +948,7 @@ function gitBranch(directory) {
     });
   });
 }
-let gitInspection, projectCommitPending = false;
+let gitInspection, gitWritePending = false;
 const gitInspections = new Set();
 async function trackGitWork(work) {
   gitInspections.add(work);
@@ -971,9 +972,9 @@ async function commitProjectSelection(selection, revision, message) {
   const client = backend, directory = cwd, identity = projectIdentity;
   const available = () => client && client === backend && identity === projectIdentity && directory === cwd && directory &&
     !general && !changing && !busy && !stopping && !promptPending && !questions.size && !quitting && window && !window.isDestroyed();
-  if (projectCommitPending || !available()) return { status: 'unavailable' };
+  if (gitWritePending || !available()) return { status: 'unavailable' };
   checkActiveProject();
-  projectCommitPending = true;
+  gitWritePending = true;
   try {
     const prepared = await trackGitWork(prepareGitCommit(directory, selection, revision, message, AbortSignal.timeout(20000)));
     if (prepared.status !== 'ready') return prepared;
@@ -997,7 +998,29 @@ async function commitProjectSelection(selection, revision, message) {
     gitInspection?.abort();
     try { return await trackGitWork(commitGitSelection(directory, selection, revision, message, prepared.approval)); }
     finally { changing = false; }
-  } finally { projectCommitPending = false; }
+  } finally { gitWritePending = false; }
+}
+async function pushProjectBranch(key, revision) {
+  const client = backend, directory = cwd, identity = projectIdentity;
+  const available = () => {
+    if (!client || client !== backend || identity !== projectIdentity || !directory || cwd !== directory || general || busy ||
+        stopping || promptPending || questions.size || quitting || !window || window.isDestroyed()) return false;
+    checkActiveProject();
+    return true;
+  };
+  if (gitWritePending || changing || !available()) return { status: 'unavailable' };
+  gitWritePending = changing = true;
+  gitInspection?.abort();
+  try {
+    return await trackGitWork(projectPush.submit(directory, key, revision, async info => {
+      const { response } = await dialog.showMessageBox(window, {
+        type: 'question', title: 'Git-Push bestätigen', defaultId: 1, cancelId: 1, noLink: true,
+        buttons: ['Jetzt pushen', 'Abbrechen'], message: `${info.commits.length} Commit(s) an ${info.remote} übertragen?`,
+        detail: `Projekt: ${directory}\nZiel: ${info.url}\nBranch: ${info.branch} → ${info.destination}\nStand: ${info.base.slice(0, 12)} → ${info.head.slice(0, 12)}\n\nAlle angezeigten Commits des gesamten Repositorys werden übertragen, auch außerhalb des Projektordners. Keine Tags oder uncommitteten Änderungen.`,
+      });
+      return response === 0;
+    }, available));
+  } finally { gitWritePending = changing = false; }
 }
 function handlers() {
   handle('close-window', () => { if (window && !window.isDestroyed()) window.close(); });
@@ -1006,6 +1029,9 @@ function handlers() {
   handle('git-diff', (file, layer) => inspectGit((directory, signal) => readGitDiff(directory, file, layer, signal)));
   handle('git-commit-preview', (selection, revision) => inspectGit((directory, signal) => readGitCommitPreview(directory, selection, revision, signal)));
   handle('git-commit-local', commitProjectSelection);
+  handle('git-push-target', () => inspectGit(projectPush.destination));
+  handle('git-push-preview', key => inspectGit((directory, signal) => projectPush.preview(directory, key, signal)));
+  handle('git-push-confirm', pushProjectBranch);
   handle('pi-update-check', runtimeUpdates.check);
   handle('pi-update-install', runtimeUpdates.install);
   handle('copy-code', text => {

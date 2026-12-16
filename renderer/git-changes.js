@@ -16,7 +16,11 @@ function createGitChangesView({ api, mk }) {
   const selectionBar = mk('div', 'git-commit-actions');
   selectionBar.hidden = true;
   selectionBar.append(prepare, selectedCount);
-  summary.append(status, selectionBar, groups);
+  const pushBar = mk('div', 'git-commit-actions');
+  const preparePush = mk('button', 'secondary', 'Push-Vorschau …');
+  preparePush.type = 'button';
+  pushBar.append(preparePush);
+  summary.append(status, pushBar, selectionBar, groups);
   const detail = mk('section', 'git-changes-detail');
   detail.hidden = true;
   const back = mk('button', 'secondary', '← Zur Übersicht');
@@ -56,7 +60,20 @@ function createGitChangesView({ api, mk }) {
     prepare.focus({ preventScroll: true });
     node.parentElement.scrollTop = summaryScroll;
   } });
-  node.append(preview.node);
+  const pushPreview = createGitPushPreview({ api, mk, refresh, onBack: () => {
+    pushPreview.close();
+    summary.hidden = false;
+    preparePush.focus({ preventScroll: true });
+    node.parentElement.scrollTop = summaryScroll;
+  } });
+  preparePush.onclick = () => {
+    revision++;
+    summaryScroll = node.parentElement.scrollTop;
+    summary.hidden = true;
+    node.parentElement.scrollTop = 0;
+    pushPreview.open();
+  };
+  node.append(preview.node, pushPreview.node);
   function updateSelection() {
     prepare.disabled = selected.size === 0;
     selectedCount.textContent = `${selected.size} von max. ${selectionLimit} ausgewählt`;
@@ -141,6 +158,8 @@ function createGitChangesView({ api, mk }) {
     const request = ++revision;
     detail.hidden = true;
     preview.close();
+    pushPreview.close();
+    pushBar.hidden = true;
     summary.hidden = false;
     selectionBar.hidden = true;
     selected.clear();
@@ -154,11 +173,12 @@ function createGitChangesView({ api, mk }) {
       if (!current(request)) return;
       if (result.status !== 'ready') { status.textContent = messages[result.status] ?? messages.unavailable; return; }
       branch.textContent = result.branch ? `Branch: ${result.branch}` : `Losgelöster HEAD · ${result.detached}`;
+      pushBar.hidden = !result.branch;
       showFiles(result.files);
       selectionBar.hidden = !groups.querySelector('input[type="checkbox"]');
       status.textContent = !result.files.length ? 'Keine Änderungen im Projekt.' : result.truncated ? 'Die Liste ist auf 300 Dateien begrenzt.'
         : selectionBar.hidden ? 'Keine vorgemerkten Dateien. Für die Commit-Vorschau musst du Dateien zuerst außerhalb von Pi Desktop vormerken.'
-          : 'Nur lesen · Umbenennungen erscheinen als Löschen und Hinzufügen.';
+          : 'Umbenennungen erscheinen als Löschen und Hinzufügen.';
       updateSelection();
     } catch { if (current(request)) status.textContent = messages.unavailable; }
   }

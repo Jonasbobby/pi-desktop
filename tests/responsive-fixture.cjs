@@ -93,6 +93,13 @@ contextBridge.exposeInMainWorld('pi', {
   },
   'favorite-open': async () => state,
   'git-branch': async () => 'feature/demo',
+  'git-status': async () => ({ status: 'ready', branch: 'feature/demo', files: [
+    { path: 'example.txt', label: 'example.txt', index: 'M', worktree: 'M' },
+  ] }),
+  'git-push-target': async () => ({ status: 'ready', key: 'target', remote: 'origin', url: 'https://example.invalid/repo', branch: 'feature/demo', destination: 'main' }),
+  'git-push-preview': async key => key === 'target' ? { status: 'ready', revision: 'checked', base: 'a'.repeat(40), head: 'b'.repeat(40),
+    commits: [{ oid: 'b'.repeat(40), subject: 'Demo <test>' }] } : { status: 'changed' },
+  'git-push-confirm': async (key, revision) => ({ status: key === 'target' && revision === 'checked' ? 'cancelled' : 'changed' }),
   usage: async () => {
     const reply = usageReply;
     if (holdUsage) await new Promise(resolve => { releaseUsage = resolve; });

@@ -144,6 +144,35 @@ app.whenReady().then(async () => {
     return [branchVisible, count, highlighted, afterNext, closed, menuLabels, menuClosed, hiddenInGeneral, restored];
   })(); })()`), [true, '1 / 11', true, '2 / 11', true, ['Exportieren…', 'Umbenennen…', 'Duplizieren'], true, true, true],
   'header shows the branch, finds in the current chat, and offers chat actions');
+  assert.deepEqual(await run(`(async () => {
+    const $ = id => document.getElementById(id);
+    const wait = async check => {
+      for (let i = 0; i < 80; i++) {
+        if (check()) return;
+        await new Promise(resolve => setTimeout(resolve, 15));
+      }
+      throw new Error('Push UI not ready');
+    };
+    $('git-branch').click();
+    const panel = $('workspace');
+    await wait(() => panel.querySelector('.git-selectable-row input'));
+    const selected = panel.querySelector('.git-selectable-row input');
+    selected.click();
+    [...panel.querySelectorAll('button')].find(button => button.textContent === 'Push-Vorschau …').click();
+    const preview = panel.querySelector('.git-push-preview');
+    const [back, read, submit] = preview.querySelectorAll('button');
+    await wait(() => !read.disabled);
+    const first = preview.textContent.includes('https://example.invalid/repo') && submit.hidden && !preview.querySelector('li');
+    read.click();
+    await wait(() => !submit.disabled);
+    const checked = preview.querySelector('li').textContent.endsWith('Demo <test>');
+    submit.click();
+    await wait(() => preview.textContent.includes('Push abgebrochen'));
+    back.click();
+    const kept = selected.checked && selected.isConnected && preview.hidden;
+    closeWorkspace();
+    return [first, checked, kept];
+  })()`), [true, true, true], 'server check precedes push and cancellation preserves the staged selection');
   assert.deepEqual(await run(`(() => { const $ = id => document.getElementById(id); return (async () => {
     const node = document.createElement('div');
     node.textContent = 'Testinhalt Arbeitsbereich';

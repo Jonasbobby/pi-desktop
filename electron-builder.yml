@@ -45,6 +45,7 @@ files:
   - main/pdf-text-worker.cjs
   - main/git-changes.cjs
   - main/git-project-commit.cjs
+  - main/git-project-push.cjs
   - main/project-relocation.cjs
   - main/project-cwd.cjs
   - preload.cjs
@@ -59,6 +60,7 @@ files:
   - renderer/answer-actions.js
   - renderer/git-changes.js
   - renderer/git-commit-preview.js
+  - renderer/git-push-preview.js
   - renderer/markdown-stream.js
   - renderer/tool-output.js
   - renderer/theme-selection.js

@@ -44,9 +44,9 @@ async function findGit(project) {
   }
   throw viewError('missing-git');
 }
-function git(executable, args, { signal, env, maxBuffer = 64 * 1024, encoding = 'utf8', input }) {
+function git(executable, args, { signal, env, maxBuffer = 64 * 1024, encoding = 'utf8', input, timeout = GIT_TIMEOUT, cwd = path.dirname(executable) }) {
   const work = exec(executable, ['--no-pager', '--no-optional-locks', '--no-lazy-fetch', '--literal-pathspecs', ...args], {
-    cwd: path.dirname(executable), env, signal, maxBuffer, encoding, timeout: GIT_TIMEOUT, windowsHide: true,
+    cwd, env, signal, maxBuffer, encoding, timeout, windowsHide: true,
   });
   if (input !== undefined && work.child?.stdin) {
     work.child.stdin.on('error', () => {}); // The child result is authoritative if it closes input early.
@@ -162,7 +162,7 @@ async function withReadView(directory, signal, read, { lockIndex = false } = {})
     const isolatedHooks = path.join(scratch, 'disabled-hooks');
     const refUpdate = (args, identity) => git(meta.executable, ['-C', meta.root, '--git-dir', meta.gitDir, '--work-tree', meta.root,
       '-c', `core.hooksPath=${isolatedHooks}`, ...args], { env: { ...env, ...identity } });
-    result = await read({ ...meta, indexLocked: Boolean(release), refUpdate }, run, scope);
+    result = await read({ ...meta, indexLocked: Boolean(release), refUpdate, scratch, viewEnv }, run, scope);
     return result;
   } finally {
     if (release && !await release() && result) result.lockWarning = true;
@@ -365,4 +365,4 @@ async function withVerifiedSelection(directory, selection, revision, { lockIndex
     }, { lockIndex });
   } catch (error) { return resultError(error); }
 }
-module.exports = { readGitStatus, readGitDiff, readGitCommitPreview, withVerifiedSelection, verifyCommitBasis, stagedInventory, sensitiveText };
+module.exports = { readGitStatus, readGitDiff, readGitCommitPreview, withVerifiedSelection, verifyCommitBasis, stagedInventory, sensitiveText, withReadView, git, resultError };
