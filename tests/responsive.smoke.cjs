@@ -91,9 +91,14 @@ app.whenReady().then(async () => {
       document.querySelector('.chat-row').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 100, clientY: 100 }));
       const chatMenuLabels = Array.from($('context-menu').querySelectorAll('button'), button => button.textContent);
       $('context-menu').querySelector('button').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
-      return [collapsed, compact, menuLabels, escaped, testRemovedProjects(), chatMenuLabels];
+      const more = document.querySelector('.chat-row-more');
+      more.click();
+      const sameActions = [...$('context-menu').querySelectorAll('button')].map(button => button.textContent).join('|') === chatMenuLabels.join('|');
+      $('context-menu').querySelector('button').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+      const unified = sameActions && more.textContent === '⋯' && document.activeElement === more && $('context-menu').hidden;
+      return [collapsed, compact, menuLabels, escaped, testRemovedProjects(), unified, chatMenuLabels];
     })(); })()
-  `), [true, true, ['Öffnen', 'Projekt erneut verknüpfen…', 'Aus Liste entfernen'], true, ['C:/layout-fixture/project-1'], ['Öffnen', 'Anheften', 'Eigener Titel…', 'Gruppe…', 'In anderes Projekt kopieren…', 'Umbenennen oder löschen…']],
+  `), [true, true, ['Öffnen', 'Projekt erneut verknüpfen…', 'Aus Liste entfernen'], true, ['C:/layout-fixture/project-1'], true, ['Öffnen', 'Anheften', 'Umbenennen…', 'Eigener Titel…', 'Gruppe…', 'In anderes Projekt kopieren…', 'Chat löschen…']],
   'workspaces collapse, leave no placeholder for inactive chats, and remove only from the recent list');
   assert.deepEqual(await run(`(() => { const $ = id => document.getElementById(id); return (async () => {
     const wait = async predicate => { for (let i = 0; i < 50 && !predicate(); i++) await new Promise(r => setTimeout(r, 10)); };

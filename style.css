@@ -189,11 +189,9 @@ button:not(:disabled):hover { background: var(--hover); }
 .chat-select span { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .chat-select .chat-title { font-size: 12px; font-weight: 700; }
 .chat-select .chat-preview { color: var(--muted); font-size: 11px; }
-.chat-pencil { flex: none; padding: 4px 6px; color: var(--muted); font-size: 14px; }
+.chat-row-more { flex: none; width: 28px; height: 28px; padding: 0; color: var(--muted); font-size: 18px; line-height: 1; }
 #chat-rename label { display: block; margin-bottom: 6px; font-size: 13px; color: var(--muted); }
 .chat-name-error { color: var(--danger-text); font-size: 13px; }
-#chat-delete { margin-right: auto; color: var(--danger-text); border-color: var(--danger-line); }
-#chat-delete:not(:disabled):hover { background: var(--danger-hover); }
 #settings-open { display: flex; align-items: center; gap: 8px; text-align: left; }
 #settings-open svg { width: 16px; height: 16px; color: var(--accent); }
 .path { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }

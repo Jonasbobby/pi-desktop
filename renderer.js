@@ -1060,27 +1060,30 @@ function renderChats() {
     select.append(mk('span', 'chat-title', org.pinned ? `★ ${title}` : title));
     const date = Number.isFinite(item.updated) ? new Date(item.updated).toLocaleDateString('de-DE') : 'Noch nicht gespeichert';
     select.append(mk('span', 'chat-preview', (item.name || org.title) && item.preview ? `${date} · ${item.preview}` : date));
-    const rename = mk('button', 'chat-pencil', '✎');
-    rename.type = 'button';
-    rename.title = 'Chat verwalten';
-    rename.setAttribute('aria-label', `Chat verwalten: ${title}`);
-    rename.onclick = () => openChatRename(item);
-    row.append(select, rename);
+    const more = mk('button', 'chat-row-more', '⋯');
+    more.type = 'button';
+    more.title = 'Chataktionen';
+    more.setAttribute('aria-label', `Chataktionen: ${title}`);
+    more.setAttribute('aria-haspopup', 'menu');
+    more.setAttribute('aria-controls', 'context-menu');
+    row.append(select, more);
     const target = orgTarget(item.id);
-    row.oncontextmenu = event => {
+    const openMenu = event => {
       event.preventDefault();
       event.stopPropagation();
-      const unavailable = locked || busy || sending || stopping || !ready;
+      const unavailable = locked || Boolean(historyLoad) || busy || sending || stopping || !ready;
       showContextMenu(event, [
         { label: 'Öffnen', disabled: unavailable || item.id === activeChat, action: () => select.click() },
         { label: org.pinned ? 'Loslösen' : 'Anheften', disabled: unavailable, action: () => void setChatOrganization(target, { pinned: !org.pinned }) },
+        { label: 'Umbenennen…', disabled: unavailable, action: () => openChatRename(item) },
         { label: 'Eigener Titel…', disabled: unavailable, action: () => openChatTitle(item) },
         { label: 'Gruppe…', disabled: unavailable, action: () => openChatGroup(item) },
         { label: 'In anderes Projekt kopieren…', disabled: unavailable || temporary || !Number.isFinite(item.updated),
           action: () => runChange(() => api['chat-copy'](target.projectId, item.id), true) },
-        { label: 'Umbenennen oder löschen…', disabled: unavailable, action: () => openChatRename(item) },
-      ], select);
+        { label: 'Chat löschen…', danger: true, disabled: unavailable, action: () => runChange(() => deleteChat(target)) },
+      ], more.contains(event.target) ? more : select);
     };
+    more.onclick = row.oncontextmenu = openMenu;
     return row;
   };
   const byPin = (a, b) => Number(chatOrgFor(b.id).pinned === true) - Number(chatOrgFor(a.id).pinned === true);
@@ -1176,15 +1179,19 @@ function openChatRename(item) {
 chatSearch.oninput = () => { clearSearchJump(); scheduleChatSearch(); };
 $('chat-rename-cancel').onclick = () => renameDialog.close();
 renameDialog.addEventListener('cancel', event => { if ($('chat-rename-save').disabled) event.preventDefault(); });
-async function withChatActions(action) {
+$('chat-rename-form').onsubmit = async event => {
+  event.preventDefault();
   if (temporary || !renameTarget || locked || busy || sending || stopping || !ready) return;
-  const controls = ['chat-name', 'chat-delete', 'chat-rename-cancel', 'chat-rename-save'];
+  const controls = ['chat-name', 'chat-rename-cancel', 'chat-rename-save'];
   locked = true;
   for (const id of controls) $(id).disabled = true;
   $('chat-name-error').hidden = true;
   sync();
-  try { await action(renameTarget); }
-  catch (error) {
+  try {
+    await api['chat-rename'](renameTarget, $('chat-name').value);
+    renameDialog.close();
+    void refreshChats();
+  } catch (error) {
     $('chat-name-error').textContent = error.message;
     $('chat-name-error').hidden = false;
   } finally {
@@ -1192,23 +1199,15 @@ async function withChatActions(action) {
     locked = false;
     sync();
   }
-}
-$('chat-rename-form').onsubmit = event => {
-  event.preventDefault();
-  void withChatActions(async id => {
-    await api['chat-rename'](id, $('chat-name').value);
-    renameDialog.close();
-    void refreshChats();
-  });
 };
-$('chat-delete').onclick = () => withChatActions(async id => {
+async function deleteChat({ id, projectId }) {
+  if (temporary || !ready || !id || projectId !== chatProject?.projectId) return;
   const deletedScope = id === activeChat ? draftScope : chatStorageScope({ ...chatProject, sessionId: id });
   const result = await api['chat-delete'](id);
   if (!result.deleted && !result.state) {
     if (result.warning) throw new Error(result.warning);
     return;
   }
-  renameDialog.close();
   if (result.deleted) {
     delete chatOrg.chats[id];
     chatPosition.remove({ ...chatProject, sessionId: id });
@@ -1223,7 +1222,7 @@ $('chat-delete').onclick = () => withChatActions(async id => {
   if (result.state) await apply(result.state);
   else void refreshChats();
   if (result.warning) notice(result.warning, true);
-});
+}
 function setChatProject(state) {
   const { projectId, legacyProjectPath } = state;
   const modeChanged = temporary !== (state.temporary === true);

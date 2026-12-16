@@ -78,6 +78,30 @@ if (!process.versions.electron) {
       assert.equal(manager.open(list(generalDir)[0]).getCwd(), general);
       assert.equal(await activeId(), manager.open(list(generalDir)[0]).getSessionId());
       assert.equal(await run("return $('title').textContent.startsWith('Allgemein');"), true);
+      const menuAction = label => run(`document.querySelector('.chat-row-more').click();
+        [...$('context-menu').querySelectorAll('button')].find(button => button.textContent === ${JSON.stringify(label)}).click();`);
+      await until(() => run("return !!document.querySelector('.chat-row-more:not(:disabled)');"), 'chat menu');
+      await menuAction('Umbenennen…');
+      assert.equal(await run("return $('chat-rename').open && !$('chat-delete');"), true);
+      await run("$('chat-name').value = 'Renamed copy'; $('chat-rename-save').click();");
+      await until(() => run("return !$('chat-rename').open && document.querySelector('.chat-row .chat-title')?.textContent === 'Renamed copy';"), 'renamed copy');
+      await menuAction('Chat löschen…');
+      await until(() => run("return $('ask').open && $('ask-title').textContent === 'Chat löschen' && !$('chat-rename').open;"), 'direct delete confirmation');
+      await run("$('ask-actions').querySelector('.secondary').click();");
+      await until(() => run("return !$('ask').open && !$('new').disabled;"), 'delete cancelled');
+      const copyPath = list(generalDir)[0];
+      assert.equal(await activeId(), manager.open(copyPath).getSessionId());
+      // Keep even the synthetic session out of the system recycle bin.
+      const trash = path.join(root, 'discarded-copy.jsonl');
+      require('electron').shell.trashItem = async file => {
+        assert.equal(path.resolve(file), path.resolve(copyPath));
+        fs.renameSync(file, trash);
+      };
+      await menuAction('Chat löschen…');
+      await until(() => run("return $('ask').open && $('ask-title').textContent === 'Chat löschen';"), 'confirm removal');
+      await run("$('ask-actions').querySelector('.dialog-danger').click();");
+      await until(() => fs.existsSync(trash) && run("return !$('ask').open && !document.querySelector('.chat-row');"), 'removed only the copy');
+      assert.equal(list(generalDir).length, 0);
     } else {
       const copy = list(targetDir)[0];
       const cloned = manager.open(copy, targetDir);
