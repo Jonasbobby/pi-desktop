@@ -175,6 +175,8 @@ button:not(:disabled):hover { background: var(--hover); }
 .chat-search-hit mark { background: var(--tint-strong); color: var(--tint-text); }
 .project-group { margin-bottom: 2px; }
 .project-row { display: flex; align-items: center; gap: 2px; }
+.project-row[data-drop-side="before"] { box-shadow: 0 -2px var(--accent); }
+.project-row[data-drop-side="after"] { box-shadow: 0 2px var(--accent); }
 .project-toggle { flex: none; width: 27px; height: 34px; padding: 0; color: var(--muted); font-size: 12px; }
 .project-open-button { flex: 1; min-width: 0; padding: 6px 8px; text-align: left; }
 .project-open-button[aria-current] { background: var(--tint); border-color: var(--tint-line); }

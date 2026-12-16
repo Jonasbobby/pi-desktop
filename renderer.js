@@ -846,6 +846,54 @@ function toggleWorkspace(key) {
   renderChats();
   document.querySelector(`[data-project-toggle="${CSS.escape(key)}"]`)?.focus({ preventScroll: true });
 }
+let draggedProject;
+function clearProjectDrop() {
+  const row = $('projects').querySelector('[data-drop-side]');
+  if (row) delete row.dataset.dropSide;
+}
+async function moveProject(project, anchor, after) {
+  if (locked || historyLoad || busy || sending || stopping || !projects.includes(anchor) || project === anchor) return;
+  locked = true;
+  sync();
+  try {
+    projects = await api['project-move'](project, anchor, after);
+    listProjects();
+    renderChats();
+  } catch (error) { notice(error.message, true); }
+  finally { locked = false; sync(); }
+  const trigger = document.querySelector(`.project-open-button[title="${CSS.escape(project)}"]`);
+  trigger?.focus({ preventScroll: true });
+  trigger?.scrollIntoView({ block: 'nearest' });
+}
+function enableProjectDrag(open, header, key) {
+  open.draggable = true;
+  open.ondragstart = event => {
+    if (open.disabled) { event.preventDefault(); return; }
+    closeContextMenu();
+    draggedProject = key;
+    event.dataTransfer.effectAllowed = 'move';
+    event.dataTransfer.setData('application/x-pi-project', 'move');
+  };
+  open.ondragend = () => { draggedProject = undefined; clearProjectDrop(); };
+  const after = event => event.clientY >= header.getBoundingClientRect().top + header.offsetHeight / 2;
+  header.ondragover = event => {
+    if (!draggedProject || draggedProject === key || open.disabled) return;
+    event.preventDefault();
+    event.dataTransfer.dropEffect = 'move';
+    header.dataset.dropSide = after(event) ? 'after' : 'before';
+  };
+  header.ondragleave = event => {
+    if (!header.contains(event.relatedTarget)) delete header.dataset.dropSide;
+  };
+  header.ondrop = event => {
+    if (!draggedProject || event.dataTransfer.getData('application/x-pi-project') !== 'move') return;
+    event.preventDefault();
+    const source = draggedProject;
+    draggedProject = undefined;
+    clearProjectDrop();
+    void moveProject(source, key, after(event));
+  };
+}
 function workspaceSection(key, title, subtitle, isActive) {
   const expanded = expandedProjects.has(key);
   const section = mk('section', 'project-group');
@@ -860,6 +908,7 @@ function workspaceSection(key, title, subtitle, isActive) {
   const open = mk('button', 'project project-open-button');
   open.type = 'button';
   open.title = key === 'general' ? 'Allgemein · Chats ohne Projektordner' : key;
+  if (key !== 'general') enableProjectDrag(open, header, key);
   if (isActive) open.setAttribute('aria-current', 'true');
   open.append(mk('span', 'project-name', title));
   if (subtitle) open.append(mk('span', 'project-subtitle', subtitle));
@@ -947,6 +996,12 @@ function openWorkspaceMenu(event, key, trigger) {
   if (key !== 'general') {
     if (isActive) items.push({ label: 'Git-Änderungen', disabled: !ready || locked,
       action: () => openProjectGitChanges(trigger) });
+    const index = projects.indexOf(key);
+    const previous = projects[index - 1], next = projects[index + 1];
+    items.push(
+      { label: 'Nach oben', disabled: unavailable || !previous, action: () => moveProject(key, previous, false) },
+      { label: 'Nach unten', disabled: unavailable || !next, action: () => moveProject(key, next, true) },
+    );
     items.push({
       label: 'Projekt erneut verknüpfen…', disabled: unavailable || isActive,
       action: () => runChange(() => api['project-relink'](key), true),

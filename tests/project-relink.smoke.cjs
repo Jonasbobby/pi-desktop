@@ -64,7 +64,9 @@ async function verify() {
     timestamp: 1700000000010, stopReason: 'stop', usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } } });
   journal.appendSessionInfo('Original chat');
   const source = journal.getSessionFile(), sessionId = journal.getSessionId(), original = read(source), initialRegistry = read(registry);
-  fs.writeFileSync(path.join(profile, 'projects.json'), JSON.stringify([general, from]));
+  const neighbor = path.join(profile, 'neighbor');
+  fs.mkdirSync(neighbor);
+  fs.writeFileSync(path.join(profile, 'projects.json'), JSON.stringify([general, neighbor, from]));
   let relinkTarget = to, commitAnswer = 1, beforeCommitAnswer;
   let commitConfirmations = 0;
   dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [relinkTarget] });
@@ -100,7 +102,7 @@ async function verify() {
     const detail = await run("return $('ask-message').textContent;");
     assert.ok(detail.includes(from) && detail.includes(to) && detail.includes('Arbeitsverzeichnis'));
   };
-  await until('Allgemein and inactive project did not load', () => run("return $('title').textContent === 'Allgemein' && !document.querySelector('.project-open-button')?.disabled && document.querySelectorAll('.project-open-button').length === 2;"));
+  await until('Allgemein and inactive project did not load', () => run("return $('title').textContent === 'Allgemein' && !document.querySelector('.project-open-button')?.disabled && document.querySelectorAll('.project-open-button').length === 3;"));
   await selectFolder();
   await ask('Abbrechen');
   await until('Cancellation did not unlock the project menu', () => run("return !$('ask').open && [...document.querySelectorAll('.project-open-button')].every(b => !b.disabled);"));
@@ -109,6 +111,8 @@ async function verify() {
   await selectFolder();
   await ask('Manuell verknüpfen');
   await until('Chat was not reopened in the new project', () => run("return $('title').textContent.includes('project-copy / Original chat') && Boolean(document.querySelector('.chat-row'));"));
+  const sidebar = () => run("return [...document.querySelectorAll('.project-open-button')].slice(1).map(button => button.title);");
+  assert.deepEqual(await sidebar(), [neighbor, to], 'relink preserves the folder position');
   const updated = JSON.parse(read(registry)).projects[0];
   assert.equal(updated.projectId, identity.projectId);
   assert.equal(updated.directory, to);
@@ -223,6 +227,7 @@ async function verify() {
   await ask('Manuell verknüpfen');
   await until('Chat was not reopened at the original folder', () => run("return $('title').textContent.endsWith(' / Local title') && !$('new').disabled;"));
   assert.equal(JSON.parse(read(registry)).projects[0].directory, from);
+  assert.deepEqual(await sidebar(), [neighbor, from], 'relink back preserves the folder position');
   assert.equal(read(source), original);
   await run(`
     const article = [...document.querySelectorAll('article.assistant')].find(node => node.textContent.includes('Original chat body'));

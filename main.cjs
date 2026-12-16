@@ -52,7 +52,7 @@ const temporaryIdentity = { projectId: temporaryProject, legacyProjectPath: null
 const isTemporary = (identity = projectIdentity) => identity?.projectId === temporaryProject;
 const currentProject = () => isTemporary() ? temporaryProject : general ? generalProject : cwd;
 const temporaryUnavailableCommands = new Set(['resume', 'name', 'fork', 'clone', 'export', 'reload', 'tree', 'import', 'share']);
-let projects = [], startup = projectArg(process.argv), promptPending = false, stopping = false;
+let projects = [], lastProject, startup = projectArg(process.argv), promptPending = false, stopping = false;
 const questions = new Map();
 let authFlow, providerWork, invalidProjectStop, favoriteOperation = Promise.resolve();
 const isSetup = process.argv.includes('--create-shortcuts');
@@ -60,6 +60,20 @@ const json = (file, fallback) => {
   try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return fallback; }
 };
 const projectFile = () => path.join(app.getPath('userData'), 'projects.json');
+function saveProjectList(order) {
+  const file = projectFile(), temporary = `${file}.${randomUUID()}.tmp`;
+  try {
+    fs.writeFileSync(temporary, JSON.stringify({ order, lastProject }, null, 2), { flag: 'wx', flush: true });
+    fs.renameSync(temporary, file);
+  } catch (error) {
+    throw new Error(`Projektliste konnte nicht gespeichert werden: ${error.message}`);
+  } finally { fs.rmSync(temporary, { force: true }); }
+}
+function updateProjectOrder(order) {
+  saveProjectList(order);
+  projects = order;
+  return projects.filter(item => item !== generalProject);
+}
 const agentTemplatesFile = () => path.join(app.getPath('userData'), 'agent-templates.json');
 const chatOrganizationFile = () => path.join(app.getPath('userData'), 'chat-organization.json');
 const messageFavoritesFile = () => path.join(app.getPath('userData'), 'message-favorites.json');
@@ -331,10 +345,12 @@ async function openProject(directory, { reload = false, sessionFile, keepExistin
       if (backend !== client || client.ended) throw new Error('Pi wurde beim Start beendet.');
     }
     if (!temporary) {
-      const selected = currentProject();
-      projects = [selected, ...projects.filter(item => item.toLowerCase() !== selected.toLowerCase())].slice(0, 12);
-      try { fs.writeFileSync(projectFile(), JSON.stringify(projects, null, 2)); }
-      catch (error) { send({ type: 'notice', text: `Projektliste konnte nicht gespeichert werden: ${error.message}` }); }
+      lastProject = currentProject();
+      const index = projects.findIndex(item => item.toLowerCase() === lastProject.toLowerCase());
+      if (index < 0) projects.push(lastProject);
+      else projects[index] = lastProject;
+      try { saveProjectList(projects); }
+      catch (error) { send({ type: 'notice', text: error.message }); }
     }
     return activateTranscript(client, { ...state, projects: projects.filter(item => item !== generalProject) });
   } finally { changing = false; }
@@ -1145,7 +1161,9 @@ function handlers() {
     try {
       const userData = app.getPath('userData');
       projects = recentProjectPaths(userData, projects);
-      return await openProject(requested || startupProject(userData, projects) || generalProject);
+      const preferred = lastProject && recentProjectPaths(userData, [lastProject])[0];
+      const candidates = projects.includes(preferred) ? [preferred, ...projects] : projects;
+      return await openProject(requested || startupProject(userData, candidates) || generalProject);
     }
     catch (error) { return { projects: projects.filter(item => item !== generalProject), startupError: error.message }; }
   });
@@ -1168,13 +1186,18 @@ function handlers() {
     if (!identity) throw new Error('Für dieses Projekt ist keine gespeicherte Zuordnung vorhanden.');
     return relocateSelectedProject(identity, { manual: true });
   });
+  handle('project-move', (directory, anchor, after) => {
+    if (changing || quitting) throw new Error('Bitte warte, bis der Projektwechsel abgeschlossen ist.');
+    if (directory === anchor || typeof after !== 'boolean' || directory === generalProject || anchor === generalProject ||
+        !projects.includes(directory) || !projects.includes(anchor)) throw new Error('Ungültige Projektposition.');
+    const order = projects.filter(item => item !== directory);
+    order.splice(order.indexOf(anchor) + Number(after), 0, directory);
+    return updateProjectOrder(order);
+  });
   handle('project-remove', directory => {
-    if (typeof directory !== 'string' || !projects.includes(directory)) throw new Error('Unbekanntes Projekt.');
+    if (typeof directory !== 'string' || directory === generalProject || !projects.includes(directory)) throw new Error('Unbekanntes Projekt.');
     if (directory === currentProject()) throw new Error('Das aktive Projekt kann nicht aus der Liste entfernt werden.');
-    projects = projects.filter(item => item !== directory);
-    try { fs.writeFileSync(projectFile(), JSON.stringify(projects, null, 2)); }
-    catch (error) { throw new Error(`Projektliste konnte nicht gespeichert werden: ${error.message}`); }
-    return projects.filter(item => item !== generalProject);
+    return updateProjectOrder(projects.filter(item => item !== directory));
   });
   handle('pdf-text', data => pdfReader.extract(data));
   handle('pdf-text-cancel', () => pdfReader.close());
@@ -1497,7 +1520,10 @@ if (isSetup) {
   });
   app.whenReady().then(() => {
     const saved = json(projectFile(), []);
-    projects = Array.isArray(saved) ? saved.filter(item => typeof item === 'string').slice(0, 12) : [];
+    // Legacy profiles stored the most recently opened folder first, without a separate startup choice.
+    const order = Array.isArray(saved) ? saved : saved?.order;
+    projects = Array.isArray(order) ? order.filter(item => typeof item === 'string') : [];
+    lastProject = projects.includes(saved?.lastProject) ? saved.lastProject : projects[0];
     handlers();
     createWindow();
   });
