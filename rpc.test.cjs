@@ -37,7 +37,7 @@ test('highlights common Markdown markers without altering the input', () => {
   assert.equal(tokens.map(([text]) => text).join(''), source);
   assert.deepEqual(tokens.filter(([, kind]) => kind).map(([text]) => text), ['#', '-', '[ ]', '`<tag>`', '```', '```']);
 });
-const { modelKey, taskLevels, validModelUses, validModelChanges, normalizePolicy, parsePolicy, routeSubagent: decideSubagent, subagentThinkingLevel } = require('./subagent-routing.cjs');
+const { modelKey, taskLevels, validModelUses, validModelChanges, normalizePolicy, parsePolicy, fixedPolicy, routeSubagent: decideSubagent, subagentThinkingLevel } = require('./subagent-routing.cjs');
 const routeSubagent = (...args) => decideSubagent(...args)?.model;
 const routingModel = (id, fields = {}) => ({ provider: 'one', id, name: 'Same display name', api: 'openai-completions',
   input: ['text'], contextWindow: 32000, maxTokens: 4096, reasoning: true, ...fields });
@@ -116,6 +116,20 @@ test('returns the reason from the actual subagent routing decision', () => {
     assert.deepEqual(decideSubagent([...pool].reverse(), parent, allModels, task), { model, reason });
   }
   assert.equal(decideSubagent([unknown], mainModel, { mode: 'selected', allowed: [] }, simpleTask), undefined);
+});
+
+test('freezes legacy subagent pools once and rejects later catalog additions, even on a matching tier', () => {
+  const other = routingModel('parent', { provider: 'two' }), added = routingModel('new');
+  const catalog = [mainModel, other, routingModel('virtual', { virtual: true })];
+  for (const [policy, allowed] of [[defaultPolicy, [mainModel]], [allModels, [mainModel, other]]]) {
+    const uses = [[modelKey(added), 'simple']];
+    const migrated = fixedPolicy({ ...policy, uses }, catalog, mainModel.provider);
+    assert.deepEqual(migrated, { mode: 'selected', allowed: allowed.map(modelKey), uses });
+    assert.deepEqual(fixedPolicy(migrated, [...catalog, added], other.provider), migrated);
+    assert.equal(routeSubagent([added], mainModel, migrated, simpleTask), undefined);
+  }
+  const empty = fixedPolicy(allModels, [], mainModel.provider);
+  assert.deepEqual(fixedPolicy(empty, catalog, mainModel.provider).allowed, []);
 });
 
 test('prefers the exact model tier for all five task levels rather than a cheaper automatic model', () => {

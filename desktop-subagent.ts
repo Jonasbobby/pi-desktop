@@ -3,7 +3,7 @@ import type { ExtensionAPI } from '@earendil-works/pi-coding-agent';
 import type { AssistantMessage } from '@earendil-works/pi-ai';
 import { StringEnum, Type } from '@earendil-works/pi-ai';
 import { Rpc } from './rpc.cjs';
-import { normalizePolicy, parsePolicy, routeSubagent, subagentThinkingLevel, taskLevels } from './subagent-routing.cjs';
+import { parsePolicy, routeSubagent, subagentThinkingLevel, taskLevels } from './subagent-routing.cjs';
 
 const roles = {
   scout: 'Explore the project. Return relevant paths and facts. Do not edit files.',
@@ -67,10 +67,10 @@ export function registerDesktopSubagent(pi: ExtensionAPI) {
       let policy;
       try {
         policy = parsePolicy(JSON.parse(readFileSync(policyFile, 'utf8')));
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') return answer('Subagent-Einstellungen konnten nicht gelesen werden. Es wurde keine Anfrage gestartet.', true);
-        policy = normalizePolicy(undefined);
+      } catch {
+        return answer('Subagent-Einstellungen konnten nicht gelesen werden. Es wurde keine Anfrage gestartet.', true);
       }
+      if (policy.mode !== 'selected') return answer('Bitte zuerst die Modelle unter Einstellungen → Subagenten freigeben.', true);
       const prompt = `${roles[args.role]}\nKeep the result concise. Do not start further subagents.\n\nTask: ${args.task}`;
       const decision = routeSubagent(ctx.modelRegistry.getAvailable(), ctx.model, policy, {
         complexity: args.complexity, prompt, systemPrompt: ctx.getSystemPrompt(),

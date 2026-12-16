@@ -22,6 +22,7 @@ app.whenReady().then(async () => {
   const pageErrors = [];
   webContents.on('console-message', ({ level, message }) => { if (level === 'error') pageErrors.push(message); });
   await window.loadFile(join(__dirname, '..', 'index.html'));
+  assert.deepEqual(pageErrors, [], 'Renderer failed during startup');
   const run = script => webContents.executeJavaScript(script);
   await run(`new Promise(resolve => {
     function wait() { if (document.querySelectorAll('.chat-row').length && document.querySelector('#chat article')) resolve(); else requestAnimationFrame(wait); }
@@ -342,9 +343,12 @@ app.whenReady().then(async () => {
     testModelState(true);
     const picker = $('model').querySelector('.picker-trigger');
     picker.click();
-    return [$('status').textContent, $('send').disabled, picker.textContent,
-      Array.from($('model-options').querySelectorAll('.picker-detail'), node => node.textContent)];
-  `), ['Kein Modell ausgewählt', true, 'Modell auswählen', ['offline/test', 'alternative', 'offline/second-test', 'third-provider']],
+    const details = () => Array.from($('model-options').querySelectorAll('.picker-detail'), node => node.textContent);
+    const initial = details();
+    const search = $('model').querySelector('.picker-search');
+    search.value = '/'; search.dispatchEvent(new Event('input'));
+    return [$('status').textContent, $('send').disabled, picker.textContent, initial, details()];
+  `), ['Kein Modell ausgewählt', true, 'Modell auswählen', ['offline/test'], ['offline/test', 'alternative', 'offline/second-test', 'third-provider']],
   'every model row names its provider and duplicate names stay distinguishable');
   await inPage(`$('model-options').children[1].click();`);
   assert.deepEqual(await inPage(`
@@ -501,7 +505,7 @@ app.whenReady().then(async () => {
     const menu = trigger.popoverTargetElement;
     const options = Array.from(menu.querySelectorAll('input'), input => input.value);
     const checkbox = trigger.closest('.model-setting-row').querySelector('input');
-    checkbox.click();
+    if (checkbox.checked) throw new Error('new provider was enabled automatically');
     trigger.scrollIntoView({ block: 'center' });
     const height = trigger.closest('.model-setting-row').offsetHeight;
     trigger.click();
@@ -546,7 +550,9 @@ app.whenReady().then(async () => {
     const marked = list.textContent.includes('Nicht verfügbar');
     list.querySelector('input').click();
     filter(''); filter('retired');
-    const revoked = !list.querySelector('input').checked;
+    $('subagents-active-only').click();
+    const revoked = !list.querySelector('input');
+    $('subagents-active-only').click();
     filter('');
     $('subagents-save').click();
     return [marked, wasAllowed, revoked];
@@ -559,13 +565,23 @@ app.whenReady().then(async () => {
   assert.deepEqual(await inPage('return testSubagentPolicies();'),
     [{ mode: 'selected', allowed: [JSON.stringify(['offline', 'test'])] }]);
   assert.equal(await inPage("return $('subagent-models').textContent.includes('retired');"), false);
-  await inPage(`document.querySelector('#subagent-policy [value=all]').click(); $('subagents-save').click();`);
+  assert.deepEqual(await inPage(`
+    $('subagents-active-only').click();
+    const count = () => $('subagent-models').querySelectorAll('input').length;
+    const before = count();
+    $('subagents-none').click();
+    const empty = count() === 0 && !$('subagents-save').disabled;
+    $('subagents-all').click();
+    $('subagents-save').click();
+    return [before, empty, count()];
+  `), [1, true, 4], 'the filter tracks explicit selection and allows disabling subagents');
   for (let attempt = 0; attempt < 100; attempt++) {
     if (await inPage("return $('subagent-status').textContent === 'Gespeichert.';")) break;
     await new Promise(resolve => setTimeout(resolve, 25));
     assert.ok(attempt < 99, 'subagent pool change was not saved');
   }
-  assert.deepEqual(await inPage('return testSubagentPolicies().at(-1);'), { mode: 'all', allowed: [JSON.stringify(['offline', 'test'])] });
+  assert.deepEqual(await inPage('return testSubagentPolicies().at(-1);'), { mode: 'selected',
+    allowed: [['offline', 'test'], ['alternative', 'test'], ['offline', 'second-test'], ['third-provider', 'unique']].map(key => JSON.stringify(key)) });
   await inPage("$('models-open').click();");
   for (let attempt = 0; attempt < 100; attempt++) {
     if (await inPage(`const trigger = document.querySelector(${JSON.stringify(useSelector)});
@@ -574,6 +590,20 @@ app.whenReady().then(async () => {
     assert.ok(attempt < 99, 'saved model tier was not restored after changing the allowed pool');
   }
   assert.equal(await inPage(`return document.querySelector(${JSON.stringify(useSelector)}).closest('.model-setting-row').querySelector('input').checked;`), false);
+  assert.deepEqual(await inPage(`
+    $('models-active-only').click();
+    const count = () => $('models-list').querySelectorAll('.model-setting-row').length;
+    const active = count();
+    const search = $('models-search');
+    search.value = 'alternative'; search.dispatchEvent(new Event('input'));
+    const hidden = count();
+    $('models-active-only').click();
+    $('models-list').querySelector('input').click();
+    $('models-active-only').click();
+    const pending = count();
+    $('models-list').querySelector('input').click();
+    return [active, hidden, pending, count()];
+  `), [1, 0, 1, 0], 'chat visibility filter combines search with the current unsaved selection');
   assert.deepEqual(await inPage(`
     $('settings-open').click(); $('runtime-open').click();
     return [$('settings-dialog').open, $('runtime-panel').hidden, $('appearance-panel').hidden,

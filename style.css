@@ -543,9 +543,6 @@ dialog .actions { margin-top: 12px; flex-wrap: wrap; }
 .theme-name { display: flex; justify-content: space-between; align-items: center; padding-inline: 2px; font-size: 12px; }
 .theme-card:has(input:checked) .theme-name::after { content: '✓'; color: var(--accent); font-weight: 750; }
 
-.subagent-policy { border: 0; padding: 0; margin: 0 0 10px; }
-.subagent-policy legend { color: var(--muted); font-size: 13px; font-weight: 700; }
-.subagent-policy .model-filter-item:has(input:checked) { background: var(--tint); }
 .model-filter-actions { display: flex; flex-wrap: wrap; gap: 7px; padding: 8px 0; }
 .model-filter-actions button { padding: 4px 8px; font-size: 12px; }
 .model-filter-list { max-height: min(36vh, 300px); overflow: auto; display: grid; gap: 4px; padding: 4px; }

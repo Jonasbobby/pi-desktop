@@ -329,8 +329,9 @@
           </section>
           <section id="models-panel" class="settings-panel" data-settings-panel="models" aria-labelledby="models-title" tabindex="-1" hidden>
             <h3 id="models-title" class="settings-panel-title">Modelle im Chat</h3>
-            <p class="usage-note">Der Haken am Modellnamen bestimmt nur die Sichtbarkeit im Chat-Menü. Im Dropdown „Subagenten-Einsatz“ kannst du mehrere Aufgabenstufen anhaken. Ohne Markierung gilt „Automatisch“. Automatische Modelle kommen nur infrage, wenn kein freigegebenes, geeignetes Modell für die Aufgabenstufe markiert ist.</p>
+            <p class="usage-note">Neue Modelle sind im Chat-Menü zunächst ausgeblendet. Der Haken ändert nur die Sichtbarkeit, nicht die Subagenten-Freigabe. Im Dropdown „Subagenten-Einsatz“ kannst du mehrere Aufgabenstufen anhaken. Ohne Markierung gilt „Automatisch“. Automatische Modelle kommen nur infrage, wenn kein freigegebenes, geeignetes Modell für die Aufgabenstufe markiert ist.</p>
             <input id="models-search" type="search" aria-label="Modelle suchen" placeholder="Modelle suchen …" autocomplete="off">
+            <label class="model-filter-item"><input id="models-active-only" type="checkbox"> Nur aktivierte Modelle</label>
             <div class="model-filter-actions">
               <button id="models-all" class="secondary" type="button">Alle auswählen</button>
               <button id="models-none" class="secondary" type="button">Alle abwählen</button>
@@ -375,14 +376,15 @@
           <section id="subagents-panel" class="settings-panel" data-settings-panel="subagents" aria-labelledby="subagents-title" tabindex="-1" hidden>
             <h3 id="subagents-title" class="settings-panel-title">Subagenten</h3>
             <p class="usage-note">Pi wählt nur aus freigegebenen Modellen, auch wenn sie im Chat-Menü ausgeblendet sind. Einsatzstufen stellst du unter „Modelle im Chat“ ein. Andere Anbieter können separate Kosten verursachen.</p>
-            <fieldset id="subagent-policy" class="subagent-policy">
-              <legend>Erlaubte Modelle</legend>
-              <label class="model-filter-item"><input type="radio" name="subagent-policy" value="provider"> Nur der Anbieter des Hauptmodells</label>
-              <label class="model-filter-item"><input type="radio" name="subagent-policy" value="selected"> Modelle selbst auswählen</label>
-              <label class="model-filter-item"><input type="radio" name="subagent-policy" value="all"> Alle verfügbaren Modelle</label>
-            </fieldset>
+            <p class="usage-note">Neue Modelle sind nicht automatisch freigegeben. Ohne Auswahl starten keine Subagenten.</p>
             <div id="subagent-choice" hidden>
               <input id="subagent-search" type="search" aria-label="Subagent-Modelle suchen" placeholder="Modelle suchen …" autocomplete="off">
+              <label class="model-filter-item"><input id="subagents-active-only" type="checkbox"> Nur aktivierte Modelle</label>
+              <div class="model-filter-actions">
+                <button id="subagents-all" class="secondary" type="button">Alle auswählen</button>
+                <button id="subagents-provider" class="secondary" type="button">Nur aktueller Anbieter</button>
+                <button id="subagents-none" class="secondary" type="button">Alle abwählen</button>
+              </div>
               <div id="subagent-models" class="model-filter-list" role="group" aria-label="Erlaubte Subagent-Modelle"></div>
             </div>
             <p id="subagent-status" class="usage-note" role="status"></p>

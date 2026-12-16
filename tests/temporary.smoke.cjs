@@ -91,6 +91,7 @@ if (!process.versions.electron) {
         { id: 'local-test', name: 'Lokales Testmodell', contextWindow: 32000, maxTokens: 2048, input: ['text', 'image'],
           cost: { input: 1.2, output: 4, cacheRead: 0, cacheWrite: 0 } },
         { id: 'local-sparse', name: 'Lokales Testmodell', contextWindow: 16000, maxTokens: 1024, input: ['text'] },
+        ...(phase === 'reopen' ? [{ id: 'local-added', name: 'Neues Testmodell', contextWindow: 16000, maxTokens: 1024, input: ['text'] }] : []),
       ],
     } } }));
     fs.writeFileSync(path.join(config, 'settings.json'), JSON.stringify({ defaultProvider: provider, defaultModel: 'local-test' }));
@@ -131,7 +132,17 @@ if (!process.versions.electron) {
     const stagedUses = [[model, 'medium'], [model, 'advanced']];
     const changes = [[model, ['medium', 'advanced']]];
     const allowed = [JSON.stringify([provider, 'local-test'])];
+    if (phase === 'reopen') {
+      await run("$('settings-open').click(); $('models-open').click();");
+      assert.deepEqual(await run(`return [...$('models-list').querySelectorAll('.model-filter-item')].map(label =>
+        [label.textContent.includes('Neues Testmodell'), label.querySelector('input').checked]).sort();`),
+        [[false, true], [false, true], [true, false]], 'new models stay unchecked across a restart');
+      await run("$('settings-close').click();");
+    }
     if (phase === 'write') {
+      const initial = await run("return window.pi['subagent-policy']();");
+      assert.equal(initial.mode, 'selected');
+      assert.deepEqual(initial.allowed.sort(), [...allowed, model].sort(), 'the former provider default becomes a fixed selection');
       const savePolicy = (mode, list) => run(`return window.pi['subagent-policy-save'](${JSON.stringify({ mode, allowed: list })});`);
       await savePolicy('selected', allowed);
       const saveUses = value => run(`return window.pi['subagent-uses-save'](${JSON.stringify(value)});`);
@@ -141,9 +152,10 @@ if (!process.versions.electron) {
       const reset = await saveUses([[model, []]]);
       assert.deepEqual(reset, { mode: 'selected', allowed, uses: [] }, 'automatic removes the assignment');
       await saveUses(changes);
-      await savePolicy('all', allowed);
+      await assert.rejects(savePolicy('all', allowed), /einzeln freigeben/);
+      await savePolicy('selected', []);
     }
-    assert.deepEqual(await run("return window.pi['subagent-policy']();"), { mode: 'all', allowed, uses: stagedUses },
+    assert.deepEqual(await run("return window.pi['subagent-policy']();"), { mode: 'selected', allowed: [], uses: stagedUses },
       'changing the allowed pool or restarting does not erase the assignment');
     await run("$('usage-open').click();");
     await until('Active model details not loaded', () => run("return $('usage-model').textContent.includes('32.000 Tokens');"));

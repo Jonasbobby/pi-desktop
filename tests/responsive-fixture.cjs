@@ -25,7 +25,10 @@ let chatOrg = { chats: {}, groups: [] };
 const availableModels = [model, { ...model, provider: 'alternative' }, { ...model, id: 'second-test' },
   { id: 'unique', provider: 'third-provider', name: 'Eindeutiger Modellname' }];
 contextBridge.exposeInMainWorld('pi', {
-  init: async () => state,
+  init: async () => {
+    localStorage.setItem('pi-desktop-hidden-models', JSON.stringify([JSON.stringify(['offline', 'second-test'])]));
+    return { ...state, models: [model, availableModels[2]] };
+  },
   chats: async () => ({ chats, activeId: fixtureSessionId }),
   'window-icon': async () => {},
   link: async href => { mediaRequests.push(['link', href]); },

@@ -35,7 +35,12 @@ function groupModelUses(uses) {
 }
 function normalizePolicy(value) {
   if (!modes.includes(value?.mode) || !Array.isArray(value?.allowed)) return { mode: 'provider', allowed: [], uses: [] };
-  return { mode: value.mode, allowed: [...new Set(value.allowed.slice(0, 1000).filter(isModelKey))], uses: validModelUses(value.uses) ? value.uses : [] };
+  return { mode: value.mode, allowed: [...new Set(value.allowed.filter(isModelKey))], uses: validModelUses(value.uses) ? value.uses : [] };
+}
+function fixedPolicy(policy, models, provider) {
+  if (policy.mode === 'selected') return policy;
+  const allowed = models.filter(model => !model.virtual && (policy.mode === 'all' || model.provider === provider)).map(modelKey);
+  return { mode: 'selected', allowed: [...new Set(allowed)], uses: policy.uses };
 }
 function parsePolicy(value) {
   if (!modes.includes(value?.mode) || !Array.isArray(value?.allowed) || (value.uses !== undefined && !validModelUses(value.uses))) {
@@ -129,4 +134,4 @@ function subagentThinkingLevel(levels, parentLevel, complexity) {
   return levels[0];
 }
 
-module.exports = { modelKey, taskLevels, validModelUses, validModelChanges, normalizePolicy, parsePolicy, routeSubagent, subagentThinkingLevel };
+module.exports = { modelKey, taskLevels, validModelUses, validModelChanges, normalizePolicy, parsePolicy, fixedPolicy, routeSubagent, subagentThinkingLevel };

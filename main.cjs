@@ -29,7 +29,7 @@ const { createChatSearch } = require('./chat-search-worker.cjs');
 const { chatMessageChecksum } = require('./chat-entry-target.cjs');
 const { chatMessageMatches } = require('./chat-fulltext.cjs');
 const { windowIconPixels } = require('./app-icon.cjs');
-const { normalizePolicy, parsePolicy, validModelUses, validModelChanges } = require(path.join(extensionDir, 'subagent-routing.cjs'));
+const { normalizePolicy, parsePolicy, fixedPolicy, validModelUses, validModelChanges } = require(path.join(extensionDir, 'subagent-routing.cjs'));
 const bridge = path.join(extensionDir, 'desktop-bridge.ts');
 const cwdGuard = path.join(unpackedApp, 'main', 'project-cwd.cjs');
 const chatIndex = createChatIndex(path.join(unpackedApp, 'chat-index.cjs'));
@@ -238,6 +238,10 @@ async function snapshot(client = backend, project = cwd, isGeneral = general, id
   const [state, { messages }, models, { commands }, thinking] = await Promise.all([
     stateRequest, client.request('get_messages'), availableModels(client), client.request('get_commands'), thinkingProfile(client, stateRequest),
   ]);
+  try {
+    const policy = readSubagentPolicy();
+    if (policy.mode !== 'selected') saveSubagentPolicy(fixedPolicy(policy, models, state.model?.provider));
+  } catch { /* Invalid policies must not block opening a chat. The runner denies unconfirmed models. */ }
   client.extensionCommands = new Set(commands.filter(command => command.source === 'extension').map(command => command.name));
   const temporary = isTemporary(identity);
   if (temporary && state.sessionFile) throw new Error('Pi hat keine temporäre Sitzung bestätigt.');
@@ -1065,8 +1069,8 @@ function handlers() {
   handle('subagent-policy-save', value => {
     assertSubagentPolicyIdle();
     const previous = readSubagentPolicy();
-    const policy = parsePolicy({ mode: value?.mode, allowed: value?.allowed, uses: previous.uses });
-    if (policy.mode === 'selected' && !policy.allowed.length) throw new Error('Wähle mindestens ein Modell aus.');
+    if (value?.mode !== 'selected') throw new Error('Bitte die Modelle einzeln freigeben.');
+    const policy = parsePolicy({ mode: 'selected', allowed: value.allowed, uses: previous.uses });
     return saveSubagentPolicy(policy);
   });
   handle('subagent-uses-save', changes => {
