@@ -132,6 +132,7 @@ function renderMarkdownToken(token, complete) {
           if (suffix) {
             if (code.firstChild) code.firstChild.appendData(suffix);
             else code.textContent = suffix;
+            appendLineNumbers(code.previousElementSibling, suffix);
           }
           source = text;
         },
@@ -176,6 +177,15 @@ const historySyntaxObserver = new IntersectionObserver(entries => {
 }, { root: scroll, rootMargin: '180px 0px' });
 scroll.addEventListener('scroll', () => { if (nearSyntax.size) scheduleHistorySyntax(); }, { passive: true });
 document.addEventListener('selectionchange', () => { if (nearSyntax.size) scheduleHistorySyntax(); });
+// Generated content keeps line numbers out of selection, clipboard and chat search.
+function appendLineNumbers(gutter, text) {
+  let count = Number(gutter.dataset.count || 0);
+  let added = count ? '' : String(++count);
+  for (let i = text.indexOf('\n'); i !== -1; i = text.indexOf('\n', i + 1)) added += `\n${++count}`;
+  if (!added) return;
+  gutter.dataset.lines = (gutter.dataset.lines || '') + added;
+  gutter.dataset.count = String(count);
+}
 function decorateCodeBlocks(fragment, streaming, deferSyntax) {
   for (const code of fragment.querySelectorAll('pre > code')) {
     const pre = code.parentElement;
@@ -190,6 +200,10 @@ function decorateCodeBlocks(fragment, streaming, deferSyntax) {
     const source = code.textContent.replace(/\n$/, '');
     code.removeAttribute('class');
     code.textContent = source;
+    const gutter = mk('span', 'code-line-numbers');
+    gutter.setAttribute('aria-hidden', 'true');
+    appendLineNumbers(gutter, source);
+    pre.prepend(gutter);
     if (!streaming && grammar && source.length <= 50_000) {
       if (deferSyntax) {
         deferredSyntax.set(code, syntax);

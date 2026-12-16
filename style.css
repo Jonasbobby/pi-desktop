@@ -344,7 +344,14 @@ pre code { padding: 0; font-size: inherit; }
 .code-copy-icon::before, .code-copy-icon::after { content: ''; position: absolute; width: 8px; height: 10px; border: 1px solid currentColor; border-radius: 2px; }
 .code-copy-icon::before { top: 0; left: 0; }
 .code-copy-icon::after { bottom: 0; right: 0; background: var(--button); }
-.code-block pre { margin: 0; border: 0; background: transparent; }
+.code-block pre { display: flex; align-items: flex-start; margin: 0; border: 0; padding-inline: 0; background: transparent; white-space: pre; line-height: 1.5; }
+.code-block pre > code { flex: none; padding-inline: 12px; background: transparent; }
+.code-line-numbers {
+  position: sticky; left: 0; flex: none; min-width: 4ch; padding-inline: 10px;
+  border-right: 1px solid var(--line); background: var(--code); color: var(--muted);
+  text-align: right; font-variant-numeric: tabular-nums; user-select: none;
+}
+.code-line-numbers::before { content: attr(data-lines); }
 .artifact-preview-toggle { font-size: 12px; padding: 4px 8px; }
 .artifact-preview, .artifact-chart { margin: 12px 0; border: 1px solid var(--tint-line); border-radius: var(--input-radius); padding: 10px 12px; background: var(--base); }
 .artifact-preview iframe { display: block; width: 100%; height: min(390px, 55vh); min-height: 180px; border: 1px solid var(--line); background: white; }

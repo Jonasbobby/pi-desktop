@@ -96,7 +96,9 @@ app.whenReady().then(async () => {
   assert.deepEqual(await run(`return [reply().querySelector('pre > code') === window.fixtureCode,
     window.fixtureCode.firstChild === window.fixtureCodeText, window.fixtureTokens - window.fixtureBeforeCodeTokens];`), [true, true, 0]);
   await run(`reply().querySelector('.code-copy-button').click();`);
-  assert.equal(await run('return testCopiedCode().at(-1).endsWith("const tail = 42;");'), true);
+  assert.equal(await run('return testCopiedCode().at(-1);'), 'const fixture = "<raw>";\n'.repeat(850) + 'const tail = 42;');
+  assert.equal(await run('return window.fixtureCode.previousElementSibling.dataset.lines;'),
+    Array.from({ length: 851 }, (_, i) => i + 1).join('\n'), 'streaming appends exactly the new line numbers');
   await run(`delta('\\n\x60\x60\x60\\n\\n\x60\x60\x60pi-preview\\n<button>Test</button>\\n\x60\x60\x60');`);
   await until("return reply().querySelectorAll('pre > code').length === 2;", 'preview source did not stream');
   assert.equal(await run("return reply().querySelector('.artifact-preview-toggle') === null;"), true);
@@ -110,6 +112,32 @@ app.whenReady().then(async () => {
     return [reply().innerHTML === canonical.innerHTML, reply().firstElementChild === window.fixtureParagraphAfterLink,
       reply().querySelectorAll('iframe').length];
   `), [true, true, 0], 'completed Markdown matches history and does not create preview frames on its own');
+  assert.deepEqual(await run(`
+    const host = document.createElement('div');
+    host.className = 'text';
+    host.style.width = '310px';
+    const source = 'const text = "' + 'x'.repeat(500) + '";\\n\\n  console.log(text);';
+    markdown(host, '\x60\x60\x60js\\n' + source + '\\n\x60\x60\x60', { codeBlocks: true });
+    document.body.append(host);
+    const pre = host.querySelector('pre');
+    const code = pre.querySelector('code'), gutter = pre.querySelector('.code-line-numbers');
+    const checks = [gutter.dataset.lines, getComputedStyle(gutter, '::before').content !== 'none',
+      pre.textContent === source, !!code.querySelector('.hljs-keyword')];
+    for (const size of [13, 18]) {
+      host.style.fontSize = size + 'px';
+      pre.scrollLeft = 0;
+      const left = gutter.getBoundingClientRect().left;
+      pre.scrollLeft = pre.scrollWidth;
+      const a = gutter.getBoundingClientRect(), b = code.getBoundingClientRect();
+      checks.push(pre.scrollLeft > 0 && a.left === left && a.top === b.top && a.height === b.height);
+    }
+    const selection = document.getSelection();
+    selection.selectAllChildren(pre);
+    checks.push(selection.toString() === source);
+    selection.removeAllRanges();
+    host.remove();
+    return checks;
+  `), ['1\n2\n3', true, true, true, true, true, true], 'numbering counts blank lines, stays fixed and aligned, and does not enter the selection');
   await run(`models.push({ id: 'second-test', provider: 'offline', name: 'Anderes Fixture-Modell' }); return switchModel(1);`);
   assert.equal(await run('return currentModel?.id;'), 'second-test');
   window.show();
