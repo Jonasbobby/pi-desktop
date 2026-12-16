@@ -870,9 +870,8 @@ function workspaceSection(key, title, subtitle, isActive) {
   };
   const chats = mk('div', 'project-chats');
   chats.dataset.workspace = key;
-  chats.hidden = !expanded;
+  chats.hidden = !isActive || !expanded;
   if (isActive) chats.id = 'chat-list';
-  if (expanded && !isActive) chats.append(mk('p', 'chats-status', 'Öffne das Projekt, um seine Chats zu sehen.'));
   header.append(toggle, open);
   section.append(header, chats);
   section.oncontextmenu = event => {

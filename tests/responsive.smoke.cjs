@@ -75,7 +75,8 @@ app.whenReady().then(async () => {
       toggleFor(activeKey).click();
       const inactiveKey = 'C:/layout-fixture/project-1';
       toggleFor(inactiveKey).click();
-      const inactiveHint = chatsFor(inactiveKey).textContent.includes('Öffne das Projekt');
+      const inactiveChats = chatsFor(inactiveKey);
+      const compact = !inactiveChats.textContent && !inactiveChats.getClientRects().length;
       const trigger = document.querySelector('.project-open-button[title="' + inactiveKey + '"]');
       trigger.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 90, clientY: 90 }));
       const menuLabels = Array.from($('context-menu').querySelectorAll('button'), button => button.textContent);
@@ -90,10 +91,10 @@ app.whenReady().then(async () => {
       document.querySelector('.chat-row').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 100, clientY: 100 }));
       const chatMenuLabels = Array.from($('context-menu').querySelectorAll('button'), button => button.textContent);
       $('context-menu').querySelector('button').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
-      return [collapsed, inactiveHint, menuLabels, escaped, testRemovedProjects(), chatMenuLabels];
+      return [collapsed, compact, menuLabels, escaped, testRemovedProjects(), chatMenuLabels];
     })(); })()
   `), [true, true, ['Öffnen', 'Projekt erneut verknüpfen…', 'Aus Liste entfernen'], true, ['C:/layout-fixture/project-1'], ['Öffnen', 'Anheften', 'Eigener Titel…', 'Gruppe…', 'In anderes Projekt kopieren…', 'Umbenennen oder löschen…']],
-  'workspaces collapse, explain inactive chats, and remove only from the recent list');
+  'workspaces collapse, leave no placeholder for inactive chats, and remove only from the recent list');
   assert.deepEqual(await run(`(() => { const $ = id => document.getElementById(id); return (async () => {
     const wait = async predicate => { for (let i = 0; i < 50 && !predicate(); i++) await new Promise(r => setTimeout(r, 10)); };
     document.querySelector('.chat-row').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 100, clientY: 100 }));
