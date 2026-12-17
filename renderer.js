@@ -537,8 +537,10 @@ function placeNavigationToggle() {
   if (inBrand) target.append(navigationToggle);
   else target.prepend(navigationToggle);
 }
-function setNavigation(open, focus = false) {
+function setNavigation(open, focus = false, animate = true) {
   const hadFocus = navigation.contains(document.activeElement);
+  document.body.classList.toggle('navigation-motion', animate);
+  navigation.inert = !open;
   navigation.hidden = !open;
   placeNavigationToggle();
   navigationToggle.setAttribute('aria-expanded', String(open));
@@ -548,8 +550,11 @@ function setNavigation(open, focus = false) {
   if (open && focus) navigation.focus({ preventScroll: true });
 }
 let wideNavigationOpen = true;
-setNavigation(!narrowWindow.matches);
-narrowWindow.addEventListener('change', () => setNavigation(!narrowWindow.matches && wideNavigationOpen));
+function syncNavigationLayout() {
+  setNavigation(!narrowWindow.matches && wideNavigationOpen, false, false);
+}
+syncNavigationLayout();
+narrowWindow.addEventListener('change', syncNavigationLayout);
 navigationToggle.onclick = () => {
   const open = navigation.hidden;
   if (!narrowWindow.matches) wideNavigationOpen = open;
@@ -564,6 +569,7 @@ try {
   if (Number.isFinite(stored)) navigationWidth = stored;
 } catch { /* Use the default width. */ }
 function applyNavigationWidth(width, save = false) {
+  document.body.classList.remove('navigation-motion');
   navigationWidth = Math.min(360, Math.max(178, Math.round(width)));
   document.documentElement.style.setProperty('--navigation-width', `${navigationWidth}px`);
   navigationResize.setAttribute('aria-valuenow', String(navigationWidth));

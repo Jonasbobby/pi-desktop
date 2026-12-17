@@ -32,7 +32,23 @@
 [hidden] { display: none !important; }
 body { margin: 0; height: 100vh; display: grid; grid-template-columns: minmax(0, 1fr); background: var(--base); color: var(--text); }
 @media (width > 820px) {
-  body:has(.sidebar:not([hidden])) { grid-template-columns: var(--navigation-width, clamp(178px, 23vw, 248px)) minmax(0, 1fr); }
+  body { grid-template-columns: 0px minmax(0, 1fr); }
+  body:has(.sidebar:not([hidden])) { grid-template-columns: var(--navigation-width) minmax(0, 1fr); }
+  /* Keep the contents at their full width as the left edge slides off screen. */
+  .sidebar { width: var(--navigation-width); justify-self: end; }
+  main { grid-column: 2; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  body.navigation-motion { --slide: 200ms cubic-bezier(.22, .75, .25, 1); }
+  /* Delay display:none until the slide finishes; hidden and inert take effect immediately. */
+  .navigation-motion .sidebar { transition: display var(--slide) allow-discrete, translate var(--slide); }
+  @media (width > 820px) {
+    body.navigation-motion { transition: grid-template-columns var(--slide); }
+  }
+  @media (width <= 820px) {
+    .navigation-motion .sidebar[hidden] { translate: -110% 0; }
+    @starting-style { .navigation-motion .sidebar { translate: -110% 0; } }
+  }
 }
 .sidebar { position: relative; background: var(--sidebar); border-right: 1px solid var(--line); display: flex; flex-direction: column; min-height: 0; padding: 21px 14px 14px; gap: 10px; overflow: hidden; }
 .navigation-resize { position: absolute; z-index: 6; top: 0; bottom: 0; inset-inline-end: 0; width: 10px; cursor: col-resize; touch-action: none; }

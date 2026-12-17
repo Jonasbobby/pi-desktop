@@ -58,14 +58,34 @@ app.whenReady().then(async () => {
       console.log(`${metrics.width} × ${metrics.height} ${busy ? 'busy' : 'idle'}: ${Math.round(metrics.chat)} px chat`);
     }
   }
-  assert.equal(await run(`(() => {
-    const navigation = document.querySelector('#navigation'), toggle = document.querySelector('#navigation-toggle');
-    const initiallyOpen = !navigation.hidden;
-    toggle.click();
-    const collapsed = navigation.hidden;
-    toggle.click();
-    return initiallyOpen && collapsed && !navigation.hidden;
-  })()`), true, 'wide navigation can be toggled');
+  async function checkNavigationMotion(compact) {
+    const steps = await run(`(() => {
+      const nav = document.getElementById('navigation'), toggle = document.getElementById('navigation-toggle');
+      const main = document.querySelector('main'), reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
+      const rect = () => nav.getBoundingClientRect();
+      const transitions = () => [...document.body.getAnimations(), ...nav.getAnimations()];
+      const results = [];
+      for (let i = 0; i < 2; i++) {
+        const opening = nav.hidden;
+        toggle.click();
+        const animations = transitions();
+        // Sample deterministically even in a hidden window with a suspended animation clock.
+        // The overlay also moves its shadow beyond the edge; sample before the easing tail.
+        for (const animation of animations) animation.currentTime = animation.effect.getTiming().duration / 4;
+        const { left, right, width } = rect();
+        const intermediate = left < 0 && right > 0 && right < width;
+        const chatLeft = main.getBoundingClientRect().left;
+        for (const animation of animations) animation.finish();
+        results.push([opening, nav.inert === !opening, reduced ? !animations.length : intermediate,
+          reduced || Math.abs(chatLeft - (${compact} ? 0 : right)) < 1,
+          opening ? rect().left === 0 && rect().width > 0 : rect().width === 0]);
+      }
+      return results;
+    })()`);
+    assert.deepEqual(steps, [compact, !compact].map(opening => [opening, true, true, true, true]),
+      compact ? 'overlay slides independently of chat' : 'chat follows the sliding sidebar');
+  }
+  await checkNavigationMotion(false);
   assert.deepEqual(await run(`(() => { const $ = id => document.getElementById(id); return (async () => {
       const toggleFor = key => document.querySelector('[data-project-toggle="' + key + '"]');
       const chatsFor = key => document.querySelector('.project-chats[data-workspace="' + key + '"]');
@@ -254,6 +274,7 @@ app.whenReady().then(async () => {
     return [!open.hidden, open.textContent.includes('Niedrigste Schätzung'), untouched.hidden,
       !usage.hidden, usage.textContent.includes('1 Min. 5 s'), usage.textContent.includes('1.234')];
   `), [true, true, true, true, true, true], 'live cards explain a routing choice only when the runtime provided one');
+  await checkNavigationMotion(true);
   assert.deepEqual(await inPage(`
     $('navigation-toggle').click();
     return [$('navigation').hidden, document.activeElement.id, $('navigation-toggle').getAttribute('aria-expanded')];
