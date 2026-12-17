@@ -197,7 +197,19 @@
         <input id="image-files" type="file" accept="image/png,image/jpeg,image/webp" multiple hidden>
         <input id="text-files" type="file" accept=".pdf,.txt,.md,.markdown,.json,.csv,.log,.js,.mjs,.cjs,.ts,.tsx,.jsx,.py,.rb,.java,.c,.h,.cpp,.hpp,.cs,.go,.rs,.php,.html,.htm,.css,.xml,.yml,.yaml,.toml,.ini,.sql,.sh,.ps1" multiple hidden>
         <div id="drop-hint" class="drop-hint" hidden>Anhang hier ablegen</div>
-        <div class="compose-bottom"><button id="attach" type="button" class="secondary" aria-haspopup="menu" aria-controls="context-menu" aria-label="Anhang hinzufügen" aria-describedby="attachment-error" title="Anhang hinzufügen (auch mit Strg+V oder Ziehen)">+</button><div id="thinking" class="picker picker-up"></div><div id="model" class="picker picker-up"></div><button id="model-connect" class="secondary" type="button" aria-haspopup="dialog" hidden>Anbieter verbinden</button><button id="stop" type="button" class="secondary" aria-controls="stop-choice" aria-expanded="false" hidden>Stoppen</button><button id="send" class="primary" aria-controls="queue-choice" aria-expanded="false" disabled>Senden <span aria-hidden="true">↑</span></button></div>
+        <div class="compose-bottom">
+          <button id="attach" type="button" class="secondary" aria-haspopup="menu" aria-controls="context-menu" aria-label="Anhang hinzufügen" aria-describedby="attachment-error" title="Anhang hinzufügen (auch mit Strg+V oder Ziehen)">+</button>
+          <div id="thinking" class="picker picker-up">
+            <svg class="obsidian-only thinking-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M3 17a10 10 0 1 1 18 0M12 14l4-5M6 19h12"/></svg>
+          </div>
+          <div id="model" class="picker picker-up"></div>
+          <button id="model-connect" class="secondary" type="button" aria-haspopup="dialog" hidden>Anbieter verbinden</button>
+          <button id="stop" type="button" class="secondary" aria-controls="stop-choice" aria-expanded="false" hidden>Stoppen</button>
+          <button id="send" class="primary" aria-controls="queue-choice" aria-expanded="false" aria-label="Senden" title="Senden" disabled>
+            <span>Senden <span aria-hidden="true">↑</span></span>
+            <svg class="obsidian-only" aria-hidden="true" viewBox="0 0 24 24"><path d="M12 20V4m-7 7 7-7 7 7"/></svg>
+          </button>
+        </div>
       </form>
       <div class="footer-row"><span id="status" role="status">Projekt auswählen</span><div class="footer-tools"><span id="quota-used" class="quota-used" title="Kein Kontingent gemeldet" aria-label="Kein Kontingent gemeldet">– %</span><button id="usage-open" type="button" class="secondary" aria-haspopup="dialog" disabled>Nutzung</button></div></div>
         </footer>

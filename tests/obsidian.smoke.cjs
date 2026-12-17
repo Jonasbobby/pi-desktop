@@ -23,6 +23,10 @@ app.whenReady().then(async () => {
     const $ = id => document.getElementById(id), root = document.documentElement;
     const choose = (key, value) => document.querySelector('input[name="desktop-' + key + '"][value="' + value + '"]').click();
     const visible = node => Boolean(node.getClientRects().length);
+    const rect = node => node.getBoundingClientRect();
+    const reply = () => $('chat').lastElementChild;
+    const send = (role, content) => emitTestEvent({ type: 'message_end', message: { role, content,
+      timestamp: 1700100000000, provider: 'offline', model: 'Modell mit einem sehr langen Namen für schmale Fenster' } });
     ${script}
   })()`);
   async function load() {
@@ -59,6 +63,37 @@ app.whenReady().then(async () => {
       document.querySelectorAll('#open').length, visible($('context-open')), visible($('settings-open'))];
   `), [true, true, 'Allgemein', true, true, true, true, 1, true, true]);
   assert.deepEqual(await run(`
+    send('user', 'Kurze Frage');
+    const question = reply();
+    const source = 'const a = 1;\\n\\nconst b = 2;';
+    send('assistant', 'Antwort\\n\\n\x60\x60\x60js\\n' + source + '\\n\x60\x60\x60');
+    const answer = reply(), pre = answer.querySelector('pre');
+    document.getSelection().selectAllChildren(pre);
+    const selected = document.getSelection().toString();
+    document.getSelection().removeAllRanges();
+    answer.querySelector('.code-copy-button').click();
+    const toolbar = $('answer-toolbar');
+    const below = answer.contains(toolbar) && rect(toolbar).top >= rect(pre).bottom;
+    const first = $('chat').firstElementChild;
+    first.dispatchEvent(new PointerEvent('pointerover', { bubbles: true }));
+    const moved = first.contains(toolbar);
+    first.dispatchEvent(new PointerEvent('pointerout', { bubbles: true }));
+    return [Math.abs(rect(question).right - rect($('chat')).right) < 1 && rect(question).width < rect($('chat')).width / 2,
+      !visible(question.querySelector('.label')), getComputedStyle(answer).borderTopWidth,
+      getComputedStyle(answer.querySelector('.answer-head'), '::before').backgroundImage.includes('obsidian-logo.svg'),
+      below, moved, answer.contains(toolbar), selected === source, testCopiedCode().at(-1) === source,
+      $('model').nextElementSibling === $('thinking'), $('send').offsetWidth, visible($('send').querySelector('svg'))];
+  `), [true, true, '0px', true, true, true, true, true, true, true, 34, true]);
+  assert.deepEqual(await run(`
+    emitTestEvent({ type: 'limits_updated', provider: 'offline', report: { timestamp: Date.now(), windows: [
+      { minutes: 300, used: 28, resetAfter: 60 }, { minutes: 10080, used: 60, resetAfter: 0 }
+    ] } });
+    const [current, stale] = $('quota-used').children;
+    return [current.textContent, current.style.getPropertyValue('--quota-used'),
+      getComputedStyle(current, '::before').backgroundImage.includes('linear-gradient'),
+      stale.textContent, getComputedStyle(stale, '::before').content];
+  `), ['5 h: 28 %', '28%', true, '7 T: – %', 'none']);
+  assert.deepEqual(await run(`
     $('git-branch').click();
     const result = [visible($('workspace')), $('workspace-title').textContent];
     $('workspace-close').click();
@@ -88,13 +123,37 @@ app.whenReady().then(async () => {
       return rect.width && rect.left >= bounds.left && rect.right <= bounds.right && rect.bottom <= bounds.bottom;
     });
     $('navigation-toggle').click();
+    return [Math.round(bounds.width), controlsFit];
+  `), [178, true]);
+  window.webContents.setZoomFactor(1.25);
+  assert.deepEqual(await run(`
+    while (innerWidth > 540) await new Promise(requestAnimationFrame);
+    send('user', 'Frage'); send('assistant', 'Antwort');
+    const name = reply().querySelector('.model-description'), time = reply().querySelector('.answer-time');
+    for (const id of ['model', 'thinking']) {
+      const button = $(id).querySelector('.picker-trigger'), panel = $(id).querySelector('.picker-panel');
+      button.click();
+      if (!visible(panel) || rect(panel).left < 0 || rect(panel).right > innerWidth) throw new Error(id + ' menu clipped');
+      button.click();
+    }
+    $('draft').value = 'Entwurf'; $('draft').dispatchEvent(new Event('input'));
+    emitTestEvent({ type: 'agent_start' });
+    const result = [rect(name).right <= rect(time).left, rect(time).right <= rect(reply()).right,
+      $('compose').scrollWidth <= $('compose').clientWidth, $('scroll').scrollWidth <= $('scroll').clientWidth,
+      visible($('stop')), $('send').getAttribute('aria-label'), $('thinking').querySelector('.picker-value').textContent,
+      rect($('send')).bottom <= innerHeight];
+    emitTestEvent({ type: 'agent_end' });
+    return result;
+  `), [true, true, true, true, true, 'Warteschlange öffnen', 'Niedrig', true]);
+  assert.deepEqual(await run(`
     choose('design', 'standard');
     $('navigation-toggle').click();
-    return [Math.round(bounds.width), controlsFit, visible($('open')), $('open').parentElement.id,
+    return [$('thinking').nextElementSibling === $('model'), visible($('send').querySelector('span')),
+      $('draft').value, visible($('open')), $('open').parentElement.id,
       $('context-open').parentElement.id, visible($('appearance-toggle')), visible(document.querySelector('.chat-preview')),
       $('navigation-toggle').parentElement.className, root.dataset.fontFamily, root.dataset.fontSize];
-  `), [178, true, true, 'navigation', 'navigation', false, true, 'top', 'mono', '18']);
+  `), [true, true, 'Entwurf', true, 'navigation', 'navigation', false, true, 'top', 'mono', '18']);
   assert.deepEqual(errors, []);
-  console.log('Obsidian-Glas: selection, sidebar, menu, appearance, reload and narrow layout passed');
+  console.log('Obsidian-Glas: navigation, chat, actions, code, composer, quotas, reload and zoom passed');
   app.exit(0);
 }).catch(error => { console.error(error); app.exit(1); }).finally(() => clearTimeout(deadline));

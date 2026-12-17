@@ -281,8 +281,14 @@ function openMarkdownLink(event, onError) {
 function add(node) { chat.append(node); $('empty').hidden = true; }
 function card(type, label) {
   const article = mk('article', type);
-  const heading = label && mk('div', type === 'assistant' ? 'label answer-head' : 'label', label);
-  if (heading) article.append(heading);
+  const heading = label && mk('div', 'label');
+  if (heading) {
+    if (type === 'assistant') {
+      heading.classList.add('answer-head');
+      heading.append(mk('span', 'answer-name', label));
+    } else heading.textContent = label;
+    article.append(heading);
+  }
   const text = mk('div', 'text');
   article.append(text);
   return { article, text, heading };
@@ -299,7 +305,10 @@ function showAnswerModel(view, { model, provider }, final = false) {
     view.modelNotice = null;
     if (key && key !== lastModelKey) {
       const label = lastModelKey ? 'Modellwechsel' : 'Modell';
-      view.modelNotice = mk('span', 'answer-meta model-change-notice', `${label}: ${model} · ${provider}`);
+      view.modelNotice = mk('span', 'answer-meta model-change-notice');
+      const description = mk('span', 'model-description');
+      description.append(mk('span', lastModelKey ? 'model-switch' : 'initial-model', `${label}: `), `${model} · ${provider}`);
+      view.modelNotice.append(description);
       view.modelNotice.title = `${provider}/${model}`;
       view.heading.append(view.modelNotice);
     }
@@ -310,8 +319,14 @@ function showAnswerModel(view, { model, provider }, final = false) {
 function finishAnswerHeader(view, message, source, { model, shortTime }) {
   const meta = [model, shortTime].filter(Boolean).join(' · ');
   if (shortTime) {
-    if (view.modelNotice) view.modelNotice.append(` · ${shortTime}`);
-    else view.heading.append(mk('span', 'answer-meta', shortTime));
+    const time = mk('span', 'answer-time', shortTime);
+    if (view.modelNotice) {
+      time.prepend(mk('span', 'time-divider', ' · '));
+      view.modelNotice.append(time);
+    } else {
+      time.classList.add('answer-meta');
+      view.heading.append(time);
+    }
   }
   view.heading.tabIndex = 0;
   view.heading.setAttribute('role', 'group');
@@ -326,7 +341,7 @@ function paintFavoriteState(record) {
   const active = Boolean(record && favoriteOrdinals.has(record.ordinal));
   answerFavorite.textContent = active ? '★' : '☆';
   answerFavorite.setAttribute('aria-pressed', String(active));
-  answerFavorite.disabled = !record || record.ordinal < 0;
+  answerFavorite.disabled = !record || record.ordinal < 0 || busy || locked || Boolean(historyLoad) || sending || stopping || temporary;
   const label = active ? 'Favorit entfernen' : 'Als Favorit markieren';
   answerFavorite.title = label;
   answerFavorite.setAttribute('aria-label', label);
@@ -340,15 +355,19 @@ function refreshAnswerToolbar() {
   if (answerDetails.matches(':popover-open')) return;
   const focus = document.activeElement;
   const focusedAnswer = focus?.closest('.answer-head')?.parentElement;
-  const candidate = focusedAnswer && (focus.matches(':focus-visible') || !hoveredAnswer) ? focusedAnswer : hoveredAnswer;
+  const latest = !temporary && document.documentElement.dataset.design === 'obsidian' ? chat.lastElementChild : null;
+  const candidate = focusedAnswer && (focus.matches(':focus-visible') || !hoveredAnswer) ? focusedAnswer : hoveredAnswer || latest;
   const record = candidate?.isConnected && answerData.get(candidate);
   const next = record ? candidate : undefined;
   if (next === activeAnswer) return;
   activeAnswer = next;
   // Reuse the shared answer controls instead of laying out buttons per history entry.
   answerToolbar.hidden = !record;
-  if (record) { record.heading.append(answerToolbar); paintCopyFeedback(record); paintFavoriteState(record); }
-  else answerToolbar.remove();
+  if (record) {
+    record.heading.append(answerToolbar);
+    paintCopyFeedback(record);
+    paintFavoriteState(record);
+  } else answerToolbar.remove();
 }
 function hoverAnswer(node) {
   const article = node instanceof Element && node.closest('article.assistant');
@@ -715,6 +734,12 @@ document.addEventListener('keydown', event => {
     setNavigation(false, true);
   }
 });
+function syncSendLabel() {
+  const label = busy && selectedDesign === 'obsidian' ? 'Warteschlange öffnen' : 'Senden';
+  if (sendButton.title === label) return;
+  sendButton.title = label;
+  sendButton.setAttribute('aria-label', label);
+}
 function sync() {
   const unavailable = locked || Boolean(historyLoad) || busy || sending || stopping;
   $('open').disabled = unavailable;
@@ -749,6 +774,7 @@ function sync() {
   for (const button of $('attachments').querySelectorAll('button')) button.disabled = sending;
   const canSend = currentModel || (!busy && !attachments.length && isLocalCommand(promptCommand(draft.value)));
   sendButton.disabled = !ready || !activeChat || !canSend || locked || sending || stopping || Boolean(attachmentLoad) || (!draft.value.trim() && !attachments.length);
+  syncSendLabel();
   renderStatus();
   const stopFocused = document.activeElement === stopButton;
   stopButton.hidden = !busy;
@@ -806,11 +832,13 @@ function renderModels() {
   renderQuota();
 }
 function renderThinking() {
+  const compact = document.documentElement.dataset.design === 'obsidian';
   const row = level => {
     const label = thinkingLabels[level] || level;
-    return { id: level, label, selectedLabel: `Denken: ${label}` };
+    return { id: level, label, selectedLabel: compact ? label : `Denken: ${label}` };
   };
   const levels = activeThinking?.levels || [], current = activeThinking?.level;
+  $('thinking').toggleAttribute('data-level', Boolean(currentModel && current));
   thinkingPicker.set([...levels].reverse().map(row), current, currentModel && current ? row(current) : { label: 'Denkaufwand' });
 }
 function hideCommands() {
@@ -1721,6 +1749,7 @@ async function apply(state) {
     chatPosition.open(state);
     jumpToSearchHit(state.searchJump, load.searchView);
     chatScroller.activate();
+    refreshAnswerToolbar();
     const matching = pendingTranscript.filter(event => event.chatGeneration === displayedGeneration);
     pendingTranscript = pendingTranscript.filter(event => event.chatGeneration > latestGeneration);
     for (const event of matching) receiveEvent(event);
@@ -1969,6 +1998,7 @@ function showMessage(message, live = busy) {
     return text || images ? view : undefined;
   } else if (role === 'user' || (role === 'custom' && message.display)) {
     const view = card('user', role === 'user' ? 'DU' : 'EXTENSION');
+    if (role === 'user') view.article.classList.add('own-message');
     view.article.dataset.chatAnchor = messageAnchor(message, anchorOccurrences);
     const images = chatMedia.attachments(content);
     chatMedia.userText(view.text, textOf(content) || (images ? '' : '[Anhang]'));
@@ -2581,7 +2611,8 @@ function renderQuota(now = Date.now()) {
   const items = windows.map((period, index) => {
     const deadline = usageTiming.quotaDeadline(period, period.observedAt ?? report.timestamp);
     const expired = Number.isFinite(deadline) && deadline <= now;
-    return { ...labels[index], value: expired ? '– %' : `${formatCount(period.used)} %`, expired, deadline };
+    const used = !expired && Number.isFinite(period.used) ? period.used : null;
+    return { ...labels[index], value: `${formatCount(used)} %`, used, expired, deadline };
   });
   const text = items.map(item => `${item.short}: ${item.value}`).join(' · ') || '– %';
   const detail = items.map(item => {
@@ -2592,7 +2623,8 @@ function renderQuota(now = Date.now()) {
     chip.dataset.summary = text;
     chip.replaceChildren(...(items.length ? items.map(item => {
       const period = mk('span', '', `${item.short}: ${item.value}`);
-      period.toggleAttribute('data-unavailable', item.expired);
+      period.toggleAttribute('data-unavailable', item.used === null);
+      if (item.used !== null) period.style.setProperty('--quota-used', `${Math.min(100, Math.max(0, item.used))}%`);
       return period;
     }) : [text]));
   }
@@ -2600,7 +2632,7 @@ function renderQuota(now = Date.now()) {
     chip.title = detail;
     chip.setAttribute('aria-label', detail);
   }
-  chip.toggleAttribute('data-unavailable', !items.some(item => !item.expired));
+  chip.toggleAttribute('data-unavailable', !items.some(item => item.used !== null));
 }
 function usageRow(list, label, value) {
   const detail = mk('dd');
@@ -3593,7 +3625,15 @@ function applyThemeSelection(design, accent) {
   accentInputs.get(selectedAccent).checked = true;
   document.documentElement.dataset.design = selectedDesign;
   document.documentElement.dataset.accent = selectedAccent;
-  if (layoutChanged) arrangeNavigation(obsidian);
+  if (layoutChanged) {
+    arrangeNavigation(obsidian);
+    // Keep keyboard order identical to the visible order of the two pickers.
+    if (obsidian) $('thinking').before($('model'));
+    else $('model').before($('thinking'));
+    renderThinking();
+    syncSendLabel();
+    refreshAnswerToolbar();
+  }
   $('theme-current').textContent = selectedAccent === 'design'
     ? designThemes.get(selectedDesign)
     : `${designThemes.get(selectedDesign)} · ${accentThemes.get(selectedAccent)}`;
@@ -3833,6 +3873,7 @@ function receiveEvent(event) {
     case 'message_end':
       if (event.message?.role === 'user' || event.message?.role === 'assistant') promoteChatDraft();
       showMessage(event.message);
+      refreshAnswerToolbar();
       if (event.message?.role === 'assistant') scheduleHistorySyntax();
       break;
     case 'tool_execution_start': {

@@ -65,6 +65,18 @@ async function verifyLiveScroll(window, run) {
   await run(`document.getElementById('scroll-test-details').open = false;`);
   await layout();
   await assertReading('closing a tool above the viewport');
+  // Obsidian removes the card padding. The visible line, not the former border, stays put.
+  const headingOffset = () => run(`
+    const answer = Array.from(transcript.children).find(item => item.textContent.includes('Live#30:'));
+    return answer.querySelector('.answer-name').getBoundingClientRect().top - viewport.getBoundingClientRect().top;
+  `);
+  const beforeTheme = await headingOffset();
+  await run(`document.querySelector('.theme-option[value=obsidian]').click();`);
+  await layout();
+  assert.ok(Math.abs(await headingOffset() - beforeTheme) <= 2, 'Obsidian-Glas preserves the visible answer heading');
+  await run(`document.querySelector('.theme-option[value=standard]').click();`);
+  await layout();
+  await assertReading('returning to the standard transcript');
 
   await run(`
     const draft = document.getElementById('draft');
