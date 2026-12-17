@@ -253,18 +253,6 @@
       </div>
     </form>
   </dialog>
-  <dialog id="chat-title" aria-labelledby="chat-title-heading">
-    <h2 id="chat-title-heading">Eigener Titel</h2>
-    <form id="chat-title-form">
-      <label>Anzeige in der Chatliste<input id="chat-title-input" type="text" maxlength="120" autocomplete="off"></label>
-      <p id="chat-title-error" class="attachment-error" role="alert" hidden></p>
-      <div class="actions">
-        <button id="chat-title-cancel" type="button" class="secondary">Abbrechen</button>
-        <button id="chat-title-remove" type="button" class="secondary" hidden>Eigenen Titel entfernen</button>
-        <button id="chat-title-save" type="submit" class="primary">Speichern</button>
-      </div>
-    </form>
-  </dialog>
   <dialog id="chat-group" aria-labelledby="chat-group-heading">
     <h2 id="chat-group-heading">Gruppe</h2>
     <form id="chat-group-form">
@@ -281,7 +269,8 @@
     <h2 id="chat-rename-title">Chat umbenennen</h2>
     <form id="chat-rename-form">
       <label for="chat-name">Name (leer für automatischen Titel)</label>
-      <input id="chat-name" maxlength="200" autocomplete="off">
+      <input id="chat-name" maxlength="200" autocomplete="off" aria-describedby="chat-name-note">
+      <p id="chat-name-note" class="usage-note" hidden></p>
       <p id="chat-name-error" class="chat-name-error" role="alert" hidden></p>
       <div class="actions"><button id="chat-rename-cancel" type="button" class="secondary">Abbrechen</button><button id="chat-rename-save" class="primary">Speichern</button></div>
     </form>

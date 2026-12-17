@@ -70,6 +70,10 @@ contextBridge.exposeInMainWorld('pi', {
   'agent-template-delete': async id => { agentTemplates = agentTemplates.filter(item => item.id !== id); return agentTemplates; },
   'project-remove': async project => { removedProjects.push(project); return state.projects.filter(item => item !== project); },
   'project-relink': async () => null,
+  'chat-rename': async (id, name) => {
+    chats.find(chat => chat.id === id).name = name;
+    return name;
+  },
   'chat-org-get': async () => chatOrg,
   'chat-org-set': async (_projectId, chatId, patch) => {
     const entry = { ...(chatOrg.chats[chatId] ?? {}) };

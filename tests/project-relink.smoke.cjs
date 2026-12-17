@@ -191,11 +191,14 @@ async function verify() {
   await until('Git panel survived a change to the folderless workspace', () => run("return $('title').textContent === 'Allgemein' && $('workspace').hidden && $('git-branch').hidden && !$('new').disabled;"));
   assert.deepEqual(await run("return window.pi['git-status']();"), { status: 'unavailable' });
   window.setContentSize(...initialSize);
+  // Simulate an existing profile from before the two title controls were combined.
+  require('../main/chat-organization.cjs').setChatOrganization(organization, identity.projectId, sessionId,
+    { title: 'Local title', pinned: true, group: 'Study' });
   app.emit('second-instance', {}, [`--project=${to}`]);
-  await until('Could not restore the project after the Git check', () => run("return $('title').textContent === 'project-copy / Original chat' && !$('new').disabled;"));
-
-  await run("menu(document.querySelector('.chat-row'), 'Eigener Titel…'); $('chat-title-input').value = 'Local title'; $('chat-title-save').click();");
-  await until('Title was not saved through real IPC', () => run("return $('title').textContent.endsWith(' / Local title');"));
+  await until('Legacy title not restored after the Git check', () => run("return $('title').textContent === 'project-copy / Local title' && !$('new').disabled;"));
+  assert.deepEqual(await run(`menu(document.querySelector('.chat-row'), 'Umbenennen…');
+    const values = [$('chat-name').value, !$('chat-name-note').hidden && $('chat-name-note').textContent.includes('Original chat')];
+    $('chat-rename-cancel').click(); return values;`), ['Local title', true]);
   assert.equal(JSON.parse(read(organization)).projects[identity.projectId].chats[sessionId].title, 'Local title');
   const previousOrganization = read(organization);
   await run("menu(document.querySelector('.chat-row'), 'Gruppe…'); $('chat-group-new').value = 'Do not save';");
@@ -237,7 +240,20 @@ async function verify() {
   await until('Favorite was lost after relinking back', () => run("return [...document.querySelectorAll('article.assistant')].find(node => node.textContent.includes('Original chat body'))?.querySelector('.answer-favorite')?.textContent === '★';"));
   await run(`menu([...document.querySelectorAll('.project-open-button')].find(button => button.title === ${JSON.stringify(from)}), 'Git-Änderungen');`);
   await until('Git panel did not explain a project without Git', () => run("return $('workspace-content').textContent.includes('liegt nicht in einem Git-Repository');"));
-  console.log('Project relink, Git preview/confirmed local commit, chat organization and favorites passed through real IPC and managed Pi');
+  await run(`$('workspace-close').click(); menu(document.querySelector('.chat-row'), 'Umbenennen…');
+    $('chat-name').value = 'Unified name'; $('chat-rename-save').click();`);
+  await until('Legacy title still conceals the saved name', () => run(`return !$('chat-rename').open &&
+    $('title').textContent.endsWith(' / Unified name') && document.querySelector('.chat-title').textContent === '★ Unified name';`));
+  assert.deepEqual(JSON.parse(read(organization)).projects[identity.projectId].chats[sessionId], { pinned: true, group: 'Study' });
+  assert.equal((await run('return window.pi.chats();')).activeName, 'Unified name');
+  require('../main/chat-organization.cjs').setChatOrganization(organization, identity.projectId, sessionId, { title: 'Another legacy title' });
+  const beforeQuery = read(organization);
+  await run("return window.pi.prompt('/name');");
+  assert.equal(read(organization), beforeQuery, 'reading the native name does not remove a local title');
+  await run("return window.pi.prompt('/name Command name');");
+  assert.equal((await run('return window.pi.chats();')).activeName, 'Command name');
+  assert.deepEqual(JSON.parse(read(organization)).projects[identity.projectId].chats[sessionId], { pinned: true, group: 'Study' });
+  console.log('Project relink, Git preview/confirmed local commit, legacy title migration and favorites passed through real IPC and managed Pi');
   app.quit();
 }
 verify().catch(error => { console.error(error); app.exit(1); });

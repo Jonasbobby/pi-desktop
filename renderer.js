@@ -1113,15 +1113,6 @@ async function setChatOrganization(target, patch) {
     }
   }
 }
-function openChatTitle(item) {
-  chatOrgTarget = orgTarget(item.id);
-  const dialog = $('chat-title');
-  $('chat-title-input').value = chatOrgFor(item.id).title ?? '';
-  $('chat-title-remove').hidden = !chatOrgFor(item.id).title;
-  $('chat-title-error').hidden = true;
-  dialog.showModal();
-  $('chat-title-input').select();
-}
 function openChatGroup(item) {
   chatOrgTarget = orgTarget(item.id);
   const select = $('chat-group-select');
@@ -1132,15 +1123,6 @@ function openChatGroup(item) {
   $('chat-group').showModal();
   select.focus();
 }
-$('chat-title-cancel').onclick = () => $('chat-title').close();
-$('chat-title-form').onsubmit = event => {
-  event.preventDefault();
-  const title = $('chat-title-input').value.trim();
-  if (!title) { $('chat-title-error').textContent = 'Gib einen Titel ein oder entferne den eigenen Titel.'; $('chat-title-error').hidden = false; return; }
-  $('chat-title').close();
-  void setChatOrganization(chatOrgTarget, { title });
-};
-$('chat-title-remove').onclick = () => { $('chat-title').close(); void setChatOrganization(chatOrgTarget, { title: null }); };
 $('chat-group-cancel').onclick = () => $('chat-group').close();
 $('chat-group-form').onsubmit = event => {
   event.preventDefault();
@@ -1188,7 +1170,6 @@ function renderChats() {
         { label: 'Öffnen', disabled: unavailable || item.id === activeChat, action: () => select.click() },
         { label: org.pinned ? 'Loslösen' : 'Anheften', disabled: unavailable, action: () => void setChatOrganization(target, { pinned: !org.pinned }) },
         { label: 'Umbenennen…', disabled: unavailable, action: () => openChatRename(item) },
-        { label: 'Eigener Titel…', disabled: unavailable, action: () => openChatTitle(item) },
         { label: 'Gruppe…', disabled: unavailable, action: () => openChatGroup(item) },
         { label: 'In anderes Projekt kopieren…', disabled: unavailable || temporary || !Number.isFinite(item.updated),
           action: () => runChange(() => api['chat-copy'](target.projectId, item.id), true) },
@@ -1288,10 +1269,21 @@ function scheduleChatSearch(keepHits = false) {
 function openChatRename(item) {
   if (temporary) return;
   renameTarget = item.id;
-  $('chat-name').value = item.name || '';
+  const title = chatOrgFor(item.id).title;
+  const name = item.name || chatEntries.find(chat => chat.id === item.id)?.name || '';
+  $('chat-name').value = title || name;
+  $('chat-name-note').hidden = !title;
+  $('chat-name-note').textContent = title
+    ? `Dieser Titel gilt bisher nur in Pi Desktop. Speichern ersetzt auch den bisherigen Pi-Namen: ${name || 'automatischer Titel'}.` : '';
   $('chat-name-error').hidden = true;
   renameDialog.showModal();
   $('chat-name').select();
+}
+function refreshRenamedChat() {
+  // Earlier versions stored a separate display title. Reload it after a successful rename.
+  chatOrgProjectId = undefined;
+  void refreshChatOrganization();
+  void refreshChats();
 }
 chatSearch.oninput = () => { clearSearchJump(); scheduleChatSearch(); };
 $('chat-rename-cancel').onclick = () => renameDialog.close();
@@ -1307,7 +1299,7 @@ $('chat-rename-form').onsubmit = async event => {
   try {
     await api['chat-rename'](renameTarget, $('chat-name').value);
     renameDialog.close();
-    void refreshChats();
+    refreshRenamedChat();
   } catch (error) {
     $('chat-name-error').textContent = error.message;
     $('chat-name-error').hidden = false;
@@ -1361,7 +1353,7 @@ function setChatProject(state) {
     chatOrgProjectId = chatOrgTarget = undefined;
     chatOrg = { chats: {}, groups: [] };
     closeContextMenu();
-    for (const id of ['chat-title', 'chat-group']) if ($(id).open) $(id).close();
+    if ($('chat-group').open) $('chat-group').close();
   }
   chatProject = { cwd, general, temporary, projectId, legacyProjectPath };
 }
@@ -3743,7 +3735,7 @@ async function sendPrompt(queueMode) {
         chatSearch.focus();
         chatSearch.select();
       }
-      if (response.chatsChanged) void refreshChats();
+      if (response.chatsChanged) refreshRenamedChat();
     }
   } catch (error) {
     if (leftTemporaryScope()) return;

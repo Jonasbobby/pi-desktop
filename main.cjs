@@ -475,6 +475,18 @@ async function locateFavorite(location, record) {
   try { return await chatIndex.locateEntryInFile(managedPi(agentDir).packageDir, location.project, location.directory, record.chatId, record.entryId); }
   catch { return null; }
 }
+// Remove only the legacy display override, and only after Pi has accepted the new name.
+function clearLegacyChatTitle(chatId) {
+  if (isTemporary() || !chatId) return;
+  const file = chatOrganizationFile(), projectId = projectIdentity.projectId;
+  try {
+    if (getChatOrganization(file, projectId).chats[chatId]?.title) {
+      setChatOrganization(file, projectId, chatId, { title: null });
+    }
+  } catch {
+    throw new Error('Der Pi-Name wurde gespeichert, aber der bisherige lokale Titel konnte nicht entfernt werden.');
+  }
+}
 async function favoritesForChat(projectId, chatId) {
   if (isTemporary() || projectId === temporaryProject || typeof projectId !== 'string' || typeof chatId !== 'string') return [];
   const records = getMessageFavorites(messageFavoritesFile()).filter(favorite =>
@@ -699,9 +711,12 @@ async function runBuiltin(client, name, args) {
       }
       case 'new': return { state: await newChat(client) };
       case 'resume': return { chatList: true };
-      case 'name':
+      case 'name': {
         if (args) await request('set_session_name', { name: normalizedChatName(args) });
-        return { text: `Chatname: ${(await request('get_state')).sessionName || 'Nicht benannt'}`, chatsChanged: Boolean(args) };
+        const state = await request('get_state');
+        if (args) clearLegacyChatTitle(state.sessionId);
+        return { text: `Chatname: ${state.sessionName || 'Nicht benannt'}`, chatsChanged: Boolean(args) };
+      }
       case 'session': {
         const [stats, state] = await Promise.all([request('get_session_stats'), request('get_state')]);
         return { text: `${state.sessionName || 'Unbenannter Chat'} · ${stats.userMessages} Nutzernachrichten · ${stats.assistantMessages} Pi-Nachrichten · ${stats.tokens.total} Tokens` };
@@ -1065,6 +1080,7 @@ function handlers() {
   handle('chat-org-set', (projectId, chatId, patch) => {
     if (isTemporary() || changing || projectId !== projectIdentity?.projectId) throw new Error('Das Projekt ist nicht mehr verfügbar.');
     checkActiveProject();
+    if (patch && Object.hasOwn(patch, 'title')) throw new Error('Bitte verwende „Umbenennen…“.');
     return setChatOrganization(chatOrganizationFile(), projectId, chatId, patch);
   });
   handle('favorites-for-chat', favoritesForChat);
@@ -1345,6 +1361,7 @@ function handlers() {
       const state = await client?.request('get_state');
       if (state && state.sessionId === id) await client.request('set_session_name', { name });
       else await chatIndex.rename(managedPi(agentDir).packageDir, cwd, sessionDir(), id, name);
+      clearLegacyChatTitle(id);
       return name;
     } finally { changing = false; }
   });
