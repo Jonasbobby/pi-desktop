@@ -1,0 +1,187 @@
+/* Only Obsidian-Glas uses the compact navigation and header. */
+.obsidian-only { display: none; }
+.navigation-search, .navigation-footer { display: contents; }
+
+:is(:root, .theme-card)[data-design="obsidian"] {
+  --ui-font: 'Segoe UI', system-ui, sans-serif;
+  --base: light-dark(#f8f7f5, #17171d);
+  --panel: light-dark(#fffefa, #222229);
+  --sidebar: light-dark(#e9e7ef, #23232c);
+  --input: light-dark(#fff, #202027);
+  --button: light-dark(#f3f1f7, #292931);
+  --hover: light-dark(#eae7f1, #30303a);
+  --line: light-dark(#dedbe4, #33333e);
+  --text: light-dark(#282433, #eeedf4);
+  --muted: light-dark(#5e596b, #acabb9);
+  --code: light-dark(#efedf3, #131319);
+  --table-head: light-dark(#edeaf3, #272731);
+  --compose-line: light-dark(#d8d5df, #45434f);
+  --tint-source: light-dark(#ebe6f5, #302c41);
+  --tint-line-source: light-dark(#d6c9ed, #514566);
+  --tint-text-source: light-dark(#462b85, #d1c4ff);
+  --tint-strong-source: light-dark(#e4d8f6, #403655);
+  --control-radius: 7px;
+  --panel-radius: 12px;
+  --glass-base: linear-gradient(139deg, light-dark(#c8c0dc, #94929f), light-dark(#e4e1f1, #636475) 29%, light-dark(#d9d6e5, #373845) 65%, light-dark(#cdc8d7, #32323c));
+  --glass-tint: light-dark(#f6f5f799, #17171ec4);
+  --glass-edge: light-dark(#30234022, #ffffff20);
+  --active-chat-background: light-dark(#ffffffac, color-mix(in srgb, var(--accent) 13%, transparent));
+}
+/* The prototype's purple is already in sRGB; don't rotate it a second time. */
+:is(:root, .theme-card)[data-design="obsidian"][data-accent="purple"] { --hue: h; }
+.theme-card[data-design="obsidian"] .theme-preview-sidebar {
+  background: linear-gradient(var(--glass-tint), var(--glass-tint)), var(--glass-base);
+}
+.theme-card[data-design="obsidian"] .theme-preview-sidebar::before {
+  background: url('obsidian-logo.svg') center / contain no-repeat;
+  border-radius: 0;
+}
+
+:root[data-design="obsidian"] {
+  .obsidian-only { display: block; }
+  svg.obsidian-only, #appearance-toggle svg {
+    width: 18px; height: 18px; flex: none; fill: none; stroke: currentColor;
+    stroke-width: 1.65; stroke-linecap: round; stroke-linejoin: round; pointer-events: none;
+  }
+  :is(#temporary-open, #navigation-toggle, #context-open, #settings-open) svg:not(.obsidian-only),
+  #new > span, #open > span, .brand small, .project-subtitle { display: none; }
+  .logo {
+    background: url('obsidian-logo.svg') center / contain no-repeat;
+    border-radius: 0; font-size: 0; box-shadow: none;
+  }
+  .sidebar {
+    container-type: inline-size;
+    isolation: isolate;
+    padding: 0 16px 14px; gap: 0;
+    background: var(--glass-base) padding-box; border-color: var(--glass-edge);
+  }
+  .sidebar::before {
+    content: ''; position: absolute; inset: 0; z-index: -1; pointer-events: none;
+    background: linear-gradient(135deg, #ffffff06, transparent 35%), var(--glass-tint);
+    backdrop-filter: blur(24px) saturate(115%); box-shadow: inset 0 1px #ffffff0a;
+  }
+  .brand { height: 76px; flex: none; padding: 0 0 0 6px; font-size: 1.4rem; letter-spacing: -.7px; white-space: nowrap; }
+  .brand .logo { width: 35px; height: 35px; flex: none; }
+  .brand span { color: var(--muted); font-weight: 400; }
+  #navigation-toggle { margin-inline-start: auto; }
+  .nav-chat-actions { gap: 8px; }
+  #new {
+    display: flex; align-items: center; gap: 9px; min-height: 39px; padding: 5px 12px;
+    background: linear-gradient(color-mix(in srgb, var(--accent) 80%, white), var(--accent));
+    border: 0; border-radius: 8px; font-weight: 650; color: var(--on-accent);
+    box-shadow: inset 0 1px #ffffff50, 0 2px 3px #0002;
+  }
+  #new:not(:disabled):hover { background: var(--accent-hover); }
+  #temporary-open { width: 43px; border-radius: 8px; border-color: var(--glass-edge); }
+  #temporary-open:not([aria-current="true"]):not(:hover) { background: #ffffff0d; }
+  .navigation-search:not(:has([hidden])) { display: flex; position: relative; align-items: center; margin: 11px 0 15px; }
+  .navigation-search > svg { position: absolute; left: 11px; color: var(--muted); width: 16px; }
+  .navigation-search:has([hidden]) > svg { display: none; }
+  #chat-search {
+    min-height: 35px; padding: 5px 9px 5px 35px; font-size: max(12px, .87rem);
+    border: 1px solid var(--glass-edge); background: light-dark(#ffffff65, #12122038); border-radius: 7px;
+  }
+  #chat-search::placeholder { color: var(--muted); opacity: 1; }
+  #projects, #chat-search-results { margin-inline: -3px; padding: 2px 3px; min-height: 0; scrollbar-width: thin; }
+  #projects :focus-visible { outline-offset: -2px; }
+  #chat-search-results > #open { float: right; }
+  .project-tools { margin: 18px 4px 3px 10px; display: flex; align-items: center; justify-content: space-between; }
+  #projects-heading { margin: 0; font: 650 max(10.5px, .7rem)/1.4 var(--effective-ui-font); letter-spacing: 1.55px; }
+  #open { width: 27px; height: 26px; display: grid; place-items: center; padding: 0; }
+  .project-group { margin: 0; }
+  .project-row { flex-direction: row-reverse; gap: 0; }
+  .project-toggle { font-size: 0; display: flex; justify-content: center; align-items: center; }
+  .project-toggle::before {
+    content: ''; width: 5px; height: 5px; border: solid currentColor; border-width: 0 1px 1px 0;
+    transform: rotate(-45deg);
+  }
+  .project-toggle[aria-expanded="true"]::before { transform: rotate(45deg); }
+  .project-open-button {
+    display: flex; align-items: center; gap: 10px; padding-inline: 9px 0; min-height: 37px;
+    font-size: max(13px, .933rem); font-weight: 550; border-color: transparent;
+  }
+  .project-open-button[aria-current]:not(:hover) { background: transparent; }
+  .project-open-button .obsidian-only { color: var(--muted); width: 17px; }
+  .project-open-button[aria-current] svg { color: var(--accent); }
+  .project-chats { margin: 3px 0 8px 18px; padding: 0 0 0 9px; border-color: var(--glass-edge); }
+  .chat-row { position: relative; min-height: 35px; padding: 0 4px 0 0; margin: 0; gap: 0; border-radius: 6px; }
+  .chat-select { padding: 5px 0 5px 8px; }
+  .chat-select .chat-title { font-size: max(12px, .9rem); font-weight: 400; color: var(--muted); }
+  .chat-select .chat-preview, .folder-path { display: none; }
+  .chat-row:has([aria-current]) { border-color: color-mix(in srgb, var(--accent) 10%, transparent); }
+  .chat-select[aria-current] .chat-title { font-weight: 600; color: var(--tint-text); }
+  .chat-row:has([aria-current])::before {
+    content: ''; position: absolute; left: -11px; width: 3px; height: 22px; background: var(--accent); border-radius: 2px;
+  }
+  .chat-row-more { width: 24px; height: 25px; font-size: 15px; }
+  .navigation-footer {
+    display: block; margin-top: 8px; border: 1px solid var(--glass-edge); border-radius: 10px;
+    padding: 4px; background: color-mix(in srgb, var(--panel) 54%, transparent);
+  }
+  :is(#navigation-toggle, #settings-open, #context-open, #open, .top .icon-button) {
+    background: transparent; border-color: transparent; color: var(--muted);
+    &:not(:disabled):hover { background: var(--hover); color: var(--text); }
+  }
+  #context-open, #settings-open {
+    width: 100%; padding: 5px 9px; gap: 10px; min-height: 37px; font-size: max(12px, .87rem);
+    font-weight: 500; color: var(--text); white-space: nowrap;
+    svg { width: 17px; height: 17px; color: var(--muted); }
+  }
+  .top { min-height: 62px; padding-inline: 26px 20px; background: light-dark(#fbfaf8, #19191f); }
+  .project-head h1 { font-size: max(13px, .933rem); font-weight: 600; display: flex; gap: 12px; }
+  .project-label, .chat-label { overflow: hidden; text-overflow: ellipsis; }
+  .project-label { max-width: 45%; font-weight: 400; color: var(--muted); }
+  .title-divider { color: var(--muted); opacity: .7; }
+  .top-actions { gap: 11px; }
+  #navigation-toggle, .top .icon-button { width: 31px; height: 31px; display: grid; place-items: center; }
+  .git-branch {
+    display: flex; gap: 6px; align-items: center; color: var(--muted); font: 13px Consolas, monospace;
+    padding: 3px 8px; border-radius: 6px; background: light-dark(#33214f0c, #ffffff0b); border-color: var(--glass-edge);
+    &:hover { border-color: var(--accent); }
+    svg { color: light-dark(#476b32, #b7d59b); width: 16px; height: 16px; }
+  }
+  #git-branch-name { overflow: hidden; text-overflow: ellipsis; }
+  .git-branch:not([hidden]) + #appearance-toggle { position: relative; margin-left: 15px; }
+  .git-branch:not([hidden]) + #appearance-toggle::before { content: ''; position: absolute; left: -14px; height: 17px; border-left: 1px solid var(--line); }
+  &[data-appearance="dark"] .moon, &[data-appearance="light"] .sun { display: none; }
+  @container (width < 210px) {
+    .brand { font-size: 17px; gap: 6px; padding-left: 0; }
+    .brand .logo { width: 29px; }
+    #new { font-size: 13px; padding-inline: 7px; gap: 5px; }
+    #temporary-open { width: 35px; }
+  }
+  @container (width < 183px) {
+    .brand { font-size: 15px; }
+    .brand span, #new svg { display: none; }
+    .project-open-button { padding-inline-start: 2px; gap: 6px; }
+    .project-chats { margin-left: 10px; }
+    #context-open, #settings-open { padding-inline: 3px; gap: 5px; font-size: 12px; }
+  }
+  @media (width <= 820px) {
+    .top { min-height: 0; padding-inline: 14px; }
+    .top-actions { gap: 5px; }
+    .git-branch { max-width: 130px; }
+  }
+  @media (width <= 560px) {
+    .top, .project-head h1 { gap: 6px; }
+    .project-label, .title-divider { display: none; }
+    .git-branch { max-width: 88px; }
+  }
+  @media (height <= 620px) {
+    .sidebar { padding: 0 10px 8px; }
+    .brand { height: 47px; }
+    .navigation-search:not(:has([hidden])) { margin: 6px 0; }
+    .project-tools { margin-block: 4px 0; }
+    .navigation-footer { display: flex; gap: 3px; padding: 2px; margin-top: 4px; }
+    #context-open, #settings-open { flex: 1; min-height: 30px; padding-inline: 2px; gap: 4px; font-size: 12px; justify-content: center; }
+    @container (width < 238px) {
+      .navigation-footer { display: block; }
+      #context-open, #settings-open { padding-block: 2px; min-height: 27px; justify-content: flex-start; }
+    }
+  }
+  @media (forced-colors: active) {
+    .logo { font: bold 26px Georgia, serif; background: none; }
+    .chat-row:has([aria-current]) { border-color: Highlight; }
+    .sidebar::before { display: none; }
+  }
+}

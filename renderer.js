@@ -516,9 +516,34 @@ function promptCommand(text) {
   const name = /^\/([\w.:-]+)(?=\s|$)/.exec(text.trim())?.[1];
   return commands.find(command => command.name === name);
 }
+// Use the same controls and event handlers in both layouts, including after a theme change.
+const projectTools = mk('div', 'project-tools');
+function placeNavigationToggle() {
+  const inBrand = document.documentElement.dataset.design === 'obsidian' && !narrowWindow.matches && !navigation.hidden;
+  const target = document.querySelector(inBrand ? '.brand' : '.top');
+  if (navigationToggle.parentElement === target) return;
+  if (inBrand) target.append(navigationToggle);
+  else target.prepend(navigationToggle);
+}
+function arrangeNavigation(obsidian) {
+  const projects = $('projects'), open = $('open'), heading = $('projects-heading'), context = $('context-open');
+  if (obsidian) {
+    projectTools.append(heading, open);
+    // Allgemein is the first section and stays above the project heading.
+    projects.insertBefore(projectTools, projects.children[1] || null);
+    $('settings-open').before(context);
+  } else {
+    projects.before(open, context, heading);
+    projectTools.remove();
+  }
+  placeNavigationToggle();
+  displayPath();
+  syncSearchView();
+}
 function setNavigation(open, focus = false) {
   const hadFocus = navigation.contains(document.activeElement);
   navigation.hidden = !open;
+  placeNavigationToggle();
   navigationToggle.setAttribute('aria-expanded', String(open));
   navigationToggle.title = open ? 'Navigation ausblenden' : 'Navigation einblenden';
   navigationToggle.setAttribute('aria-label', navigationToggle.title);
@@ -532,6 +557,7 @@ navigationToggle.onclick = () => {
   const open = navigation.hidden;
   if (!narrowWindow.matches) wideNavigationOpen = open;
   setNavigation(open, narrowWindow.matches);
+  if (!narrowWindow.matches && document.documentElement.dataset.design === 'obsidian') navigationToggle.focus({ preventScroll: true });
 };
 const navigationResize = $('navigation-resize');
 const navigationWidthKey = 'pi-desktop-navigation-width';
@@ -910,7 +936,8 @@ function workspaceSection(key, title, subtitle, isActive) {
   open.title = key === 'general' ? 'Allgemein · Chats ohne Projektordner' : key;
   if (key !== 'general') enableProjectDrag(open, header, key);
   if (isActive) open.setAttribute('aria-current', 'true');
-  open.append(mk('span', 'project-name', title));
+  const icon = $('project-icons').content.querySelector(key === 'general' ? '.general' : '.folder');
+  open.append(icon.cloneNode(true), mk('span', 'project-name', title));
   if (subtitle) open.append(mk('span', 'project-subtitle', subtitle));
   open.onclick = () => {
     if (key === 'general') runChange(() => api.general(), true);
@@ -939,6 +966,7 @@ function listProjects() {
   const nav = $('projects');
   nav.replaceChildren(
     workspaceSection('general', 'Allgemein', 'Ohne Projektordner', activeKey === 'general' && ready),
+    ...(nav.contains(projectTools) ? [projectTools] : []),
     ...projects.map(project => workspaceSection(project, nameOf(project), '', activeKey === project && ready)),
   );
   sync();
@@ -1109,12 +1137,13 @@ function renderChats() {
     const row = mk('div', 'chat-row');
     const select = mk('button', 'chat-select');
     select.type = 'button';
-    select.title = [title, item.preview && item.preview !== title ? item.preview : ''].filter(Boolean).join('\n');
     if (item.id === activeChat) select.setAttribute('aria-current', 'true');
     select.onclick = () => { if (item.id !== activeChat) runChange(() => api['chat-open'](item.id), true); };
     select.append(mk('span', 'chat-title', org.pinned ? `★ ${title}` : title));
     const date = Number.isFinite(item.updated) ? new Date(item.updated).toLocaleDateString('de-DE') : 'Noch nicht gespeichert';
-    select.append(mk('span', 'chat-preview', (item.name || org.title) && item.preview ? `${date} · ${item.preview}` : date));
+    const preview = (item.name || org.title) && item.preview ? `${date} · ${item.preview}` : date;
+    select.append(mk('span', 'chat-preview', preview));
+    select.title = `${title}\n${preview}`;
     const more = mk('button', 'chat-row-more', '⋯');
     more.type = 'button';
     more.title = 'Chataktionen';
@@ -1183,6 +1212,11 @@ function syncSearchView() {
   const searching = !temporary && Boolean(chatSearch.value.trim());
   $('projects').hidden = $('projects-heading').hidden = searching;
   $('chat-search-results').hidden = !searching;
+  if (projectTools.isConnected) {
+    const open = $('open');
+    if (searching && open.parentElement === projectTools) $('chat-search-heading').before(open);
+    else if (!searching && open.parentElement !== projectTools) projectTools.append(open);
+  }
   $('chats-status').hidden = searching || temporary || !$('chats-status').textContent;
 }
 function scheduleChatSearch(keepHits = false) {
@@ -1360,13 +1394,19 @@ function clearSubmittedDraft(scope, text, images) {
 }
 function displayPath() {
   const projectLabel = temporary ? 'Temporär' : general ? 'Allgemein' : cwd ? nameOf(cwd) : 'Arbeitsbereich';
-  const activeTitle = !temporary && activeChat && (chatOrgFor(activeChat).title || activeChatName);
+  const obsidian = document.documentElement.dataset.design === 'obsidian';
+  const activeTitle = !temporary && activeChat && (chatOrgFor(activeChat).title || activeChatName ||
+    (obsidian && chatEntries.find(item => item.id === activeChat)?.name));
   $('temporary-notice').hidden = !temporary;
   const newLabel = temporary ? 'Neuer Chat (temporär)' : 'Neuer Chat';
   $('new').title = newLabel;
   $('new').setAttribute('aria-label', newLabel);
-  $('title').textContent = activeTitle ? `${projectLabel} / ${activeTitle}` : projectLabel;
-  $('title').title = $('title').textContent;
+  const title = $('title');
+  if (activeTitle && obsidian) {
+    title.replaceChildren(mk('span', 'project-label', projectLabel), mk('span', 'title-divider', ' / '), mk('span', 'chat-label', activeTitle));
+  } else title.textContent = activeTitle ? `${projectLabel} / ${activeTitle}` : projectLabel;
+  title.title = obsidian && cwd && !general ? `${title.textContent}\n${cwd}` : title.textContent;
+  $('path').classList.toggle('folder-path', Boolean(cwd && !general));
   $('path').textContent = general ? 'Ohne Projektordner · keine Datei- oder Shell-Werkzeuge' : cwd || 'Kein Projekt geöffnet';
   $('path').title = general ? '' : cwd || '';
   $('empty-title').textContent = ready && !activeChat ? 'Kein Chat geöffnet' : 'Woran arbeiten wir?';
@@ -1388,13 +1428,14 @@ $('git-branch').onclick = () => openProjectGitChanges($('git-branch'));
 let branchRequest = 0;
 async function refreshGitBranch() {
   const request = ++branchRequest, project = cwd, isGeneral = general, chip = $('git-branch');
-  if (!project || isGeneral) { chip.hidden = true; chip.textContent = ''; return; }
+  const name = $('git-branch-name');
+  if (!project || isGeneral) { chip.hidden = true; name.textContent = ''; return; }
   chip.hidden = true;
   try {
     const branch = await api['git-branch']();
     if (request !== branchRequest || project !== cwd || general !== isGeneral) return;
-    if (branch) { chip.textContent = branch; chip.title = `Git-Änderungen anzeigen · Branch: ${branch}`; chip.setAttribute('aria-label', chip.title); chip.hidden = false; }
-    else chip.textContent = '';
+    if (branch) { name.textContent = branch; chip.title = `Git-Änderungen anzeigen · Branch: ${branch}`; chip.setAttribute('aria-label', chip.title); chip.hidden = false; }
+    else name.textContent = '';
   } catch { /* No branch chip outside a repository or without Git. */ }
 }
 const chatFindBar = $('chat-find-bar'), chatFindInput = $('chat-find-input'), chatFindCount = $('chat-find-count');
@@ -3485,6 +3526,9 @@ function applyAppearance(value) {
   appearance = ['dark', 'light', 'system'].includes(value) ? value : 'dark';
   document.documentElement.dataset.appearance = appearance === 'system' ? (systemDark.matches ? 'dark' : 'light') : appearance;
   appearanceOptions.querySelector(`[value="${appearance}"]`).checked = true;
+  const next = document.documentElement.dataset.appearance === 'dark' ? 'Hell' : 'Dunkel';
+  $('appearance-toggle').title = `Zu „${next}“ wechseln`;
+  $('appearance-toggle').setAttribute('aria-label', $('appearance-toggle').title);
   updateWindowIcon();
 }
 try { applyAppearance(localStorage.getItem('pi-desktop-appearance')); } catch { applyAppearance('dark'); }
@@ -3492,6 +3536,10 @@ systemDark.addEventListener('change', () => { if (appearance === 'system') apply
 appearanceOptions.onchange = event => {
   applyAppearance(event.target.value);
   try { localStorage.setItem('pi-desktop-appearance', appearance); } catch { /* Appearance still applies in this window. */ }
+};
+$('appearance-toggle').onclick = () => {
+  const next = document.documentElement.dataset.appearance === 'dark' ? 'light' : 'dark';
+  appearanceOptions.querySelector(`[value="${next}"]`).click();
 };
 const fontFamilySelect = $('font-family'), fontSizeInput = $('font-size');
 let selectedFontFamily = 'design', selectedFontSize = 15;
@@ -3521,6 +3569,7 @@ const designThemes = new Map([
   ['standard', 'Standard'], ['rund', 'Rund'], ['terminal', 'Terminal'], ['blueprint', 'Blueprint'],
   ['handheld', 'Taschenkonsole'], ['editorial', 'Redaktion'], ['orbital', 'Raumstation'],
   ['nordlicht', 'Nordlicht'], ['espresso', 'Espresso'], ['paper', 'Papier & Tinte'], ['arcade', 'Arcade'], ['graphite', 'Graphit'],
+  ['obsidian', 'Obsidian-Glas'],
 ]);
 const accentThemes = new Map([
   ['design', 'Designfarbe'], ['purple', 'Lila'], ['blue', 'Blau'], ['teal', 'Türkis'], ['green', 'Grün'], ['gold', 'Gold'],
@@ -3536,12 +3585,15 @@ function syncThemePreviews() {
 }
 function applyThemeSelection(design, accent) {
   const selection = normalizeThemeSelection(design, accent);
+  const obsidian = selection.design === 'obsidian';
+  const layoutChanged = obsidian !== (selectedDesign === 'obsidian');
   selectedDesign = selection.design;
   selectedAccent = selection.accent;
   designInputs.get(selectedDesign).checked = true;
   accentInputs.get(selectedAccent).checked = true;
   document.documentElement.dataset.design = selectedDesign;
   document.documentElement.dataset.accent = selectedAccent;
+  if (layoutChanged) arrangeNavigation(obsidian);
   $('theme-current').textContent = selectedAccent === 'design'
     ? designThemes.get(selectedDesign)
     : `${designThemes.get(selectedDesign)} · ${accentThemes.get(selectedAccent)}`;

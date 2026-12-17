@@ -67,6 +67,8 @@ files:
   - index.html
   - style.css
   - special-themes.css
+  - obsidian.css
+  - obsidian-logo.svg
   - accent-themes.css
   - pi.ico
   - app-icon.cjs

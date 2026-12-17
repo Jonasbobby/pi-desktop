@@ -51,6 +51,7 @@ if (!process.versions.electron) {
       assert.equal(await run(`return get('Allgemein').draggable;`), false);
       await run(`get('beta').click();`);
       await check('beta', ['alpha', 'beta']);
+      await run(`document.querySelector('[name="desktop-design"][value="obsidian"]').click();`);
       await run(`$('open').click();`);
       await check('gamma', ['alpha', 'beta', 'gamma']);
       await run(`get('Allgemein').click();`);
@@ -78,6 +79,7 @@ if (!process.versions.electron) {
       await check('beta', ['gamma', 'alpha', 'beta']);
     } else {
       await check('beta', ['gamma', 'alpha', 'beta']);
+      assert.equal(await run(`return document.documentElement.dataset.design;`), 'obsidian');
       await run(`get('alpha').click();`);
       await check('alpha', ['gamma', 'alpha', 'beta']);
     }

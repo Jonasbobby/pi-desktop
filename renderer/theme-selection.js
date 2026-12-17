@@ -1,6 +1,6 @@
 const themeDesignValues = [
   'standard', 'rund', 'terminal', 'blueprint', 'handheld', 'editorial', 'orbital',
-  'nordlicht', 'espresso', 'paper', 'arcade', 'graphite',
+  'nordlicht', 'espresso', 'paper', 'arcade', 'graphite', 'obsidian',
 ];
 const themeAccentValues = ['design', 'purple', 'blue', 'teal', 'green', 'gold', 'orange', 'red', 'pink', 'white'];
 const legacyThemeDesigns = {

@@ -284,7 +284,7 @@ app.whenReady().then(async () => {
   `), true, 'long draft scrolls internally');
   webContents.setZoomFactor(1.25);
   await waitForViewport(520, 400);
-  for (const design of ['standard', 'terminal', 'handheld', 'rund', 'orbital', 'editorial']) {
+  for (const design of ['standard', 'terminal', 'handheld', 'rund', 'orbital', 'editorial', 'obsidian']) {
     await inPage(`document.querySelector('input[name="desktop-design"][value="${design}"]').click(); $('send').click();`);
     const metrics = await layout();
     assert.ok(metrics.chat >= 120 && metrics.model >= 60 && metrics.controls && metrics.stop && metrics.queueChoice,

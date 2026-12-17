@@ -565,6 +565,7 @@ test('migrates legacy themes into independent design and accent selections', () 
   assert.deepEqual(normalizeThemeSelection(null, null, 'nordlicht'), { design: 'nordlicht', accent: 'design' });
   assert.deepEqual(normalizeThemeSelection(null, null, 'blue'), { design: 'standard', accent: 'blue' });
   assert.deepEqual(normalizeThemeSelection('rund', 'orange', 'terminal'), { design: 'rund', accent: 'orange' });
+  assert.deepEqual(normalizeThemeSelection('obsidian', 'green', 'studio'), { design: 'obsidian', accent: 'green' });
   assert.deepEqual(normalizeThemeSelection('invalid', 'pink', 'terminal'), { design: 'standard', accent: 'pink' });
   assert.deepEqual(normalizeThemeSelection(null, null, 'unknown'), { design: 'standard', accent: 'purple' });
 });

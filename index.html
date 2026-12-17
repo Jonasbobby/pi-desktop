@@ -8,6 +8,7 @@
   <link rel="stylesheet" href="node_modules/@fontsource-variable/manrope/index.css">
   <link rel="stylesheet" href="style.css">
   <link rel="stylesheet" href="special-themes.css">
+  <link rel="stylesheet" href="obsidian.css">
   <link rel="stylesheet" href="accent-themes.css">
   <script defer src="node_modules/marked/lib/marked.umd.js"></script>
   <script defer src="node_modules/dompurify/dist/purify.min.js"></script>
@@ -37,16 +38,24 @@
 <body>
   <span id="icon-palette" hidden></span>
   <aside id="navigation" class="sidebar" aria-label="Projekte und Chats" tabindex="-1" hidden>
-    <div class="brand"><div class="logo" aria-hidden="true">π</div><div>Pi Desktop <small>CODE-ASSISTENT</small></div></div>
+    <div class="brand"><div class="logo" aria-hidden="true">π</div><div>Pi <span>Desktop</span> <small>CODE-ASSISTENT</small></div></div>
     <div class="nav-chat-actions">
-      <button id="new" class="project-open nav-primary" type="button" aria-label="Neuer Chat" title="Neuer Chat" disabled>＋ Neuer Chat</button>
+      <button id="new" class="project-open nav-primary" type="button" aria-label="Neuer Chat" title="Neuer Chat" disabled><span aria-hidden="true">＋ </span><svg class="obsidian-only" aria-hidden="true" viewBox="0 0 24 24"><path d="M5 12h14M12 5v14"/></svg>Neuer Chat</button>
       <button id="temporary-open" class="secondary icon-button" type="button" aria-label="Temporären Chat öffnen" title="Temporären Chat öffnen (ohne lokalen Verlauf)" disabled>
+        <svg class="obsidian-only" aria-hidden="true" viewBox="0 0 24 24"><path d="M5 20V10a7 7 0 0 1 14 0v10l-3.5-3-3.5 3-3.5-3zM10 10v1m4-1v1"/></svg>
         <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 11h18M6 11l1.5-6a1.5 1.5 0 0 1 2-1L12 5l2.5-1a1.5 1.5 0 0 1 2 1l1.5 6M10.5 16.5h3"/><circle cx="7.5" cy="16.5" r="3"/><circle cx="16.5" cy="16.5" r="3"/></svg>
       </button>
     </div>
-    <input id="chat-search" type="search" aria-label="Gespeicherte Chats in allen gelisteten Projekten und Allgemein durchsuchen" placeholder="Alle Chats durchsuchen …" autocomplete="off" maxlength="120">
-    <button id="open" class="secondary nav-action" type="button">＋ Projekt öffnen</button>
+    <div class="navigation-search">
+      <svg class="obsidian-only" aria-hidden="true" viewBox="0 0 24 24"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg>
+      <input id="chat-search" type="search" aria-label="Gespeicherte Chats in allen gelisteten Projekten und Allgemein durchsuchen" placeholder="Alle Chats durchsuchen …" autocomplete="off" maxlength="120">
+    </div>
+    <button id="open" class="secondary nav-action" type="button" title="Projekt öffnen" aria-label="Projekt öffnen">
+      <span>＋ Projekt öffnen</span>
+      <svg class="obsidian-only" aria-hidden="true" viewBox="0 0 24 24"><path d="M13 19H4a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1h6l2 2h8a1 1 0 0 1 1 1v4M18 14v7m-3.5-3.5h7"/></svg>
+    </button>
     <button id="context-open" class="instructions-button" type="button" aria-haspopup="dialog" title="Projektanweisungen (AGENTS.md)" disabled>
+      <svg class="obsidian-only" aria-hidden="true" viewBox="0 0 24 24"><path d="M12 6Q8 3 3 5v14q5-2 9 1 4-3 9-1V5q-5-2-9 1v14"/></svg>
       <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><path d="M14 3v6h6M8 13h8m-8 4h5"/></svg>
       Anweisungen
     </button>
@@ -58,12 +67,19 @@
       <div id="chat-search-list"></div>
     </section>
     <p id="chats-status" class="chats-status" role="status">Öffne zuerst ein Projekt.</p>
+    <div class="navigation-footer">
     <button id="settings-open" class="secondary" type="button" aria-haspopup="dialog">
+      <svg class="obsidian-only" aria-hidden="true" viewBox="0 0 24 24"><path d="M4 7h3m4 0h9M4 17h9m4 0h3"/><circle cx="9" cy="7" r="2"/><circle cx="15" cy="17" r="2"/></svg>
       <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.9-.3 1.7 1.7 0 0 0-1 1.6v.2a2 2 0 1 1-4 0v-.2A1.7 1.7 0 0 0 9 19.4a1.7 1.7 0 0 0-1.9.3l-.1.1A2 2 0 1 1 4.2 17l.1-.1A1.7 1.7 0 0 0 4.6 15a1.7 1.7 0 0 0-1.6-1h-.2a2 2 0 1 1 0-4H3A1.7 1.7 0 0 0 4.6 9a1.7 1.7 0 0 0-.3-1.9l-.1-.1A2 2 0 1 1 7 4.2l.1.1A1.7 1.7 0 0 0 9 4.6a1.7 1.7 0 0 0 1-1.6v-.2a2 2 0 1 1 4 0V3A1.7 1.7 0 0 0 15 4.6a1.7 1.7 0 0 0 1.9-.3l.1-.1A2 2 0 1 1 19.8 7l-.1.1A1.7 1.7 0 0 0 19.4 9a1.7 1.7 0 0 0 1.6 1h.2a2 2 0 1 1 0 4H21a1.7 1.7 0 0 0-1.6 1Z"/></svg>
       Einstellungen
     </button>
+    </div>
     <div id="navigation-resize" class="navigation-resize" role="separator" tabindex="0" aria-label="Navigationsbreite ändern" aria-orientation="vertical" aria-valuemin="178" aria-valuemax="360" aria-valuenow="248" title="Breite ziehen"></div>
   </aside>
+  <template id="project-icons">
+    <svg class="obsidian-only folder" aria-hidden="true" viewBox="0 0 24 24"><path d="M3 6a1 1 0 0 1 1-1h6l2 2h8a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1ZM3 10h18"/></svg>
+    <svg class="obsidian-only general" aria-hidden="true" viewBox="0 0 24 24"><path d="M5 4h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H9l-5 4v-4a2 2 0 0 1-1-2V6a2 2 0 0 1 2-2Z"/></svg>
+  </template>
   <div id="context-menu" class="context-menu" role="menu" aria-label="Kontextmenü" hidden></div>
   <div id="answer-feedback" class="visually-hidden" role="status"></div>
   <div id="answer-toolbar" class="answer-toolbar" hidden>
@@ -89,6 +105,7 @@
   <main>
     <header class="top">
       <button id="navigation-toggle" class="secondary icon-button" type="button" aria-controls="navigation" aria-expanded="false" aria-label="Navigation einblenden" title="Navigation einblenden">
+        <svg class="obsidian-only" aria-hidden="true" viewBox="0 0 24 24"><path d="M4 4h16v16H4z M10 4v16"/></svg>
         <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 6h16M4 12h16M4 18h16"/></svg>
       </button>
       <div class="project-head">
@@ -96,7 +113,11 @@
         <div id="path" class="path">Kein Projekt geöffnet</div>
       </div>
       <div class="top-actions">
-        <button id="git-branch" class="git-branch" type="button" aria-controls="workspace" hidden></button>
+        <button id="git-branch" class="git-branch" type="button" aria-controls="workspace" hidden><svg class="obsidian-only" aria-hidden="true" viewBox="0 0 24 24"><path d="M6 8v8m2 1c1-5 10 0 10-9"/><circle cx="6" cy="5.5" r="2.5"/><circle cx="6" cy="18.5" r="2.5"/><circle cx="18" cy="5.5" r="2.5"/></svg><span id="git-branch-name"></span></button>
+        <button id="appearance-toggle" class="obsidian-only icon-button" type="button" title="Helligkeit wechseln">
+          <svg class="sun" aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1 1m12 12 1 1M5 19l1-1M18 6l1-1"/></svg>
+          <svg class="moon" aria-hidden="true" viewBox="0 0 24 24"><path d="M20 15A9 9 0 0 1 9 3a9 9 0 1 0 11 12z"/></svg>
+        </button>
         <button id="chat-find-toggle" class="secondary icon-button" type="button" aria-expanded="false" aria-controls="chat-find-bar" aria-label="Im aktuellen Chat suchen" title="Im aktuellen Chat suchen">
           <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
         </button>

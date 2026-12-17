@@ -76,9 +76,9 @@ app.whenReady().then(async () => {
     }
     return { designs, accents, minimums, failures };
   })()`);
-  assert.equal(result.designs.length, 12);
+  assert.deepEqual(result.designs, require('../renderer/theme-selection.js').themeDesignValues);
   assert.equal(result.accents.length, 10);
   assert.deepEqual(result.failures, [], JSON.stringify(result.failures.slice(0, 8)));
-  console.log(`Theme combinations passed: 12 designs × 10 accents × 2 appearances; minimum text contrast ${result.minimums.text.toFixed(2)}:1`);
+  console.log(`Theme combinations passed: ${result.designs.length} designs × 10 accents × 2 appearances; minimum text contrast ${result.minimums.text.toFixed(2)}:1`);
   app.exit(0);
 }).catch(error => { console.error(error); app.exit(1); }).finally(() => clearTimeout(deadline));
