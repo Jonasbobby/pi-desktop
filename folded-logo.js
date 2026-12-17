@@ -9,13 +9,13 @@ const foldedLogo = (() => {
   const palettes = {
     purple: ['#8053db', '#502b98', '#b6a1ff'],
     blue:   ['#347dd2', '#1d498d', '#88c4ff'],
-    teal:   ['#189b9c', '#0b656b', '#64dcd6'],
+    teal:   ['#4d7b7d', '#344e54', '#70b6b4'],
     green:  ['#409853', '#235e37', '#8dda9c'],
     gold:   ['#ce941c', '#87590a', '#f7d475'],
-    orange: ['#e27a32', '#9c4220', '#ffb57d'],
-    red:    ['#dc5156', '#942a3d', '#ff9896'],
-    pink:   ['#d552a3', '#8e306b', '#fca2d8'],
-    white:  ['#9797a2', '#5a5a66', '#e4e4eb'],
+    orange: ['#a97b68', '#684e48', '#ffb793'],
+    red:    ['#a94d49', '#683336', '#ff6e62'],
+    pink:   ['#a97790', '#684c5f', '#ffb1d1'],
+    white:  ['#999eab', '#5f636f', '#e6eefc'],
   };
   function image(accent) {
     const shapes = layers.map((polygons, index) => {

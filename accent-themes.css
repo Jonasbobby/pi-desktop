@@ -10,14 +10,21 @@
 :root[data-font-size="17"] { --ui-size: 17px; }
 :root[data-font-size="18"] { --ui-size: 18px; }
 
-/* Reset chroma on each preview so a white selection does not desaturate other colors. */
-:root, .theme-card { --chroma: 1; }
-[data-accent="purple"] { --hue: h; }
-[data-accent="blue"] { --hue: 250; }
-[data-accent="teal"] { --hue: 188; }
-[data-accent="green"] { --hue: 150; }
-[data-accent="gold"] { --hue: 91; }
-[data-accent="orange"] { --hue: 51; }
-[data-accent="red"] { --hue: 24; }
-[data-accent="pink"] { --hue: 340; }
-[data-accent="white"] { --chroma: 0; }
+/* Each preview resolves its own pair, independent of the selected family. */
+[data-accent="purple"] { --accent: light-dark(#5c399b, #b6a1ff); --detail: light-dark(#476b32, #b7d59b); --hue: h; }
+[data-accent="blue"]   { --accent: light-dark(#0052a2, #6cb8ff); --detail: light-dark(#944716, #ffbe91); --hue: 250; }
+[data-accent="teal"]   { --accent: light-dark(#245e61, #70b6b4); --detail: light-dark(#4d46ac, #a7afff); }
+[data-accent="green"]  { --accent: light-dark(#00671b, #6eca84); --detail: light-dark(#913b62, #efaec9); --hue: 150; }
+[data-accent="gold"]   { --accent: light-dark(#724b00, #d2ae3e); --detail: light-dark(#653abb, #b497ff); --hue: 91; }
+[data-accent="orange"] { --accent: light-dark(#974a26, #ffb793); --detail: light-dark(#4453ad, #9dafff); }
+[data-accent="red"]    { --accent: light-dark(#b2271d, #ff6e62); --detail: light-dark(#785711, #f3d489); }
+[data-accent="pink"]   { --accent: light-dark(#9d386b, #ffb1d1); --detail: light-dark(#5644b6, #b0a5ff); }
+[data-accent="white"]  { --accent: light-dark(#39475b, #e6eefc); --detail: light-dark(#066390, #71caff); }
+
+/* Retain the original surface tints for the four unchanged primary colors. */
+:is([data-accent="purple"], [data-accent="blue"], [data-accent="green"], [data-accent="gold"]) {
+  --tint: oklch(from var(--tint-source) l c var(--hue));
+  --tint-line: oklch(from var(--tint-line-source) l c var(--hue));
+  --tint-text: oklch(from var(--tint-text-source) l c var(--hue));
+  --tint-strong: oklch(from var(--tint-strong-source) l c var(--hue));
+}

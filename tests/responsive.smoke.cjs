@@ -296,12 +296,12 @@ app.whenReady().then(async () => {
     const click = (name, value) => document.querySelector('input[name="' + name + '"][value="' + value + '"]').click();
     click('desktop-accent', 'orange');
     const orange = [getComputedStyle(root).getPropertyValue('--panel-radius').trim(),
-      getComputedStyle(root).getPropertyValue('--hue').trim()];
+      $('pair-main').textContent, $('pair-secondary').textContent];
     click('desktop-accent', 'blue');
     return [...orange, getComputedStyle(root).getPropertyValue('--panel-radius').trim(),
-      getComputedStyle(root).getPropertyValue('--hue').trim(), root.dataset.design, root.dataset.accent,
+      $('pair-main').textContent, $('pair-secondary').textContent, root.dataset.design, root.dataset.accent,
       localStorage.getItem('pi-desktop-design'), localStorage.getItem('pi-desktop-accent'), $('theme-current').textContent];
-  `), ['12px', '51', '12px', '250', 'obsidian', 'blue', null, 'blue', 'Blau'],
+  `), ['12px', 'Pfirsich', 'Vergissmeinnicht', '12px', 'Himmelblau', 'Aprikose', 'obsidian', 'blue', null, 'blue', 'Blau'],
   'accent changes keep the selected design geometry');
   assert.deepEqual(await inPage(`
     $('font-family').value = 'serif'; $('font-family').dispatchEvent(new Event('change'));

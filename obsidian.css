@@ -19,6 +19,7 @@
   --tint-strong-source: light-dark(#e4d8f6, #403655);
   --control-radius: 7px;
   --panel-radius: 12px;
+  --primary-fill: linear-gradient(color-mix(in srgb, var(--accent) 80%, light-dark(black, white)), var(--accent));
   --glass-base: linear-gradient(139deg, light-dark(#c8c0dc, #94929f), light-dark(#e4e1f1, #636475) 29%, light-dark(#d9d6e5, #373845) 65%, light-dark(#cdc8d7, #32323c));
   --glass-tint: light-dark(#f6f5f799, #17171ec4);
   --glass-edge: light-dark(#30234022, #ffffff20);
@@ -59,7 +60,7 @@
   .nav-chat-actions { gap: 8px; }
   #new {
     display: flex; align-items: center; gap: 9px; min-height: 39px; padding: 5px 12px;
-    background: linear-gradient(color-mix(in srgb, var(--accent) 80%, white), var(--accent));
+    background: var(--primary-fill);
     border: 0; border-radius: 8px; font-weight: 650; color: var(--on-accent);
     box-shadow: inset 0 1px #ffffff50, 0 2px 3px #0002;
   }
@@ -130,7 +131,7 @@
     display: flex; gap: 6px; align-items: center; color: var(--muted); font: 13px Consolas, monospace;
     padding: 3px 8px; border-radius: 6px; background: light-dark(#33214f0c, #ffffff0b); border-color: var(--glass-edge);
     &:hover { border-color: var(--accent); }
-    svg { color: light-dark(#476b32, #b7d59b); width: 16px; height: 16px; }
+    svg { color: var(--detail); width: 16px; height: 16px; }
   }
   #git-branch-name { overflow: hidden; text-overflow: ellipsis; }
   /* Size the transcript and composer to the actual chat column, even beside a workspace. */
@@ -183,8 +184,8 @@
   .code-block pre > code { padding-inline: 14px; }
   .code-line-numbers { padding-inline: 14px; }
   .code-copy-icon::after { background: var(--code); }
-  .code-block :is(.hljs-number, .hljs-literal, .hljs-constant) { color: var(--accent); }
-  .code-block :is(.hljs-built_in, .hljs-title.function_) { color: light-dark(#476b32, #b7d59b); }
+  .code-block :is(.hljs-keyword, .hljs-number, .hljs-literal, .hljs-constant) { color: var(--accent); }
+  .code-block :is(.hljs-built_in, .hljs-title.function_) { color: var(--detail); }
   .artifact-chart, .artifact-preview {
     background: var(--panel); border-color: var(--line); border-radius: 12px;
     box-shadow: inset 0 1px #ffffff0d, 0 3px 6px #0001;
@@ -225,7 +226,7 @@
   #stop, #stop[hidden] + #send { margin-inline-start: auto; }
   #send {
     display: grid; place-items: center; flex: none; width: 34px; height: 34px; padding: 0; border-radius: 9px;
-    background: linear-gradient(color-mix(in srgb, var(--accent) 80%, white), var(--accent));
+    background: var(--primary-fill);
     box-shadow: inset 0 1px #ffffff50, 0 2px 3px #0002;
     &:not(:disabled):hover { background: var(--accent-hover); }
     &:disabled { opacity: .65; }
@@ -236,13 +237,13 @@
     content: ''; display: inline-block; vertical-align: middle; margin: 0 9px 2px 0;
     width: 7px; height: 7px; border-radius: 50%; background: var(--muted);
   }
-  #status[title="Bereit"]::before { background: light-dark(#476b32, #b7d59b); }
+  #status[title="Bereit"]::before { background: var(--detail); }
   .footer-tools { gap: 5px; }
   .quota-used { display: flex; flex: 0 1 auto; justify-content: flex-end; color: var(--muted); column-gap: 12px; }
   .quota-used span:not([data-unavailable])::before {
     content: ''; display: inline-block; width: 44px; height: 5px; vertical-align: middle;
     margin: 0 8px 2px 0; border-radius: 5px;
-    background: linear-gradient(to right, light-dark(#476b32, #b7d59b) var(--quota-used), var(--line) var(--quota-used));
+    background: linear-gradient(to right, var(--detail) var(--quota-used), var(--line) var(--quota-used));
   }
   #usage-open { background: transparent; border-color: transparent; padding: 3px; }
   #usage-open::before { content: '/' / ''; opacity: .7; margin-right: 9px; }

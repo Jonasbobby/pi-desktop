@@ -112,6 +112,12 @@ app.whenReady().then(async () => {
     return [root.dataset.appearance, document.querySelector('[name="appearance"]:checked').value,
       localStorage.getItem('pi-desktop-appearance'), visible($('appearance-options'))];
   `), ['light', 'light', 'light', true]);
+  assert.deepEqual(await run(`
+    const content = document.querySelector('.settings-content');
+    const cards = [...$('accent-options').children];
+    return [cards.length, new Set(cards.map(card => rect(card).top)).size,
+      content.scrollHeight - content.clientHeight, cards.every(card => card.scrollWidth === card.clientWidth)];
+  `), [9, 3, 0, true], 'all nine code previews fit in three rows at normal size');
   await run(`localStorage.setItem('pi-desktop-design', 'terminal');`);
   await load();
   assert.equal(await run(`return localStorage.getItem('pi-desktop-design');`), null);
@@ -158,7 +164,7 @@ app.whenReady().then(async () => {
   assert.deepEqual(await run(`
     choose('white');
     $('navigation-toggle').click();
-    return [logo().includes('e4e4eb'), visible($('send').querySelector('svg')),
+    return [logo().includes('e6eefc'), visible($('send').querySelector('svg')),
       $('draft').value, visible($('open')), $('projects').contains($('open')),
       $('context-open').parentElement.className, !$('appearance-toggle'),
       $('navigation-toggle').parentElement.className, root.dataset.fontFamily, root.dataset.fontSize];

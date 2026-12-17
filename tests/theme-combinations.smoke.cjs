@@ -24,6 +24,7 @@ app.whenReady().then(async () => {
     const logos = new Set();
     const parse = value => {
       const numbers = value.match(/-?[0-9.]+/g).map(Number);
+      if (value.startsWith('color(srgb ')) return numbers.slice(0, 3).map(v => v * 255);
       if (!value.startsWith('oklch')) return numbers.slice(0, 3);
       let [l, c, h] = numbers;
       if (l > 1) l /= 100;
@@ -54,7 +55,25 @@ app.whenReady().then(async () => {
       el.remove();
       return out;
     };
-    const failures = [], minimums = { text: 99, muted: 99, tintText: 99, onAccent: 99, accentPanel: 99 };
+    const expected = {
+      purple: ['b6a1ff b7d59b', '5c399b 476b32'], blue: ['6cb8ff ffbe91', '0052a2 944716'],
+      teal: ['70b6b4 a7afff', '245e61 4d46ac'], green: ['6eca84 efaec9', '00671b 913b62'],
+      gold: ['d2ae3e b497ff', '724b00 653abb'], orange: ['ffb793 9dafff', '974a26 4453ad'],
+      red: ['ff6e62 f3d489', 'b2271d 785711'], pink: ['ffb1d1 b0a5ff', '9d386b 5644b6'],
+      white: ['e6eefc 71caff', '39475b 066390'],
+    };
+    const hex = color => parse(color).map(v => v.toString(16).padStart(2, '0')).join('');
+    const style = (selector, pseudo) => getComputedStyle(document.querySelector(selector), pseudo);
+    const code = document.createElement('div');
+    code.className = 'code-block';
+    code.innerHTML = '<span class="hljs-number">4</span><span class="hljs-title function_">cos</span>';
+    document.body.append(code);
+    const quota = document.createElement('span');
+    quota.style.setProperty('--quota-used', '38%');
+    document.getElementById('quota-used').append(quota);
+    document.getElementById('status').title = 'Bereit';
+    const failures = [], minimums = { text: 99, muted: 99, tintText: 99, onAccent: 99, accentPanel: 99,
+      mainCode: 99, detailCode: 99, detailPanel: 99 };
     for (const appearance of ['light', 'dark']) {
       document.querySelector('input[name="appearance"][value="' + appearance + '"]').click();
       for (const input of accents) {
@@ -65,7 +84,23 @@ app.whenReady().then(async () => {
         if (root.dataset.appearance !== appearance || root.dataset.accent !== accent || testWindowAccent() !== accent
           || !logo.includes('data:image/svg+xml') || preview.backgroundImage !== logo) failures.push({ appearance, accent, logo });
         logos.add(logo);
+        const [main, detail] = probe('var(--accent)', 'var(--detail)');
+        const mode = appearance === 'dark' ? 0 : 1;
+        if (hex(main) + ' ' + hex(detail) !== expected[accent][mode] || code.firstChild === null
+          || getComputedStyle(code.firstChild).color !== main || getComputedStyle(code.lastChild).color !== detail
+          || style('#git-branch svg').color !== detail || style('#status', '::before').backgroundColor !== detail
+          || !getComputedStyle(quota, '::before').backgroundImage.includes(detail)) failures.push({ appearance, accent, main, detail });
+        for (const option of accents) {
+          const card = option.parentElement;
+          const bubble = getComputedStyle(card.querySelector('.theme-preview-chat'), '::before').backgroundColor;
+          const dot = getComputedStyle(card.querySelector('.theme-preview-status')).backgroundColor;
+          if (hex(bubble) + ' ' + hex(dot) !== expected[option.value][mode]
+            || card.querySelectorAll('.theme-preview-code span').length !== 3) failures.push({ appearance, accent, card: option.value });
+        }
         const pairs = {
+          mainCode: probe('var(--accent)', 'var(--code)'),
+          detailCode: probe('var(--detail)', 'var(--code)'),
+          detailPanel: probe('var(--detail)', 'var(--panel)'),
           text: probe('var(--text)', 'var(--base)'),
           muted: probe('var(--muted)', 'var(--base)'),
           tintText: probe('var(--tint-text)', 'var(--tint)'),
@@ -88,6 +123,7 @@ app.whenReady().then(async () => {
   assert.deepEqual(result.accents, ['purple', 'blue', 'teal', 'green', 'gold', 'orange', 'red', 'pink', 'white']);
   assert.equal(result.logos, 9);
   assert.deepEqual(result.failures, [], JSON.stringify(result.failures.slice(0, 8)));
-  console.log(`Obsidian: ${result.logos} logos × 2 appearances; minimum text contrast ${result.minimums.text.toFixed(2)}:1`);
+  const { mainCode, detailCode, detailPanel } = result.minimums;
+  console.log(`Obsidian: ${result.logos} pairs × 2 appearances; minimum code and detail contrast ${Math.min(mainCode, detailCode, detailPanel).toFixed(2)}:1`);
   app.exit(0);
 }).catch(error => { console.error(error); app.exit(1); }).finally(() => clearTimeout(deadline));

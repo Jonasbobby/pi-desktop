@@ -3520,11 +3520,18 @@ try {
 saveFontSettings();
 const accentNames = { purple: 'Lila', blue: 'Blau', teal: 'Türkis', green: 'Grün', gold: 'Gold',
   orange: 'Orange', red: 'Rot', pink: 'Rosa', white: 'Weiß' };
+const pairNames = {
+  purple: ['Lavendel', 'Pistazie'], blue: ['Himmelblau', 'Aprikose'], teal: ['Petrol', 'Immergrün'],
+  green: ['Blattgrün', 'Rosé'], gold: ['Gold', 'Amethyst'], orange: ['Pfirsich', 'Vergissmeinnicht'],
+  red: ['Scharlach', 'Vanille'], pink: ['Kirschblüte', 'Blauregen'], white: ['Porzellan', 'Polarblau'],
+};
 function applyAccent(value) {
   const root = document.documentElement;
   root.dataset.accent = value;
   root.style.setProperty('--pi-logo', foldedLogo.image(value));
   $('theme-current').textContent = accentNames[value];
+  $('pair-main').textContent = pairNames[value][0];
+  $('pair-secondary').textContent = pairNames[value][1];
   api['window-icon'](value).catch(() => { /* The static app icon is still available. */ });
   try {
     localStorage.setItem('pi-desktop-accent', value);
@@ -3547,10 +3554,19 @@ for (const value of themeAccentValues) {
   radio.onchange = () => { if (radio.checked) applyAccent(value); };
   const preview = mk('span', 'theme-preview');
   preview.setAttribute('aria-hidden', 'true');
+  const sidebar = mk('span', 'theme-preview-sidebar');
+  sidebar.append(mk('span', 'theme-preview-lines'), mk('span', 'theme-preview-status'));
   const previewChat = mk('span', 'theme-preview-chat');
-  previewChat.append(mk('span', 'theme-preview-code'));
-  preview.append(mk('span', 'theme-preview-sidebar'), previewChat);
-  label.append(radio, preview, mk('span', 'theme-name', accentNames[value]));
+  const code = mk('span', 'theme-preview-code');
+  code.append(mk('span'), mk('span'), mk('span'));
+  previewChat.append(mk('span', 'theme-preview-answer'), code);
+  preview.append(sidebar, previewChat);
+  const [main, secondary] = pairNames[value];
+  label.title = `${accentNames[value]}: ${main} + ${secondary}`;
+  radio.setAttribute('aria-label', label.title);
+  const name = mk('span', 'theme-name', main);
+  name.append(mk('span', 'theme-secondary', secondary));
+  label.append(radio, preview, name);
   $('accent-options').append(label);
 }
 applyAccent(initialAccent);

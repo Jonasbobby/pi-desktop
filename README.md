@@ -63,7 +63,7 @@ Die durchsuchbare Auswahl in der Eingabefläche zeigt das aktive Modell und die 
 
 Mit **+**, **Strg+V** oder per **Drag-and-drop in den Chat** kannst du bis zu vier Bilder (PNG, JPEG oder WebP mit je höchstens 5 MB) anhängen. Die Vorschau zeigt, was beim Senden an ein bildfähiges Modell übertragen und im Chat gespeichert wird. Fehler zu Anhängen stehen direkt an der Eingabe, auch wenn du weiter oben im Chat liest.
 
-**Obsidian-Glas** ist die Oberfläche von Pi Desktop. Unter **Einstellungen → Darstellung** wählst du eine von neun Akzentfarben. Das gefaltete π in der Seitenleiste, im leeren Chat, an den Antworten und im Fenstersymbol übernimmt die Farbe sofort. Die Symbole auf dem Desktop und im Startmenü bleiben lila. Gespeicherte Akzentfarben bleiben erhalten. Für die frühere Option „Designfarbe“ verwendet Pi Desktop Lila.
+**Obsidian-Glas** ist die Oberfläche von Pi Desktop. Unter **Einstellungen → Darstellung → Farbpaar** zeigen neun Miniaturen die Haupt- und Sekundärfarbe im Chat mit Codeblock. Die Hauptfarbe bestimmt unter anderem die Schaltflächen und das gefaltete π in der App und im Fenstersymbol. Die Sekundärfarbe hebt Funktionen im Code, das Git-Symbol, den Bereit-Punkt und die Nutzungsbalken hervor. Beide Farbtöne passen sich an Hell und Dunkel an. Die Symbole auf dem Desktop und im Startmenü bleiben lila. Eine bereits gewählte Farbfamilie bleibt ausgewählt. Für die frühere Option „Designfarbe“ verwendet Pi Desktop Lila.
 
 Unter **Einstellungen → Darstellung → Helligkeit** wechselst du zwischen Hell und Dunkel. Mit **Systemstandard** folgt die App der Windows-Einstellung. Schriftart und Schriftgröße (13 bis 18 px) kannst du unabhängig davon ändern. Code bleibt in Monospace. Die Einstellungen bleiben beim Neustart erhalten.
 
