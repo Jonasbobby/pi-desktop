@@ -15,7 +15,7 @@ const { usageHeaders, codexUsageEvent } = require('./usage-headers.cjs');
 const { windowIconPixels } = require('./app-icon.cjs');
 const { markdownEnter, markdownTokens } = require('./markdown-editor.js');
 const { messageAnchor } = require('./renderer/chat-position.js');
-const { normalizeFontSettings, normalizeThemeSelection } = require('./renderer/theme-selection.js');
+const { normalizeFontSettings, normalizeAccent } = require('./renderer/theme-selection.js');
 
 test('continues indentation and Markdown lists, but not inside fenced code', () => {
   const enter = value => {
@@ -188,13 +188,16 @@ test('uses the child’s supported thinking levels for simple and complex tasks'
   assert.equal(subagentThinkingLevel([], 'medium', 'complex'), undefined);
 });
 
-test('creates transparent window logo pixels from bounded RGB colors', () => {
-  const pixels = windowIconPixels([200, 80, 90], [20, 10, 30], 64);
+test('creates transparent window logo pixels from accent name', () => {
+  const pixels = windowIconPixels('purple', 64);
+  assert.ok(pixels instanceof Buffer && pixels.length === 64 * 64 * 4);
   assert.deepEqual([...pixels.subarray(0, 4)], [0, 0, 0, 0]);
   const pixel = (x, y) => [...pixels.subarray((y * 64 + x) * 4, (y * 64 + x) * 4 + 4)];
-  assert.deepEqual(pixel(32, 10), [90, 80, 200, 255]);
-  assert.deepEqual(pixel(32, 22), [30, 10, 20, 255]);
-  assert.equal(windowIconPixels([256, 0, 0], [0, 0, 0], 64), null);
+  assert.deepEqual(pixel(32, 10), [255, 161, 182, 255]);
+  assert.deepEqual(pixel(20, 35), [219, 83, 128, 255]);
+  assert.deepEqual(pixel(23, 24), [152, 43, 80, 255]);
+  assert.notDeepEqual(windowIconPixels('green', 64), pixels);
+  assert.equal(windowIconPixels('unknown', 64), null);
 });
 
 test('reads Codex account windows from stream events without forwarding unrelated data', () => {
@@ -559,15 +562,16 @@ test('derives distinct message anchors across duplicates without storing the mes
   assert.ok(keys.every(key => !key.includes('Fixture')));
 });
 
-test('migrates legacy themes into independent design and accent selections', () => {
-  assert.deepEqual(normalizeThemeSelection(null, null, 'studio'), { design: 'rund', accent: 'design' });
-  assert.deepEqual(normalizeThemeSelection(null, null, 'terminal'), { design: 'terminal', accent: 'design' });
-  assert.deepEqual(normalizeThemeSelection(null, null, 'nordlicht'), { design: 'nordlicht', accent: 'design' });
-  assert.deepEqual(normalizeThemeSelection(null, null, 'blue'), { design: 'standard', accent: 'blue' });
-  assert.deepEqual(normalizeThemeSelection('rund', 'orange', 'terminal'), { design: 'rund', accent: 'orange' });
-  assert.deepEqual(normalizeThemeSelection('obsidian', 'green', 'studio'), { design: 'obsidian', accent: 'green' });
-  assert.deepEqual(normalizeThemeSelection('invalid', 'pink', 'terminal'), { design: 'standard', accent: 'pink' });
-  assert.deepEqual(normalizeThemeSelection(null, null, 'unknown'), { design: 'standard', accent: 'purple' });
+test('migrates legacy accents from old theme values', () => {
+  assert.equal(normalizeAccent('design', 'blue'), 'purple');
+  assert.equal(normalizeAccent(null, 'studio'), 'purple');
+  assert.equal(normalizeAccent(null, 'terminal'), 'purple');
+  assert.equal(normalizeAccent(null, 'nordlicht'), 'purple');
+  assert.equal(normalizeAccent(null, 'blue'), 'blue');
+  assert.equal(normalizeAccent('orange', 'terminal'), 'orange');
+  assert.equal(normalizeAccent('green', 'studio'), 'green');
+  assert.equal(normalizeAccent('pink', 'terminal'), 'pink');
+  assert.equal(normalizeAccent(null, 'unknown'), 'purple');
 });
 
 test('normalizes font family and clamps font size to the offered range', () => {

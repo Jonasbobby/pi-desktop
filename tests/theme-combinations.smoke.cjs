@@ -1,4 +1,4 @@
-// Run with npm run test:themes. Every design/accent/appearance combination is measured.
+// Run with npm run test:themes. Exercise each color through the real settings controls.
 const assert = require('node:assert/strict');
 const { mkdtempSync, rmSync } = require('node:fs');
 const { tmpdir } = require('node:os');
@@ -19,8 +19,9 @@ app.whenReady().then(async () => {
   } });
   await window.loadFile(join(__dirname, '..', 'index.html'));
   const result = await window.webContents.executeJavaScript(`(() => {
-    const designs = [...document.querySelectorAll('input[name="desktop-design"]')].map(input => input.value);
-    const accents = [...document.querySelectorAll('input[name="desktop-accent"]')].map(input => input.value);
+    const root = document.documentElement;
+    const accents = [...document.querySelectorAll('input[name="desktop-accent"]')];
+    const logos = new Set();
     const parse = value => {
       const numbers = value.match(/-?[0-9.]+/g).map(Number);
       if (!value.startsWith('oklch')) return numbers.slice(0, 3);
@@ -55,10 +56,15 @@ app.whenReady().then(async () => {
     };
     const failures = [], minimums = { text: 99, muted: 99, tintText: 99, onAccent: 99, accentPanel: 99 };
     for (const appearance of ['light', 'dark']) {
-      document.documentElement.dataset.appearance = appearance;
-      for (const design of designs) for (const accent of accents) {
-        document.documentElement.dataset.design = design;
-        document.documentElement.dataset.accent = accent;
+      document.querySelector('input[name="appearance"][value="' + appearance + '"]').click();
+      for (const input of accents) {
+        input.click();
+        const accent = input.value;
+        const logo = getComputedStyle(document.querySelector('.brand .logo')).backgroundImage;
+        const preview = getComputedStyle(input.parentElement.querySelector('.theme-preview-sidebar'), '::before');
+        if (root.dataset.appearance !== appearance || root.dataset.accent !== accent || testWindowAccent() !== accent
+          || !logo.includes('data:image/svg+xml') || preview.backgroundImage !== logo) failures.push({ appearance, accent, logo });
+        logos.add(logo);
         const pairs = {
           text: probe('var(--text)', 'var(--base)'),
           muted: probe('var(--muted)', 'var(--base)'),
@@ -70,15 +76,18 @@ app.whenReady().then(async () => {
           const value = contrast(fg, bg);
           minimums[name] = Math.min(minimums[name], value);
           const threshold = name === 'accentPanel' ? 3 : 4.5;
-          if (value < threshold) failures.push({ appearance, design, accent, name, value: Math.round(value * 100) / 100 });
+          if (value < threshold) failures.push({ appearance, accent, name, value: Math.round(value * 100) / 100 });
         }
       }
     }
-    return { designs, accents, minimums, failures };
+    return { design: root.dataset.design, designOptions: document.querySelectorAll('input[name="desktop-design"]').length,
+      accents: accents.map(input => input.value), logos: logos.size, minimums, failures };
   })()`);
-  assert.deepEqual(result.designs, require('../renderer/theme-selection.js').themeDesignValues);
-  assert.equal(result.accents.length, 10);
+  assert.equal(result.design, 'obsidian');
+  assert.equal(result.designOptions, 0);
+  assert.deepEqual(result.accents, ['purple', 'blue', 'teal', 'green', 'gold', 'orange', 'red', 'pink', 'white']);
+  assert.equal(result.logos, 9);
   assert.deepEqual(result.failures, [], JSON.stringify(result.failures.slice(0, 8)));
-  console.log(`Theme combinations passed: ${result.designs.length} designs × 10 accents × 2 appearances; minimum text contrast ${result.minimums.text.toFixed(2)}:1`);
+  console.log(`Obsidian: ${result.logos} logos × 2 appearances; minimum text contrast ${result.minimums.text.toFixed(2)}:1`);
   app.exit(0);
 }).catch(error => { console.error(error); app.exit(1); }).finally(() => clearTimeout(deadline));

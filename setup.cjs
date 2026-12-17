@@ -1,7 +1,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
-const { logoInk, logoAlpha } = require('./app-icon.cjs');
+const { windowIconPixels } = require('./app-icon.cjs');
 
 function iconBitmap(size) {
   const stride = Math.ceil(size / 32) * 4;
@@ -12,21 +12,17 @@ function iconBitmap(size) {
   dib.writeInt32LE(size * 2, 8);
   dib.writeUInt16LE(1, 12);
   dib.writeUInt16LE(32, 14);
+  const pixels = windowIconPixels('purple', size, false);
   for (let row = 0; row < size; row++) {
+    const dest = size - 1 - row;
+    pixels.copy(dib, 40 + dest * size * 4, row * size * 4, (row + 1) * size * 4);
     for (let col = 0; col < size; col++) {
-      const x = col * 64 / size, y = row * 64 / size;
-      const offset = 40 + ((size - 1 - row) * size + col) * 4;
-      const ink = logoInk(x, y);
-      dib[offset] = ink ? 55 : 255;
-      dib[offset + 1] = ink ? 15 : 197 - y * .65;
-      dib[offset + 2] = ink ? 29 : 217 - y * .53;
-      dib[offset + 3] = logoAlpha(x, y, size);
-      if (!dib[offset + 3]) dib[pixelEnd + (size - 1 - row) * stride + (col >> 3)] |= 128 >> (col % 8);
+      if (!pixels[(row * size + col) * 4 + 3]) dib[pixelEnd + dest * stride + (col >> 3)] |= 128 >> (col % 8);
     }
   }
   return dib;
 }
-const sizes = [64, 256];
+const sizes = [16, 20, 24, 32, 40, 48, 64, 128, 256];
 const bitmaps = sizes.map(iconBitmap);
 const header = Buffer.alloc(6 + sizes.length * 16);
 header.writeUInt16LE(1, 2);

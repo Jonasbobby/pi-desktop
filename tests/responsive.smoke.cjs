@@ -263,7 +263,7 @@ app.whenReady().then(async () => {
   assert.ok(navigationOpen.chatList >= 100, 'navigation has room for multiple chats');
   assert.deepEqual(await inPage(`
     const next = $('new').getBoundingClientRect(), icon = $('temporary-open').getBoundingClientRect();
-    return [icon.width === 34, next.right < icon.left, next.top === icon.top, next.height === icon.height,
+    return [icon.width === 43, next.right < icon.left, next.top === icon.top, next.height === icon.height,
       $('temporary-open').disabled, !$('projects').contains($('temporary-open'))];
   `), [true, true, true, true, true, true], 'temporary chat stays alongside New Chat in narrow navigation');
   assert.deepEqual(await inPage(`
@@ -285,23 +285,23 @@ app.whenReady().then(async () => {
   `), true, 'long draft scrolls internally');
   webContents.setZoomFactor(1.25);
   await waitForViewport(520, 400);
-  for (const design of ['standard', 'terminal', 'handheld', 'rund', 'orbital', 'editorial', 'obsidian']) {
-    await inPage(`document.querySelector('input[name="desktop-design"][value="${design}"]').click(); $('send').click();`);
+  for (const accent of ['purple', 'white', 'green']) {
+    await inPage(`document.querySelector('input[name="desktop-accent"][value="${accent}"]').click(); $('send').click();`);
     const metrics = await layout();
     assert.ok(metrics.chat >= 120 && metrics.model >= 60 && metrics.controls && metrics.stop && metrics.queueChoice,
-      `${design} at 125% zoom: ${JSON.stringify(metrics)}`);
+      `${accent} at 125% zoom: ${JSON.stringify(metrics)}`);
   }
   assert.deepEqual(await inPage(`
     const root = document.documentElement;
     const click = (name, value) => document.querySelector('input[name="' + name + '"][value="' + value + '"]').click();
-    click('desktop-design', 'terminal'); click('desktop-accent', 'orange');
-    const terminal = [getComputedStyle(root).getPropertyValue('--panel-radius').trim(),
+    click('desktop-accent', 'orange');
+    const orange = [getComputedStyle(root).getPropertyValue('--panel-radius').trim(),
       getComputedStyle(root).getPropertyValue('--hue').trim()];
-    click('desktop-design', 'rund'); click('desktop-accent', 'blue');
-    return [...terminal, getComputedStyle(root).getPropertyValue('--panel-radius').trim(),
+    click('desktop-accent', 'blue');
+    return [...orange, getComputedStyle(root).getPropertyValue('--panel-radius').trim(),
       getComputedStyle(root).getPropertyValue('--hue').trim(), root.dataset.design, root.dataset.accent,
       localStorage.getItem('pi-desktop-design'), localStorage.getItem('pi-desktop-accent'), $('theme-current').textContent];
-  `), ['0px', '51', '25px', '250', 'rund', 'blue', 'rund', 'blue', 'Rund · Blau'],
+  `), ['12px', '51', '12px', '250', 'obsidian', 'blue', null, 'blue', 'Blau'],
   'accent changes keep the selected design geometry');
   assert.deepEqual(await inPage(`
     $('font-family').value = 'serif'; $('font-family').dispatchEvent(new Event('change'));
@@ -713,7 +713,7 @@ app.whenReady().then(async () => {
       lastThemeState = await run(`(() => [document.documentElement.dataset.design, document.documentElement.dataset.accent,
         document.getElementById('status')?.textContent, localStorage.getItem('pi-desktop-design'), localStorage.getItem('pi-desktop-accent'),
         document.documentElement.dataset.fontFamily, document.documentElement.dataset.fontSize])()`);
-      if (lastThemeState[0] === 'rund' && lastThemeState[1] === 'blue' && lastThemeState[2] === 'Bereit'
+      if (lastThemeState[0] === 'obsidian' && lastThemeState[1] === 'blue' && lastThemeState[2] === 'Bereit'
         && lastThemeState[5] === 'serif' && lastThemeState[6] === '18') break;
     } catch { /* The renderer is still loading. */ }
     await new Promise(resolve => setTimeout(resolve, 25));

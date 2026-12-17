@@ -1,8 +1,5 @@
-/* Only Obsidian-Glas uses this layout. */
-.obsidian-only { display: none; }
-.navigation-search, .navigation-footer { display: contents; }
-
-:is(:root, .theme-card)[data-design="obsidian"] {
+/* Obsidian-Glas shares its palette with the nine accent previews. */
+:root, .theme-card {
   --ui-font: 'Segoe UI', system-ui, sans-serif;
   --base: light-dark(#f8f7f5, #17171d);
   --panel: light-dark(#fffefa, #222229);
@@ -30,14 +27,11 @@
     left bottom / min(100%, 240px) min(32%, 210px) no-repeat;
   --active-chat-background: light-dark(#ffffffac, color-mix(in srgb, var(--accent) 13%, transparent));
 }
-/* The prototype's purple is already in sRGB; don't rotate it a second time. */
-:is(:root, .theme-card)[data-design="obsidian"][data-accent="purple"] { --hue: h; }
-.theme-card[data-design="obsidian"] .theme-preview-sidebar {
+.theme-card .theme-preview-sidebar {
   background: var(--glass-light), linear-gradient(var(--glass-tint), var(--glass-tint)), var(--glass-base);
 }
-.theme-card[data-design="obsidian"] .theme-preview-sidebar::before {
-  background: url('obsidian-logo.svg') center / contain no-repeat;
-  border-radius: 0;
+.theme-card .theme-preview-sidebar::before {
+  background: var(--pi-logo) center / contain no-repeat;
 }
 
 :root[data-design="obsidian"] {
@@ -46,12 +40,7 @@
     width: 18px; height: 18px; flex: none; fill: none; stroke: currentColor;
     stroke-width: 1.65; stroke-linecap: round; stroke-linejoin: round; pointer-events: none;
   }
-  :is(#temporary-open, #navigation-toggle, #context-open, #settings-open) svg:not(.obsidian-only),
-  #new > span, #open > span, .brand small, .project-subtitle { display: none; }
-  .logo {
-    background: url('obsidian-logo.svg') center / contain no-repeat;
-    border-radius: 0; font-size: 0; box-shadow: none;
-  }
+  .logo { background: var(--pi-logo) center / contain no-repeat; font-size: 0; }
   .sidebar {
     container-type: inline-size;
     isolation: isolate;
@@ -173,7 +162,7 @@
   }
   .answer-head::before {
     content: ''; width: 23px; height: 23px; flex: none;
-    background: url('obsidian-logo.svg') center / contain no-repeat;
+    background: var(--pi-logo) center / contain no-repeat;
   }
   .answer-name { text-transform: lowercase; }
   .answer-name::first-letter { text-transform: uppercase; }
@@ -243,7 +232,6 @@
     box-shadow: inset 0 1px #ffffff50, 0 2px 3px #0002;
     &:not(:disabled):hover { background: var(--accent-hover); }
     &:disabled { opacity: .65; }
-    span { display: none; }
     svg { stroke-width: 2; }
   }
   .footer-row { margin: 0; padding: 0 5px; min-height: 36px; font-size: 12px; }

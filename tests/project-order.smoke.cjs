@@ -51,7 +51,7 @@ if (!process.versions.electron) {
       assert.equal(await run(`return get('Allgemein').draggable;`), false);
       await run(`get('beta').click();`);
       await check('beta', ['alpha', 'beta']);
-      await run(`document.querySelector('[name="desktop-design"][value="obsidian"]').click();`);
+      assert.equal(await run(`return $('projects').contains($('open')) && !$('open').disabled;`), true);
       await run(`$('open').click();`);
       await check('gamma', ['alpha', 'beta', 'gamma']);
       await run(`get('Allgemein').click();`);

@@ -30,7 +30,7 @@ contextBridge.exposeInMainWorld('pi', {
     return { ...state, models: [model, availableModels[2]] };
   },
   chats: async () => ({ chats, activeId: fixtureSessionId }),
-  'window-icon': async () => {},
+  'window-icon': async accent => { windowAccent = accent; },
   link: async href => { mediaRequests.push(['link', href]); },
   'chat-image': async href => { mediaRequests.push(['image', href]); return pixel; },
   'copy-code': async source => { copiedCode.push(source); },
@@ -139,6 +139,8 @@ contextBridge.exposeInMainWorld('testPrompts', () => prompts.slice());
 contextBridge.exposeInMainWorld('testReplies', () => replies.slice());
 contextBridge.exposeInMainWorld('testCopiedCode', () => copiedCode.slice());
 contextBridge.exposeInMainWorld('testCopiedAnswers', () => copiedAnswers.slice());
+let windowAccent;
+contextBridge.exposeInMainWorld('testWindowAccent', () => windowAccent);
 contextBridge.exposeInMainWorld('testPromptCalls', () => promptCalls.slice());
 contextBridge.exposeInMainWorld('testSubagentPolicies', () => savedSubagentPolicies.slice());
 contextBridge.exposeInMainWorld('testSavedModelUses', () => savedModelUses.slice());

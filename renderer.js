@@ -355,7 +355,7 @@ function refreshAnswerToolbar() {
   if (answerDetails.matches(':popover-open')) return;
   const focus = document.activeElement;
   const focusedAnswer = focus?.closest('.answer-head')?.parentElement;
-  const latest = !temporary && document.documentElement.dataset.design === 'obsidian' ? chat.lastElementChild : null;
+  const latest = temporary ? null : chat.lastElementChild;
   const candidate = focusedAnswer && (focus.matches(':focus-visible') || !hoveredAnswer) ? focusedAnswer : hoveredAnswer || latest;
   const record = candidate?.isConnected && answerData.get(candidate);
   const next = record ? candidate : undefined;
@@ -535,29 +535,13 @@ function promptCommand(text) {
   const name = /^\/([\w.:-]+)(?=\s|$)/.exec(text.trim())?.[1];
   return commands.find(command => command.name === name);
 }
-// Use the same controls and event handlers in both layouts, including after a theme change.
-const projectTools = mk('div', 'project-tools');
+const projectTools = $('project-tools');
 function placeNavigationToggle() {
-  const inBrand = document.documentElement.dataset.design === 'obsidian' && !narrowWindow.matches && !navigation.hidden;
+  const inBrand = !narrowWindow.matches && !navigation.hidden;
   const target = document.querySelector(inBrand ? '.brand' : '.top');
   if (navigationToggle.parentElement === target) return;
   if (inBrand) target.append(navigationToggle);
   else target.prepend(navigationToggle);
-}
-function arrangeNavigation(obsidian) {
-  const projects = $('projects'), open = $('open'), heading = $('projects-heading'), context = $('context-open');
-  if (obsidian) {
-    projectTools.append(heading, open);
-    // Allgemein is the first section and stays above the project heading.
-    projects.insertBefore(projectTools, projects.children[1] || null);
-    $('settings-open').before(context);
-  } else {
-    projects.before(open, context, heading);
-    projectTools.remove();
-  }
-  placeNavigationToggle();
-  displayPath();
-  syncSearchView();
 }
 function setNavigation(open, focus = false) {
   const hadFocus = navigation.contains(document.activeElement);
@@ -576,7 +560,7 @@ navigationToggle.onclick = () => {
   const open = navigation.hidden;
   if (!narrowWindow.matches) wideNavigationOpen = open;
   setNavigation(open, narrowWindow.matches);
-  if (!narrowWindow.matches && document.documentElement.dataset.design === 'obsidian') navigationToggle.focus({ preventScroll: true });
+  if (!narrowWindow.matches) navigationToggle.focus({ preventScroll: true });
 };
 const navigationResize = $('navigation-resize');
 const navigationWidthKey = 'pi-desktop-navigation-width';
@@ -735,7 +719,7 @@ document.addEventListener('keydown', event => {
   }
 });
 function syncSendLabel() {
-  const label = busy && selectedDesign === 'obsidian' ? 'Warteschlange öffnen' : 'Senden';
+  const label = busy ? 'Warteschlange öffnen' : 'Senden';
   if (sendButton.title === label) return;
   sendButton.title = label;
   sendButton.setAttribute('aria-label', label);
@@ -832,11 +816,7 @@ function renderModels() {
   renderQuota();
 }
 function renderThinking() {
-  const compact = document.documentElement.dataset.design === 'obsidian';
-  const row = level => {
-    const label = thinkingLabels[level] || level;
-    return { id: level, label, selectedLabel: compact ? label : `Denken: ${label}` };
-  };
+  const row = level => ({ id: level, label: thinkingLabels[level] || level });
   const levels = activeThinking?.levels || [], current = activeThinking?.level;
   $('thinking').toggleAttribute('data-level', Boolean(currentModel && current));
   thinkingPicker.set([...levels].reverse().map(row), current, currentModel && current ? row(current) : { label: 'Denkaufwand' });
@@ -948,7 +928,7 @@ function enableProjectDrag(open, header, key) {
     void moveProject(source, key, after(event));
   };
 }
-function workspaceSection(key, title, subtitle, isActive) {
+function workspaceSection(key, title, isActive) {
   const expanded = expandedProjects.has(key);
   const section = mk('section', 'project-group');
   const header = mk('div', 'project-row');
@@ -966,7 +946,6 @@ function workspaceSection(key, title, subtitle, isActive) {
   if (isActive) open.setAttribute('aria-current', 'true');
   const icon = $('project-icons').content.querySelector(key === 'general' ? '.general' : '.folder');
   open.append(icon.cloneNode(true), mk('span', 'project-name', title));
-  if (subtitle) open.append(mk('span', 'project-subtitle', subtitle));
   open.onclick = () => {
     if (key === 'general') runChange(() => api.general(), true);
     else if (!isActive) runChange(() => api.recent(key), true);
@@ -993,9 +972,9 @@ function listProjects() {
   }
   const nav = $('projects');
   nav.replaceChildren(
-    workspaceSection('general', 'Allgemein', 'Ohne Projektordner', activeKey === 'general' && ready),
-    ...(nav.contains(projectTools) ? [projectTools] : []),
-    ...projects.map(project => workspaceSection(project, nameOf(project), '', activeKey === project && ready)),
+    workspaceSection('general', 'Allgemein', activeKey === 'general' && ready),
+    projectTools,
+    ...projects.map(project => workspaceSection(project, nameOf(project), activeKey === project && ready)),
   );
   sync();
 }
@@ -1414,18 +1393,17 @@ function clearSubmittedDraft(scope, text, images) {
 }
 function displayPath() {
   const projectLabel = temporary ? 'Temporär' : general ? 'Allgemein' : cwd ? nameOf(cwd) : 'Arbeitsbereich';
-  const obsidian = document.documentElement.dataset.design === 'obsidian';
   const activeTitle = !temporary && activeChat && (chatOrgFor(activeChat).title || activeChatName ||
-    (obsidian && chatEntries.find(item => item.id === activeChat)?.name));
+    chatEntries.find(item => item.id === activeChat)?.name);
   $('temporary-notice').hidden = !temporary;
   const newLabel = temporary ? 'Neuer Chat (temporär)' : 'Neuer Chat';
   $('new').title = newLabel;
   $('new').setAttribute('aria-label', newLabel);
   const title = $('title');
-  if (activeTitle && obsidian) {
+  if (activeTitle) {
     title.replaceChildren(mk('span', 'project-label', projectLabel), mk('span', 'title-divider', ' / '), mk('span', 'chat-label', activeTitle));
-  } else title.textContent = activeTitle ? `${projectLabel} / ${activeTitle}` : projectLabel;
-  title.title = obsidian && cwd && !general ? `${title.textContent}\n${cwd}` : title.textContent;
+  } else title.textContent = projectLabel;
+  title.title = cwd && !general ? `${title.textContent}\n${cwd}` : title.textContent;
   $('path').classList.toggle('folder-path', Boolean(cwd && !general));
   $('path').textContent = general ? 'Ohne Projektordner · keine Datei- oder Shell-Werkzeuge' : cwd || 'Kein Projekt geöffnet';
   $('path').title = general ? '' : cwd || '';
@@ -3525,24 +3503,6 @@ dropArea.addEventListener('drop', event => {
 window.addEventListener('dragover', event => { if (fileDrag(event)) event.preventDefault(); });
 window.addEventListener('drop', event => { if (fileDrag(event)) { event.preventDefault(); endImageDrag(); } });
 window.addEventListener('dragend', endImageDrag);
-const iconCanvas = mk('canvas');
-iconCanvas.width = iconCanvas.height = 1;
-const iconContext = iconCanvas.getContext('2d', { willReadFrequently: true });
-let iconFrame;
-function updateWindowIcon() {
-  if (!iconContext || iconFrame !== undefined) return;
-  iconFrame = requestAnimationFrame(() => {
-    iconFrame = undefined;
-    const palette = getComputedStyle($('icon-palette'));
-    const rgb = color => {
-      iconContext.clearRect(0, 0, 1, 1);
-      iconContext.fillStyle = color;
-      iconContext.fillRect(0, 0, 1, 1);
-      return Array.from(iconContext.getImageData(0, 0, 1, 1).data.slice(0, 3));
-    };
-    api['window-icon'](rgb(palette.backgroundColor), rgb(palette.color)).catch(() => { /* The static app icon is still available. */ });
-  });
-}
 const appearanceOptions = $('appearance-options');
 const systemDark = matchMedia('(prefers-color-scheme: dark)');
 let appearance = 'dark';
@@ -3553,7 +3513,6 @@ function applyAppearance(value) {
   const next = document.documentElement.dataset.appearance === 'dark' ? 'Hell' : 'Dunkel';
   $('appearance-toggle').title = `Zu „${next}“ wechseln`;
   $('appearance-toggle').setAttribute('aria-label', $('appearance-toggle').title);
-  updateWindowIcon();
 }
 try { applyAppearance(localStorage.getItem('pi-desktop-appearance')); } catch { applyAppearance('dark'); }
 systemDark.addEventListener('change', () => { if (appearance === 'system') applyAppearance('system'); });
@@ -3589,86 +3548,42 @@ try {
   applyFontSettings(localStorage.getItem('pi-desktop-font-family'), localStorage.getItem('pi-desktop-font-size'));
 } catch { applyFontSettings('design', 15); }
 saveFontSettings();
-const designThemes = new Map([
-  ['standard', 'Standard'], ['rund', 'Rund'], ['terminal', 'Terminal'], ['blueprint', 'Blueprint'],
-  ['handheld', 'Taschenkonsole'], ['editorial', 'Redaktion'], ['orbital', 'Raumstation'],
-  ['nordlicht', 'Nordlicht'], ['espresso', 'Espresso'], ['paper', 'Papier & Tinte'], ['arcade', 'Arcade'], ['graphite', 'Graphit'],
-  ['obsidian', 'Obsidian-Glas'],
-]);
-const accentThemes = new Map([
-  ['design', 'Designfarbe'], ['purple', 'Lila'], ['blue', 'Blau'], ['teal', 'Türkis'], ['green', 'Grün'], ['gold', 'Gold'],
-  ['orange', 'Orange'], ['red', 'Rot'], ['pink', 'Rosa'], ['white', 'Weiß'],
-]);
-const designInputs = new Map(), accentInputs = new Map(), themeCards = [];
-let selectedDesign = 'standard', selectedAccent = 'purple';
-function syncThemePreviews() {
-  for (const card of themeCards) {
-    card.label.dataset.design = card.kind === 'design' ? card.value : selectedDesign;
-    card.label.dataset.accent = card.kind === 'accent' ? card.value : selectedAccent;
-  }
-}
-function applyThemeSelection(design, accent) {
-  const selection = normalizeThemeSelection(design, accent);
-  const obsidian = selection.design === 'obsidian';
-  const layoutChanged = obsidian !== (selectedDesign === 'obsidian');
-  selectedDesign = selection.design;
-  selectedAccent = selection.accent;
-  designInputs.get(selectedDesign).checked = true;
-  accentInputs.get(selectedAccent).checked = true;
-  document.documentElement.dataset.design = selectedDesign;
-  document.documentElement.dataset.accent = selectedAccent;
-  if (layoutChanged) {
-    arrangeNavigation(obsidian);
-    // Keep keyboard order identical to the visible order of the two pickers.
-    if (obsidian) $('thinking').before($('model'));
-    else $('model').before($('thinking'));
-    renderThinking();
-    syncSendLabel();
-    refreshAnswerToolbar();
-  }
-  $('theme-current').textContent = selectedAccent === 'design'
-    ? designThemes.get(selectedDesign)
-    : `${designThemes.get(selectedDesign)} · ${accentThemes.get(selectedAccent)}`;
-  syncThemePreviews();
-  updateWindowIcon();
-}
-function saveThemeSelection() {
+const accentNames = { purple: 'Lila', blue: 'Blau', teal: 'Türkis', green: 'Grün', gold: 'Gold',
+  orange: 'Orange', red: 'Rot', pink: 'Rosa', white: 'Weiß' };
+function applyAccent(value) {
+  const root = document.documentElement;
+  root.dataset.accent = value;
+  root.style.setProperty('--pi-logo', foldedLogo.image(value));
+  $('theme-current').textContent = accentNames[value];
+  api['window-icon'](value).catch(() => { /* The static app icon is still available. */ });
   try {
-    localStorage.setItem('pi-desktop-design', selectedDesign);
-    localStorage.setItem('pi-desktop-accent', selectedAccent);
+    localStorage.setItem('pi-desktop-accent', value);
+    localStorage.removeItem('pi-desktop-design');
+    localStorage.removeItem('pi-desktop-theme');
   } catch { /* The selection still applies for this window. */ }
 }
-function addThemeCard(kind, value, name, containerId, inputName, inputs) {
+let initialAccent = 'purple';
+try {
+  initialAccent = normalizeAccent(localStorage.getItem('pi-desktop-accent'), localStorage.getItem('pi-desktop-theme'));
+} catch { /* Use purple if storage is unavailable. */ }
+for (const value of themeAccentValues) {
   const label = mk('label', 'theme-card'), radio = mk('input', 'theme-option');
+  label.dataset.accent = value;
+  label.style.setProperty('--pi-logo', foldedLogo.image(value));
   radio.type = 'radio';
-  radio.name = inputName;
+  radio.name = 'desktop-accent';
   radio.value = value;
-  radio.onchange = () => {
-    if (!radio.checked) return;
-    if (kind === 'design') applyThemeSelection(value, selectedAccent);
-    else applyThemeSelection(selectedDesign, value);
-    saveThemeSelection();
-  };
+  radio.checked = value === initialAccent;
+  radio.onchange = () => { if (radio.checked) applyAccent(value); };
   const preview = mk('span', 'theme-preview');
   preview.setAttribute('aria-hidden', 'true');
   const previewChat = mk('span', 'theme-preview-chat');
   previewChat.append(mk('span', 'theme-preview-code'));
   preview.append(mk('span', 'theme-preview-sidebar'), previewChat);
-  label.append(radio, preview, mk('span', 'theme-name', name));
-  $(containerId).append(label);
-  inputs.set(value, radio);
-  themeCards.push({ label, kind, value });
+  label.append(radio, preview, mk('span', 'theme-name', accentNames[value]));
+  $('accent-options').append(label);
 }
-for (const [design, name] of designThemes) addThemeCard('design', design, name, 'design-options', 'desktop-design', designInputs);
-for (const [accent, name] of accentThemes) addThemeCard('accent', accent, name, 'accent-options', 'desktop-accent', accentInputs);
-let storedDesign, storedAccent, legacyTheme;
-try {
-  storedDesign = localStorage.getItem('pi-desktop-design');
-  storedAccent = localStorage.getItem('pi-desktop-accent');
-  legacyTheme = localStorage.getItem('pi-desktop-theme');
-} catch { /* Use the default standard design with the purple accent. */ }
-applyThemeSelection(...Object.values(normalizeThemeSelection(storedDesign, storedAccent, legacyTheme)));
-saveThemeSelection();
+applyAccent(initialAccent);
 async function sendPrompt(queueMode) {
   if (sendButton.disabled || (queueMode && !busy)) return;
   const text = draft.value, allAttachments = attachments;

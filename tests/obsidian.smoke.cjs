@@ -21,7 +21,8 @@ app.whenReady().then(async () => {
   window.webContents.on('console-message', ({ level, message }) => { if (level === 'error') errors.push(message); });
   const run = script => window.webContents.executeJavaScript(`(async () => {
     const $ = id => document.getElementById(id), root = document.documentElement;
-    const choose = (key, value) => document.querySelector('input[name="desktop-' + key + '"][value="' + value + '"]').click();
+    const choose = value => document.querySelector('input[name="desktop-accent"][value="' + value + '"]').click();
+    const logo = () => getComputedStyle(document.querySelector('.brand .logo')).backgroundImage;
     const visible = node => Boolean(node.getClientRects().length);
     const rect = node => node.getBoundingClientRect();
     const reply = () => $('chat').lastElementChild;
@@ -31,18 +32,19 @@ app.whenReady().then(async () => {
   })()`);
   async function load() {
     await window.loadFile(join(__dirname, '..', 'index.html'));
+    assert.deepEqual(errors, [], 'Renderer failed during startup');
     await run(`while (!document.querySelector('.chat-row') || $('git-branch').hidden) await new Promise(requestAnimationFrame);`);
   }
   await load();
   assert.deepEqual(await run(`
-    const previous = [root.dataset.design, visible($('appearance-toggle'))];
+    const previous = [root.dataset.accent, logo().includes('8053db')];
     $('draft').value = 'Testentwurf';
-    choose('accent', 'green'); choose('design', 'obsidian');
+    choose('green');
     return [...previous, root.dataset.design, root.dataset.accent, $('theme-current').textContent,
       $('navigation-toggle').parentElement.className, $('title').textContent, $('title').title.includes('layout-fixture'),
-      getComputedStyle(document.querySelector('.brand .logo')).backgroundImage.includes('obsidian-logo.svg'),
+      logo().includes('409853') && logo() === getComputedStyle(document.querySelector('.empty .logo')).backgroundImage,
       $('git-branch').textContent, visible($('appearance-toggle')), $('draft').value];
-  `), ['standard', false, 'obsidian', 'green', 'Obsidian-Glas · Grün', 'brand', 'main / Testchat 0', true,
+  `), ['purple', true, 'obsidian', 'green', 'Grün', 'brand', 'main / Testchat 0', true,
     true, 'feature/demo', true, 'Testentwurf']);
   assert.equal(await run(`
     const glass = getComputedStyle($('navigation'), '::before');
@@ -85,7 +87,7 @@ app.whenReady().then(async () => {
     first.dispatchEvent(new PointerEvent('pointerout', { bubbles: true }));
     return [Math.abs(rect(question).right - rect($('chat')).right) < 1 && rect(question).width < rect($('chat')).width / 2,
       !visible(question.querySelector('.label')), getComputedStyle(answer).borderTopWidth,
-      getComputedStyle(answer.querySelector('.answer-head'), '::before').backgroundImage.includes('obsidian-logo.svg'),
+      getComputedStyle(answer.querySelector('.answer-head'), '::before').backgroundImage === logo(),
       below, moved, answer.contains(toolbar), selected === source, testCopiedCode().at(-1) === source,
       $('model').nextElementSibling === $('thinking'), $('send').offsetWidth, visible($('send').querySelector('svg'))];
   `), [true, true, '0px', true, true, true, true, true, true, true, 34, true]);
@@ -109,7 +111,9 @@ app.whenReady().then(async () => {
     return [root.dataset.appearance, document.querySelector('[name="appearance"]:checked').value,
       localStorage.getItem('pi-desktop-appearance'), visible(document.querySelector('#appearance-toggle .moon'))];
   `), ['light', 'light', 'light', true]);
+  await run(`localStorage.setItem('pi-desktop-design', 'terminal');`);
   await load();
+  assert.equal(await run(`return localStorage.getItem('pi-desktop-design');`), null);
   assert.deepEqual(await run(`return [root.dataset.design, root.dataset.accent, root.dataset.appearance,
     $('projects').contains($('open')), visible($('navigation-toggle')), visible($('git-branch'))];`),
   ['obsidian', 'green', 'light', true, true, true]);
@@ -151,14 +155,20 @@ app.whenReady().then(async () => {
     return result;
   `), [true, true, true, true, true, 'Warteschlange öffnen', 'Niedrig', true]);
   assert.deepEqual(await run(`
-    choose('design', 'standard');
+    choose('white');
     $('navigation-toggle').click();
-    return [$('thinking').nextElementSibling === $('model'), visible($('send').querySelector('span')),
-      $('draft').value, visible($('open')), $('open').parentElement.id,
-      $('context-open').parentElement.id, visible($('appearance-toggle')), visible(document.querySelector('.chat-preview')),
+    return [logo().includes('e4e4eb'), visible($('send').querySelector('svg')),
+      $('draft').value, visible($('open')), $('projects').contains($('open')),
+      $('context-open').parentElement.className, visible($('appearance-toggle')),
       $('navigation-toggle').parentElement.className, root.dataset.fontFamily, root.dataset.fontSize];
-  `), [true, true, 'Entwurf', true, 'navigation', 'navigation', false, true, 'top', 'mono', '18']);
+  `), [true, true, 'Entwurf', true, true, 'navigation-footer', true, 'top', 'mono', '18']);
+  await run(`localStorage.setItem('pi-desktop-accent', 'design');
+    localStorage.setItem('pi-desktop-theme', 'blue');`);
+  await load();
+  assert.deepEqual(await run(`return [root.dataset.accent, localStorage.getItem('pi-desktop-accent'),
+    document.querySelector('[name="desktop-accent"]:checked').value, testWindowAccent(), root.dataset.fontFamily, root.dataset.fontSize];`),
+  ['purple', 'purple', 'purple', 'purple', 'mono', '18'], 'retired design color falls back to purple without changing fonts');
   assert.deepEqual(errors, []);
-  console.log('Obsidian-Glas: navigation, chat, actions, code, composer, quotas, reload and zoom passed');
+  console.log('Obsidian-Glas: navigation, chat, actions, code, composer, quotas, migration, reload and zoom passed');
   app.exit(0);
 }).catch(error => { console.error(error); app.exit(1); }).finally(() => clearTimeout(deadline));

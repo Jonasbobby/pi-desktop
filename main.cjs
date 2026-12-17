@@ -1140,9 +1140,9 @@ function handlers() {
     if (!validModelUses(policy.uses)) throw new Error('Es können höchstens 1.000 Modelle eingestuft werden.');
     return saveSubagentPolicy(policy);
   });
-  handle('window-icon', (background, foreground) => {
+  handle('window-icon', accent => {
     if (process.platform !== 'win32') return;
-    const size = 64, pixels = windowIconPixels(background, foreground, size);
+    const size = 64, pixels = windowIconPixels(accent, size);
     if (pixels) window.setIcon(nativeImage.createFromBitmap(pixels, { width: size, height: size }));
   });
   handle('usage', async () => {

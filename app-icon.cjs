@@ -1,33 +1,43 @@
-function logoInk(x, y) {
-  return (x > 14 && x < 49 && y >= 20 && y <= 25)
-    || (y > 24 && y < 46 && x > 21 - (y - 25) * .22 && x < 28 - (y - 25) * .22)
-    || (y > 24 && y < 44 && x >= 36 && x <= 42)
-    || (x >= 38 && x <= 47 && y >= 41 && y <= 46);
+const { layers, palettes } = require('./folded-logo.js');
+
+// The folds are convex polygons in clockwise order (screen coordinates).
+function contains(points, x, y) {
+  for (let i = 0; i < points.length; i++) {
+    const [ax, ay] = points[i], [bx, by] = points[(i + 1) % points.length];
+    if ((bx - ax) * (y - ay) < (by - ay) * (x - ax)) return false;
+  }
+  return true;
 }
-function logoAlpha(x, y, size) {
-  const distance = Math.hypot(Math.max(15 - x, 0, x - 48), Math.max(15 - y, 0, y - 48));
-  return Math.round(Math.max(0, Math.min(1, (14.5 - distance) * size / 64)) * 255);
+function layerAt(x, y) {
+  for (let i = layers.length - 1; i >= 0; i--) {
+    for (const shape of layers[i]) if (contains(shape, x, y)) return i;
+  }
+  return -1;
 }
-function isRgb(value) {
-  return Array.isArray(value) && value.length === 3 && Array.from(value).every(channel => Number.isInteger(channel) && channel >= 0 && channel <= 255);
-}
-function windowIconPixels(background, foreground, size) {
-  if (!isRgb(background) || !isRgb(foreground)) return null;
+function windowIconPixels(accent, size, premultiply = true) {
+  if (typeof accent !== 'string' || !Object.hasOwn(palettes, accent)) return null;
+  const colors = palettes[accent].map(hex => Buffer.from(hex.slice(1), 'hex'));
   const pixels = Buffer.alloc(size * size * 4);
+  // Four samples per axis keep diagonal edges smooth, even at taskbar sizes.
+  const scale = 64 / (size * 4);
   for (let row = 0; row < size; row++) {
     for (let col = 0; col < size; col++) {
-      const x = col * 64 / size, y = row * 64 / size;
-      const alpha = logoAlpha(x, y, size);
-      if (!alpha) continue;
-      const [r, g, b] = logoInk(x, y) ? foreground : background;
-      const offset = (row * size + col) * 4;
-      // Electron uses premultiplied BGRA pixels for NativeImage bitmaps on Windows.
-      pixels[offset] = Math.round(b * alpha / 255);
-      pixels[offset + 1] = Math.round(g * alpha / 255);
-      pixels[offset + 2] = Math.round(r * alpha / 255);
-      pixels[offset + 3] = alpha;
+      let red = 0, green = 0, blue = 0, covered = 0;
+      for (let y = 0; y < 4; y++) for (let x = 0; x < 4; x++) {
+        const layer = layerAt((col * 4 + x + .5) * scale, (row * 4 + y + .5) * scale);
+        if (layer < 0) continue;
+        const color = colors[layer];
+        red += color[0]; green += color[1]; blue += color[2]; covered++;
+      }
+      if (!covered) continue;
+      // Electron uses premultiplied BGRA, Windows ICO stores straight BGRA.
+      const offset = (row * size + col) * 4, divisor = premultiply ? 16 : covered;
+      pixels[offset] = Math.round(blue / divisor);
+      pixels[offset + 1] = Math.round(green / divisor);
+      pixels[offset + 2] = Math.round(red / divisor);
+      pixels[offset + 3] = Math.round(255 * covered / 16);
     }
   }
   return pixels;
 }
-module.exports = { logoInk, logoAlpha, windowIconPixels };
+module.exports = { windowIconPixels };

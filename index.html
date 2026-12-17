@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="de">
+<html lang="de" data-design="obsidian">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -7,7 +7,6 @@
   <title>Pi Desktop</title>
   <link rel="stylesheet" href="node_modules/@fontsource-variable/manrope/index.css">
   <link rel="stylesheet" href="style.css">
-  <link rel="stylesheet" href="special-themes.css">
   <link rel="stylesheet" href="obsidian.css">
   <link rel="stylesheet" href="accent-themes.css">
   <script defer src="node_modules/marked/lib/marked.umd.js"></script>
@@ -27,6 +26,7 @@
   <script defer src="renderer/chat-scroll.js"></script>
   <script defer src="renderer/markdown-stream.js"></script>
   <script defer src="renderer/tool-output.js"></script>
+  <script defer src="folded-logo.js"></script>
   <script defer src="renderer/theme-selection.js"></script>
   <script defer src="renderer/search-jump.js"></script>
   <script defer src="renderer/answer-actions.js"></script>
@@ -36,31 +36,26 @@
   <script defer src="renderer.js"></script>
 </head>
 <body>
-  <span id="icon-palette" hidden></span>
   <aside id="navigation" class="sidebar" aria-label="Projekte und Chats" tabindex="-1" hidden>
-    <div class="brand"><div class="logo" aria-hidden="true">π</div><div>Pi <span>Desktop</span> <small>CODE-ASSISTENT</small></div></div>
+    <div class="brand"><div class="logo" aria-hidden="true">π</div><div>Pi <span>Desktop</span></div></div>
     <div class="nav-chat-actions">
-      <button id="new" class="project-open nav-primary" type="button" aria-label="Neuer Chat" title="Neuer Chat" disabled><span aria-hidden="true">＋ </span><svg class="obsidian-only" aria-hidden="true" viewBox="0 0 24 24"><path d="M5 12h14M12 5v14"/></svg>Neuer Chat</button>
+      <button id="new" class="project-open nav-primary" type="button" aria-label="Neuer Chat" title="Neuer Chat" disabled><svg class="obsidian-only" aria-hidden="true" viewBox="0 0 24 24"><path d="M5 12h14M12 5v14"/></svg>Neuer Chat</button>
       <button id="temporary-open" class="secondary icon-button" type="button" aria-label="Temporären Chat öffnen" title="Temporären Chat öffnen (ohne lokalen Verlauf)" disabled>
         <svg class="obsidian-only" aria-hidden="true" viewBox="0 0 24 24"><path d="M5 20V10a7 7 0 0 1 14 0v10l-3.5-3-3.5 3-3.5-3zM10 10v1m4-1v1"/></svg>
-        <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 11h18M6 11l1.5-6a1.5 1.5 0 0 1 2-1L12 5l2.5-1a1.5 1.5 0 0 1 2 1l1.5 6M10.5 16.5h3"/><circle cx="7.5" cy="16.5" r="3"/><circle cx="16.5" cy="16.5" r="3"/></svg>
       </button>
     </div>
     <div class="navigation-search">
       <svg class="obsidian-only" aria-hidden="true" viewBox="0 0 24 24"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg>
       <input id="chat-search" type="search" aria-label="Gespeicherte Chats in allen gelisteten Projekten und Allgemein durchsuchen" placeholder="Alle Chats durchsuchen …" autocomplete="off" maxlength="120">
     </div>
-    <button id="open" class="secondary nav-action" type="button" title="Projekt öffnen" aria-label="Projekt öffnen">
-      <span>＋ Projekt öffnen</span>
-      <svg class="obsidian-only" aria-hidden="true" viewBox="0 0 24 24"><path d="M13 19H4a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1h6l2 2h8a1 1 0 0 1 1 1v4M18 14v7m-3.5-3.5h7"/></svg>
-    </button>
-    <button id="context-open" class="instructions-button" type="button" aria-haspopup="dialog" title="Projektanweisungen (AGENTS.md)" disabled>
-      <svg class="obsidian-only" aria-hidden="true" viewBox="0 0 24 24"><path d="M12 6Q8 3 3 5v14q5-2 9 1 4-3 9-1V5q-5-2-9 1v14"/></svg>
-      <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><path d="M14 3v6h6M8 13h8m-8 4h5"/></svg>
-      Anweisungen
-    </button>
-    <h2 id="projects-heading" class="eyebrow">PROJEKTE</h2>
-    <nav id="projects" class="project-tree" aria-label="Projekte und Chats"></nav>
+    <nav id="projects" class="project-tree" aria-label="Projekte und Chats">
+      <div id="project-tools" class="project-tools">
+        <h2 id="projects-heading" class="eyebrow">PROJEKTE</h2>
+        <button id="open" class="secondary nav-action" type="button" title="Projekt öffnen" aria-label="Projekt öffnen">
+          <svg class="obsidian-only" aria-hidden="true" viewBox="0 0 24 24"><path d="M13 19H4a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1h6l2 2h8a1 1 0 0 1 1 1v4M18 14v7m-3.5-3.5h7"/></svg>
+        </button>
+      </div>
+    </nav>
     <section id="chat-search-results" aria-labelledby="chat-search-heading" hidden>
       <h2 class="eyebrow" id="chat-search-heading">SUCHERGEBNISSE</h2>
       <p class="chats-status" id="chat-search-status" role="status"></p>
@@ -68,11 +63,14 @@
     </section>
     <p id="chats-status" class="chats-status" role="status">Öffne zuerst ein Projekt.</p>
     <div class="navigation-footer">
-    <button id="settings-open" class="secondary" type="button" aria-haspopup="dialog">
-      <svg class="obsidian-only" aria-hidden="true" viewBox="0 0 24 24"><path d="M4 7h3m4 0h9M4 17h9m4 0h3"/><circle cx="9" cy="7" r="2"/><circle cx="15" cy="17" r="2"/></svg>
-      <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.9-.3 1.7 1.7 0 0 0-1 1.6v.2a2 2 0 1 1-4 0v-.2A1.7 1.7 0 0 0 9 19.4a1.7 1.7 0 0 0-1.9.3l-.1.1A2 2 0 1 1 4.2 17l.1-.1A1.7 1.7 0 0 0 4.6 15a1.7 1.7 0 0 0-1.6-1h-.2a2 2 0 1 1 0-4H3A1.7 1.7 0 0 0 4.6 9a1.7 1.7 0 0 0-.3-1.9l-.1-.1A2 2 0 1 1 7 4.2l.1.1A1.7 1.7 0 0 0 9 4.6a1.7 1.7 0 0 0 1-1.6v-.2a2 2 0 1 1 4 0V3A1.7 1.7 0 0 0 15 4.6a1.7 1.7 0 0 0 1.9-.3l.1-.1A2 2 0 1 1 19.8 7l-.1.1A1.7 1.7 0 0 0 19.4 9a1.7 1.7 0 0 0 1.6 1h.2a2 2 0 1 1 0 4H21a1.7 1.7 0 0 0-1.6 1Z"/></svg>
-      Einstellungen
-    </button>
+      <button id="context-open" class="instructions-button" type="button" aria-haspopup="dialog" title="Projektanweisungen (AGENTS.md)" disabled>
+        <svg class="obsidian-only" aria-hidden="true" viewBox="0 0 24 24"><path d="M12 6Q8 3 3 5v14q5-2 9 1 4-3 9-1V5q-5-2-9 1v14"/></svg>
+        Anweisungen
+      </button>
+      <button id="settings-open" class="secondary" type="button" aria-haspopup="dialog">
+        <svg class="obsidian-only" aria-hidden="true" viewBox="0 0 24 24"><path d="M4 7h3m4 0h9M4 17h9m4 0h3"/><circle cx="9" cy="7" r="2"/><circle cx="15" cy="17" r="2"/></svg>
+        Einstellungen
+      </button>
     </div>
     <div id="navigation-resize" class="navigation-resize" role="separator" tabindex="0" aria-label="Navigationsbreite ändern" aria-orientation="vertical" aria-valuemin="178" aria-valuemax="360" aria-valuenow="248" title="Breite ziehen"></div>
   </aside>
@@ -106,7 +104,6 @@
     <header class="top">
       <button id="navigation-toggle" class="secondary icon-button" type="button" aria-controls="navigation" aria-expanded="false" aria-label="Navigation einblenden" title="Navigation einblenden">
         <svg class="obsidian-only" aria-hidden="true" viewBox="0 0 24 24"><path d="M4 4h16v16H4z M10 4v16"/></svg>
-        <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 6h16M4 12h16M4 18h16"/></svg>
       </button>
       <div class="project-head">
         <h1 id="title">Arbeitsbereich</h1>
@@ -188,7 +185,6 @@
       </div>
       <form id="compose" class="compose">
         <ul id="commands" class="commands" role="listbox" aria-label="Pi-Befehle" hidden></ul>
-        <span class="composer-marker" aria-hidden="true">&gt;</span>
         <textarea id="draft" aria-label="Nachricht" aria-keyshortcuts="Enter Control+Enter" aria-autocomplete="list" aria-controls="commands" placeholder="Nachricht an Pi …" rows="2" maxlength="200000"></textarea>
         <div id="attachments" class="attachments" aria-label="Anhänge" hidden></div>
         <p id="attachment-status" class="usage-note" role="status" hidden>PDF-Text wird lokal gelesen …</p>
@@ -199,14 +195,13 @@
         <div id="drop-hint" class="drop-hint" hidden>Anhang hier ablegen</div>
         <div class="compose-bottom">
           <button id="attach" type="button" class="secondary" aria-haspopup="menu" aria-controls="context-menu" aria-label="Anhang hinzufügen" aria-describedby="attachment-error" title="Anhang hinzufügen (auch mit Strg+V oder Ziehen)">+</button>
+          <div id="model" class="picker picker-up"></div>
           <div id="thinking" class="picker picker-up">
             <svg class="obsidian-only thinking-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M3 17a10 10 0 1 1 18 0M12 14l4-5M6 19h12"/></svg>
           </div>
-          <div id="model" class="picker picker-up"></div>
           <button id="model-connect" class="secondary" type="button" aria-haspopup="dialog" hidden>Anbieter verbinden</button>
           <button id="stop" type="button" class="secondary" aria-controls="stop-choice" aria-expanded="false" hidden>Stoppen</button>
           <button id="send" class="primary" aria-controls="queue-choice" aria-expanded="false" aria-label="Senden" title="Senden" disabled>
-            <span>Senden <span aria-hidden="true">↑</span></span>
             <svg class="obsidian-only" aria-hidden="true" viewBox="0 0 24 24"><path d="M12 20V4m-7 7 7-7 7 7"/></svg>
           </button>
         </div>
@@ -315,7 +310,7 @@
               <div class="font-controls">
                 <label>Schriftart
                   <select id="font-family">
-                    <option value="design">Designvorschlag</option>
+                    <option value="design">Obsidian-Glas (Segoe UI)</option>
                     <option value="system">Systemschrift</option>
                     <option value="manrope">Manrope</option>
                     <option value="serif">Serifenschrift</option>
@@ -331,10 +326,6 @@
               </div>
               <p class="usage-note">Code bleibt in Monospace. Größere Schrift zeigt weniger Zeilen im Chat.</p>
             </fieldset>
-            <div role="radiogroup" aria-label="Design">
-              <h4 class="theme-section-title">Design</h4>
-              <div id="design-options" class="theme-grid"></div>
-            </div>
             <div role="radiogroup" aria-label="Akzentfarbe" class="theme-accent-group">
               <h4 class="theme-section-title theme-accents-title">Akzentfarbe</h4>
               <div id="accent-options" class="theme-grid"></div>

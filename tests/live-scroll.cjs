@@ -65,18 +65,12 @@ async function verifyLiveScroll(window, run) {
   await run(`document.getElementById('scroll-test-details').open = false;`);
   await layout();
   await assertReading('closing a tool above the viewport');
-  // Obsidian removes the card padding. The visible line, not the former border, stays put.
-  const headingOffset = () => run(`
-    const answer = Array.from(transcript.children).find(item => item.textContent.includes('Live#30:'));
-    return answer.querySelector('.answer-name').getBoundingClientRect().top - viewport.getBoundingClientRect().top;
-  `);
-  const beforeTheme = await headingOffset();
-  await run(`document.querySelector('.theme-option[value=obsidian]').click();`);
+  await run(`document.querySelector('.theme-option[value=blue]').click();`);
   await layout();
-  assert.ok(Math.abs(await headingOffset() - beforeTheme) <= 2, 'Obsidian-Glas preserves the visible answer heading');
-  await run(`document.querySelector('.theme-option[value=standard]').click();`);
+  await assertReading('changing the accent and answer logos');
+  await run(`document.getElementById('appearance-toggle').click();`);
   await layout();
-  await assertReading('returning to the standard transcript');
+  await assertReading('switching to light mode');
 
   await run(`
     const draft = document.getElementById('draft');
@@ -89,7 +83,8 @@ async function verifyLiveScroll(window, run) {
   await until('return innerWidth < 760;', 'the viewport was resized');
   await layout();
   await assertReading('reflow in a narrower window');
-  await run(`document.querySelector('.theme-option[value=terminal]').click();`);
+  await run(`const family = document.getElementById('font-family');
+    family.value = 'mono'; family.dispatchEvent(new Event('change'));`);
   await layout();
   await assertReading('changing the UI font');
 

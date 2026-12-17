@@ -66,9 +66,8 @@ files:
   - renderer/theme-selection.js
   - index.html
   - style.css
-  - special-themes.css
   - obsidian.css
-  - obsidian-logo.svg
+  - folded-logo.js
   - accent-themes.css
   - pi.ico
   - app-icon.cjs

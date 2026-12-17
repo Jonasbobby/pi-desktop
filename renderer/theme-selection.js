@@ -1,14 +1,4 @@
-const themeDesignValues = [
-  'standard', 'rund', 'terminal', 'blueprint', 'handheld', 'editorial', 'orbital',
-  'nordlicht', 'espresso', 'paper', 'arcade', 'graphite', 'obsidian',
-];
-const themeAccentValues = ['design', 'purple', 'blue', 'teal', 'green', 'gold', 'orange', 'red', 'pink', 'white'];
-const legacyThemeDesigns = {
-  terminal: 'terminal', studio: 'rund', blueprint: 'blueprint', handheld: 'handheld',
-  editorial: 'editorial', orbital: 'orbital', nordlicht: 'nordlicht', espresso: 'espresso',
-  paper: 'paper', arcade: 'arcade', graphite: 'graphite',
-};
-
+const themeAccentValues = ['purple', 'blue', 'teal', 'green', 'gold', 'orange', 'red', 'pink', 'white'];
 const themeFontFamilies = ['design', 'system', 'manrope', 'serif', 'mono'];
 
 function normalizeFontSettings(family, size) {
@@ -19,13 +9,9 @@ function normalizeFontSettings(family, size) {
   };
 }
 
-function normalizeThemeSelection(design, accent, legacy) {
-  if (themeDesignValues.includes(design) && themeAccentValues.includes(accent)) return { design, accent };
-  if (themeDesignValues.includes(design)) return { design, accent: 'design' };
-  if (themeAccentValues.includes(accent)) return { design: 'standard', accent };
-  if (legacyThemeDesigns[legacy]) return { design: legacyThemeDesigns[legacy], accent: 'design' };
-  if (themeAccentValues.includes(legacy) && legacy !== 'design') return { design: 'standard', accent: legacy };
-  return { design: 'standard', accent: 'purple' };
+function normalizeAccent(accent, legacy) {
+  const value = accent ?? legacy;
+  return themeAccentValues.includes(value) ? value : 'purple';
 }
 
-if (typeof module !== 'undefined') module.exports = { normalizeFontSettings, normalizeThemeSelection, themeAccentValues, themeDesignValues, themeFontFamilies };
+if (typeof module !== 'undefined') module.exports = { normalizeFontSettings, normalizeAccent, themeAccentValues, themeFontFamilies };
