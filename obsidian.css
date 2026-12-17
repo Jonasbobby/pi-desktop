@@ -36,7 +36,7 @@
 
 :root[data-design="obsidian"] {
   .obsidian-only { display: block; }
-  svg.obsidian-only, #appearance-toggle svg {
+  svg.obsidian-only {
     width: 18px; height: 18px; flex: none; fill: none; stroke: currentColor;
     stroke-width: 1.65; stroke-linecap: round; stroke-linejoin: round; pointer-events: none;
   }
@@ -133,9 +133,6 @@
     svg { color: light-dark(#476b32, #b7d59b); width: 16px; height: 16px; }
   }
   #git-branch-name { overflow: hidden; text-overflow: ellipsis; }
-  .git-branch:not([hidden]) + #appearance-toggle { position: relative; margin-left: 15px; }
-  .git-branch:not([hidden]) + #appearance-toggle::before { content: ''; position: absolute; left: -14px; height: 17px; border-left: 1px solid var(--line); }
-  &[data-appearance="dark"] .moon, &[data-appearance="light"] .sun { display: none; }
   /* Size the transcript and composer to the actual chat column, even beside a workspace. */
   .chat-column { container: conversation / inline-size; --answer-indent: 32px; }
   .chat, footer { width: 90%; max-width: 780px; padding-inline: 0; }

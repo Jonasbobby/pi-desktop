@@ -530,7 +530,9 @@ app.whenReady().then(async () => {
     return details;
   `), [true, true, true, true], 'missing fields stay unknown and another provider’s quota is not carried over');
   await inPage("testModelState(true); $('settings-open').click(); $('models-open').click();");
-  const useSelector = '.model-use-trigger[aria-label*="(alternative/test):"]';
+  assert.equal(await inPage(`return $('models-list').querySelector('.model-use-field') === null;`), true);
+  await inPage("$('subagents-open').click();");
+  const useSelector = '#subagent-models .model-use-trigger[aria-label*="(alternative/test):"]';
   for (let attempt = 0; attempt < 100; attempt++) {
     if (await inPage(`return document.querySelector(${JSON.stringify(useSelector)})?.disabled === false;`)) break;
     await new Promise(resolve => setTimeout(resolve, 25));
@@ -563,9 +565,9 @@ app.whenReady().then(async () => {
   await pressKey('Space');
   await pressKey('Escape');
   assert.equal(await inPage(`return $('settings-dialog').open && !document.querySelector('.model-use-menu:popover-open');`), true);
-  await inPage("$('models-save').click();");
+  await inPage("$('subagents-save').click();");
   for (let attempt = 0; attempt < 100; attempt++) {
-    if (await inPage("return $('models-status').textContent.includes('Gespeichert.');")) break;
+    if (await inPage("return $('subagent-status').textContent.includes('Gespeichert.');")) break;
     await new Promise(resolve => setTimeout(resolve, 25));
     assert.ok(attempt < 99, 'model tier was not saved');
   }
@@ -598,12 +600,13 @@ app.whenReady().then(async () => {
     await new Promise(resolve => setTimeout(resolve, 25));
     assert.ok(attempt < 99, 'subagent policy was not saved');
   }
-  assert.deepEqual(await inPage('return testSubagentPolicies();'),
-    [{ mode: 'selected', allowed: [JSON.stringify(['offline', 'test'])] }]);
+  assert.deepEqual(await inPage('return testSubagentPolicies();'), [
+    { mode: 'selected', allowed: [JSON.stringify(['offline', 'test']), JSON.stringify(['offline', 'retired'])] },
+    { mode: 'selected', allowed: [JSON.stringify(['offline', 'test'])] }]);
   assert.equal(await inPage("return $('subagent-models').textContent.includes('retired');"), false);
   assert.deepEqual(await inPage(`
     $('subagents-active-only').click();
-    const count = () => $('subagent-models').querySelectorAll('input').length;
+    const count = () => $('subagent-models').querySelectorAll('.model-filter-item input').length;
     const before = count();
     $('subagents-none').click();
     const empty = count() === 0 && !$('subagents-save').disabled;
@@ -618,14 +621,16 @@ app.whenReady().then(async () => {
   }
   assert.deepEqual(await inPage('return testSubagentPolicies().at(-1);'), { mode: 'selected',
     allowed: [['offline', 'test'], ['alternative', 'test'], ['offline', 'second-test'], ['third-provider', 'unique']].map(key => JSON.stringify(key)) });
-  await inPage("$('models-open').click();");
+  await inPage("$('models-open').click(); $('subagents-open').click();");
   for (let attempt = 0; attempt < 100; attempt++) {
     if (await inPage(`const trigger = document.querySelector(${JSON.stringify(useSelector)});
       return trigger && trigger.querySelector('.model-use-caption').textContent === 'Mittel, Sehr schwer';`)) break;
     await new Promise(resolve => setTimeout(resolve, 25));
     assert.ok(attempt < 99, 'saved model tier was not restored after changing the allowed pool');
   }
-  assert.equal(await inPage(`return document.querySelector(${JSON.stringify(useSelector)}).closest('.model-setting-row').querySelector('input').checked;`), false);
+  assert.equal(await inPage(`return document.querySelector(${JSON.stringify(useSelector)}).closest('.model-setting-row').querySelector('input').checked;`), true);
+  await inPage("$('models-open').click();");
+  assert.equal(await inPage(`return [...$('models-list').querySelectorAll('label')].find(label => label.textContent.includes('alternative/test')).querySelector('input').checked;`), false, 'subagent permission does not change chat visibility');
   assert.deepEqual(await inPage(`
     $('models-active-only').click();
     const count = () => $('models-list').querySelectorAll('.model-setting-row').length;

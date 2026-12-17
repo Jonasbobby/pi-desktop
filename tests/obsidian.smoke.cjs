@@ -43,7 +43,7 @@ app.whenReady().then(async () => {
     return [...previous, root.dataset.design, root.dataset.accent, $('theme-current').textContent,
       $('navigation-toggle').parentElement.className, $('title').textContent, $('title').title.includes('layout-fixture'),
       logo().includes('409853') && logo() === getComputedStyle(document.querySelector('.empty .logo')).backgroundImage,
-      $('git-branch').textContent, visible($('appearance-toggle')), $('draft').value];
+      $('git-branch').textContent, !$('appearance-toggle'), $('draft').value];
   `), ['purple', true, 'obsidian', 'green', 'Grün', 'brand', 'main / Testchat 0', true,
     true, 'feature/demo', true, 'Testentwurf']);
   assert.equal(await run(`
@@ -107,9 +107,10 @@ app.whenReady().then(async () => {
     return result;
   `), [true, 'Git-Änderungen']);
   assert.deepEqual(await run(`
-    $('appearance-toggle').click();
+    $('settings-open').click(); $('theme-open').click();
+    document.querySelector('[name="appearance"][value="light"]').click();
     return [root.dataset.appearance, document.querySelector('[name="appearance"]:checked').value,
-      localStorage.getItem('pi-desktop-appearance'), visible(document.querySelector('#appearance-toggle .moon'))];
+      localStorage.getItem('pi-desktop-appearance'), visible($('appearance-options'))];
   `), ['light', 'light', 'light', true]);
   await run(`localStorage.setItem('pi-desktop-design', 'terminal');`);
   await load();
@@ -117,7 +118,7 @@ app.whenReady().then(async () => {
   assert.deepEqual(await run(`return [root.dataset.design, root.dataset.accent, root.dataset.appearance,
     $('projects').contains($('open')), visible($('navigation-toggle')), visible($('git-branch'))];`),
   ['obsidian', 'green', 'light', true, true, true]);
-  await run(`$('appearance-toggle').click();
+  await run(`document.querySelector('[name="appearance"][value="dark"]').click();
     $('font-size').value = '18'; $('font-size').dispatchEvent(new Event('input'));
     $('font-family').value = 'mono'; $('font-family').dispatchEvent(new Event('change'));
     $('navigation-resize').dispatchEvent(new KeyboardEvent('keydown', { key: 'Home' }));`);
@@ -159,7 +160,7 @@ app.whenReady().then(async () => {
     $('navigation-toggle').click();
     return [logo().includes('e4e4eb'), visible($('send').querySelector('svg')),
       $('draft').value, visible($('open')), $('projects').contains($('open')),
-      $('context-open').parentElement.className, visible($('appearance-toggle')),
+      $('context-open').parentElement.className, !$('appearance-toggle'),
       $('navigation-toggle').parentElement.className, root.dataset.fontFamily, root.dataset.fontSize];
   `), [true, true, 'Entwurf', true, true, 'navigation-footer', true, 'top', 'mono', '18']);
   await run(`localStorage.setItem('pi-desktop-accent', 'design');

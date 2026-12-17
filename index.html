@@ -111,10 +111,6 @@
       </div>
       <div class="top-actions">
         <button id="git-branch" class="git-branch" type="button" aria-controls="workspace" hidden><svg class="obsidian-only" aria-hidden="true" viewBox="0 0 24 24"><path d="M6 8v8m2 1c1-5 10 0 10-9"/><circle cx="6" cy="5.5" r="2.5"/><circle cx="6" cy="18.5" r="2.5"/><circle cx="18" cy="5.5" r="2.5"/></svg><span id="git-branch-name"></span></button>
-        <button id="appearance-toggle" class="obsidian-only icon-button" type="button" title="Helligkeit wechseln">
-          <svg class="sun" aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1 1m12 12 1 1M5 19l1-1M18 6l1-1"/></svg>
-          <svg class="moon" aria-hidden="true" viewBox="0 0 24 24"><path d="M20 15A9 9 0 0 1 9 3a9 9 0 1 0 11 12z"/></svg>
-        </button>
         <button id="chat-find-toggle" class="secondary icon-button" type="button" aria-expanded="false" aria-controls="chat-find-bar" aria-label="Im aktuellen Chat suchen" title="Im aktuellen Chat suchen">
           <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
         </button>
@@ -343,15 +339,14 @@
           </section>
           <section id="models-panel" class="settings-panel" data-settings-panel="models" aria-labelledby="models-title" tabindex="-1" hidden>
             <h3 id="models-title" class="settings-panel-title">Modelle im Chat</h3>
-            <p class="usage-note">Neue Modelle sind im Chat-Menü zunächst ausgeblendet. Der Haken ändert nur die Sichtbarkeit, nicht die Subagenten-Freigabe. Im Dropdown „Subagenten-Einsatz“ kannst du mehrere Aufgabenstufen anhaken. Ohne Markierung gilt „Automatisch“. Automatische Modelle kommen nur infrage, wenn kein freigegebenes, geeignetes Modell für die Aufgabenstufe markiert ist.</p>
+            <p class="usage-note">Neue Modelle sind im Chat-Menü zunächst ausgeblendet. Der Haken ändert nur die Sichtbarkeit, nicht die Subagenten-Freigabe.</p>
             <input id="models-search" type="search" aria-label="Modelle suchen" placeholder="Modelle suchen …" autocomplete="off">
             <label class="model-filter-item"><input id="models-active-only" type="checkbox"> Nur aktivierte Modelle</label>
             <div class="model-filter-actions">
               <button id="models-all" class="secondary" type="button">Alle auswählen</button>
               <button id="models-none" class="secondary" type="button">Alle abwählen</button>
             </div>
-            <div id="models-list" class="model-filter-list" role="group" aria-label="Sichtbarkeit und Subagenten-Einsatz"></div>
-            <p id="models-use-status" class="usage-note" role="status" hidden></p>
+            <div id="models-list" class="model-filter-list" role="group" aria-label="Sichtbarkeit im Chat"></div>
             <p id="models-status" class="usage-note" role="status"></p>
             <div class="actions">
               <button id="models-cancel" class="secondary" type="button">Abbrechen</button>
@@ -389,7 +384,7 @@
           </section>
           <section id="subagents-panel" class="settings-panel" data-settings-panel="subagents" aria-labelledby="subagents-title" tabindex="-1" hidden>
             <h3 id="subagents-title" class="settings-panel-title">Subagenten</h3>
-            <p class="usage-note">Pi wählt nur aus freigegebenen Modellen, auch wenn sie im Chat-Menü ausgeblendet sind. Einsatzstufen stellst du unter „Modelle im Chat“ ein. Andere Anbieter können separate Kosten verursachen.</p>
+            <p class="usage-note">Pi wählt nur aus freigegebenen Modellen, auch wenn sie im Chat-Menü ausgeblendet sind. Im Dropdown „Subagenten-Einsatz“ kannst du mehrere Aufgabenstufen wählen. Ohne Markierung gilt „Automatisch“: Das Modell kommt infrage, wenn kein geeignetes freigegebenes Modell für diese Stufe markiert ist. Andere Anbieter können separate Kosten verursachen.</p>
             <p class="usage-note">Neue Modelle sind nicht automatisch freigegeben. Ohne Auswahl starten keine Subagenten.</p>
             <div id="subagent-choice" hidden>
               <input id="subagent-search" type="search" aria-label="Subagent-Modelle suchen" placeholder="Modelle suchen …" autocomplete="off">

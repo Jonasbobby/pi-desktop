@@ -45,13 +45,13 @@ contextBridge.exposeInMainWorld('pi', {
   reply: async (id, answer) => { replies.push({ id, answer }); },
   providers: async () => [{ id: 'offline', name: 'Testanbieter', methods: [] }],
   'subagent-policy': async () => subagentPolicy,
-  'subagent-policy-save': async policy => { subagentPolicy = { ...subagentPolicy, ...policy }; savedSubagentPolicies.push(policy); return subagentPolicy; },
-  'subagent-uses-save': async changes => {
-    savedModelUses.push(changes);
+  'subagent-policy-save': async ({ changes, ...policy }) => {
+    savedSubagentPolicies.push(policy);
+    if (changes.length) savedModelUses.push(changes);
     const changed = new Set(changes.map(([key]) => key));
     const uses = subagentPolicy.uses.filter(([key]) => !changed.has(key));
     for (const [key, levels] of changes) for (const level of levels) uses.push([key, level]);
-    subagentPolicy = { ...subagentPolicy, uses };
+    subagentPolicy = { ...policy, uses };
     return subagentPolicy;
   },
   'agent-templates-list': async () => agentTemplates,

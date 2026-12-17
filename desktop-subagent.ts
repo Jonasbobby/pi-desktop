@@ -75,7 +75,7 @@ export function registerDesktopSubagent(pi: ExtensionAPI) {
       const decision = routeSubagent(ctx.modelRegistry.getAvailable(), ctx.model, policy, {
         complexity: args.complexity, prompt, systemPrompt: ctx.getSystemPrompt(),
       });
-      if (!decision) return answer('Kein verfügbares, freigegebenes Subagent-Modell passt zu Einsatzstufe, Texteingabe und Kontextgröße. Prüfe Einstellungen → Modelle im Chat und Subagenten. Es wurde keine Anfrage gestartet.', true);
+      if (!decision) return answer('Kein verfügbares, freigegebenes Subagent-Modell passt zu Einsatzstufe, Texteingabe und Kontextgröße. Prüfe Einstellungen → Subagenten. Es wurde keine Anfrage gestartet.', true);
       const cli = process.argv[1];
       if (!cli) return answer('Pi konnte den Subagent-Prozess nicht starten.', true);
       const { model, reason } = decision;

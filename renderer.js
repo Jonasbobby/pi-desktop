@@ -2719,7 +2719,7 @@ const providerPanel = settingsPanels.providers, visibilitySearch = $('models-sea
 const visibleModelsOnly = $('models-active-only');
 const templateView = createAgentTemplatesPanel({ api, confirmAction, thinkingLabels, onChange: setTemplateChoices });
 function settingsSwitchBlocked(panel) {
-  return subagentSaving || modelSettingsSaving || templateView.pending() || runtimeUpdateView.isInstalling()
+  return subagentSaving || templateView.pending() || runtimeUpdateView.isInstalling()
     || (activeSettingsPanel === 'providers' && providerBusy && panel !== 'providers');
 }
 function selectSettingsPanel(panel, { focus = false } = {}) {
@@ -2745,7 +2745,7 @@ function openSettings(panel = activeSettingsPanel) {
   if (panel === 'templates' && panel === activeSettingsPanel) templateView.open();
   selectSettingsPanel(panel, { focus: true });
 }
-let pendingVisibleModels, savedModelUses = null, pendingModelUses = new Map(), modelUsesRead = 0, modelSettingsSaving = false;
+let pendingVisibleModels;
 function modelUsesByKey(uses) {
   const grouped = new Map();
   for (const [key, level] of uses) {
@@ -2754,30 +2754,21 @@ function modelUsesByKey(uses) {
   }
   return grouped;
 }
-function setModelUsesStatus(text = '') {
-  const status = $('models-use-status');
-  status.textContent = text;
-  status.hidden = !text;
-}
 function updateModelVisibilityStatus() {
   const count = models.filter(model => pendingVisibleModels.has(modelKey(model))).length;
-  $('models-save').disabled = modelSettingsSaving || count === 0;
-  $('models-cancel').disabled = modelSettingsSaving;
-  $('models-list').inert = modelSettingsSaving;
-  $('models-all').disabled = $('models-none').disabled = visibilitySearch.disabled = visibleModelsOnly.disabled = modelSettingsSaving || !models.length;
-  const changed = pendingModelUses.size ? ` Subagenten-Einsatz geändert: ${pendingModelUses.size}.` : '';
+  $('models-save').disabled = count === 0;
+  $('models-all').disabled = $('models-none').disabled = visibilitySearch.disabled = visibleModelsOnly.disabled = !models.length;
   $('models-status').textContent = !models.length ? 'Öffne zuerst ein Projekt, um seine verfügbaren Modelle zu sehen.'
-    : !count ? 'Wähle mindestens ein Modell aus.' : `${count} von ${models.length} Modellen im Chat sichtbar.${changed}`;
+    : !count ? 'Wähle mindestens ein Modell aus.' : `${count} von ${models.length} Modellen im Chat sichtbar.`;
 }
 function modelUseField(model, key, index) {
   const field = mk('div', 'model-use-field');
   const trigger = mk('button', 'model-use-trigger');
-  const caption = mk('span', 'model-use-caption', 'Nicht verfügbar');
+  const caption = mk('span', 'model-use-caption');
   trigger.type = 'button';
   trigger.append(caption);
-  trigger.disabled = !savedModelUses;
   field.append(mk('span', '', 'Subagenten-Einsatz'), trigger);
-  if (!savedModelUses) return field;
+  const { savedModelUses, pendingModelUses } = subagentDraft;
 
   const title = `Subagenten-Einsatz für ${model.name} (${model.provider}/${model.id})`;
   const menu = mk('div', 'model-use-menu');
@@ -2820,7 +2811,7 @@ function modelUseField(model, key, index) {
     if (levels.length === original.length && levels.every(level => original.includes(level))) pendingModelUses.delete(key);
     else pendingModelUses.set(key, levels);
     updateCaption(levels);
-    updateModelVisibilityStatus();
+    syncSubagentPolicy();
   }
   updateCaption(checks.filter(check => check.checked).map(check => check.value));
   menu.append(reset);
@@ -2850,32 +2841,18 @@ function renderModelVisibility() {
     label.append(check, name);
     const row = mk('div', 'model-setting-row');
     row.append(label);
-    if (!model.virtual) row.append(modelUseField(model, key, list.childElementCount));
     list.append(row);
   }
   if (models.length && !list.childElementCount) list.append(mk('p', 'usage-note', 'Keine Treffer.'));
   updateModelVisibilityStatus();
 }
-$('models-open').onclick = async () => {
+$('models-open').onclick = () => {
   if (settingsSwitchBlocked('models')) return;
-  const read = ++modelUsesRead;
   pendingVisibleModels = new Set(visibleModels);
-  savedModelUses = null;
-  pendingModelUses = new Map();
   visibilitySearch.value = '';
   visibleModelsOnly.checked = false;
-  setModelUsesStatus('Einsatzstufen werden geladen …');
   renderModelVisibility();
   openSettings('models');
-  try {
-    const policy = await api['subagent-policy']();
-    if (read !== modelUsesRead || !settingsPanelActive('models')) return;
-    savedModelUses = modelUsesByKey(policy.uses || []);
-    setModelUsesStatus();
-    renderModelVisibility();
-  } catch (error) {
-    if (read === modelUsesRead && settingsPanelActive('models')) setModelUsesStatus(error.message);
-  }
 };
 visibilitySearch.oninput = renderModelVisibility;
 visibleModelsOnly.onchange = renderModelVisibility;
@@ -2889,34 +2866,22 @@ function selectAllModels(selected) {
 $('models-all').onclick = () => selectAllModels(true);
 $('models-none').onclick = () => selectAllModels(false);
 $('models-cancel').onclick = () => {
-  if (modelSettingsSaving) return;
-  modelUsesRead++;
   pendingVisibleModels = new Set(visibleModels);
-  pendingModelUses.clear();
   visibilitySearch.value = '';
   selectSettingsPanel('appearance');
 };
-$('models-save').onclick = async () => {
-  if ($('models-save').disabled || modelSettingsSaving) return;
-  modelSettingsSaving = true;
-  updateModelVisibilityStatus();
-  let failure;
+$('models-save').onclick = () => {
+  if ($('models-save').disabled) return;
   try {
-    if (pendingModelUses.size) {
-      const policy = await api['subagent-uses-save']([...pendingModelUses]);
-      savedModelUses = modelUsesByKey(policy.uses);
-      pendingModelUses.clear();
-    }
     localStorage.setItem(visibleModelsKey, JSON.stringify([...pendingVisibleModels]));
     visibleModels = new Set(pendingVisibleModels);
-  } catch (error) { failure = error.message || 'Die Modelleinstellungen konnten nicht gespeichert werden.'; }
-  finally {
-    modelSettingsSaving = false;
-    renderModels();
-    sync();
-    if (failure) $('models-status').textContent = failure;
-    else $('models-status').textContent += ' Gespeichert.';
+  } catch (error) {
+    $('models-status').textContent = error.message || 'Die Modelleinstellungen konnten nicht gespeichert werden.';
+    return;
   }
+  renderModels();
+  sync();
+  $('models-status').textContent += ' Gespeichert.';
 };
 const subagentSearch = $('subagent-search'), allowedModelsOnly = $('subagents-active-only');
 let subagentDraft, subagentRead = 0, subagentSaving = false;
@@ -2927,7 +2892,9 @@ function syncSubagentPolicy() {
   $('subagents-all').disabled = !candidates.length;
   $('subagents-provider').disabled = !candidates.some(model => model.provider === currentModel?.provider);
   $('subagents-save').disabled = subagentSaving;
-  $('subagent-status').textContent = `${count} von ${candidates.length} verfügbaren Modellen ausgewählt.`;
+  const changed = subagentDraft.pendingModelUses.size;
+  $('subagent-status').textContent = `${count} von ${candidates.length} verfügbaren Modellen ausgewählt.` +
+    (changed ? ` Einsatzstufen geändert: ${changed}.` : '');
 }
 function renderSubagentPolicy() {
   if (!subagentDraft) return;
@@ -2937,7 +2904,7 @@ function renderSubagentPolicy() {
   const visible = key => !allowedModelsOnly.checked || subagentDraft.allowed.has(key);
   const available = subagentModels();
   const keys = new Set(available.map(modelKey));
-  function addChoice(key, name, provider) {
+  function addChoice(key, name, provider, model) {
     const check = mk('input'), label = mk('label', 'model-filter-item');
     check.type = 'checkbox';
     check.checked = subagentDraft.allowed.has(key);
@@ -2947,8 +2914,13 @@ function renderSubagentPolicy() {
       if (allowedModelsOnly.checked) renderSubagentPolicy();
       else syncSubagentPolicy();
     };
-    label.append(check, mk('span', '', name), mk('small', '', provider));
-    list.append(label);
+    const description = mk('span', 'model-setting-name');
+    description.append(mk('span', '', name), mk('small', '', provider));
+    label.append(check, description);
+    const row = mk('div', 'model-setting-row');
+    row.append(label);
+    if (model) row.append(modelUseField(model, key, list.childElementCount));
+    list.append(row);
   }
   let missing = false;
   for (const key of new Set([...subagentDraft.original, ...subagentDraft.allowed])) {
@@ -2961,11 +2933,12 @@ function renderSubagentPolicy() {
   }
   const matches = available.filter(model => visible(modelKey(model)) && `${model.name} ${model.provider} ${model.id}`.toLowerCase().includes(query));
   if (missing && matches.length) list.append(mk('p', 'usage-note', 'Verfügbare Modelle'));
-  for (const model of matches) addChoice(modelKey(model), model.name, model.provider);
+  for (const model of matches) addChoice(modelKey(model), model.name, `${model.provider}/${model.id}`, model);
   if (!list.childElementCount) list.append(mk('p', 'usage-note', 'Keine Treffer.'));
   syncSubagentPolicy();
 }
 $('subagents-open').onclick = async () => {
+  if (settingsSwitchBlocked('subagents')) return;
   const read = ++subagentRead;
   subagentDraft = undefined;
   allowedModelsOnly.checked = false;
@@ -2977,7 +2950,8 @@ $('subagents-open').onclick = async () => {
   try {
     const policy = await api['subagent-policy']();
     if (read !== subagentRead || !settingsPanelActive('subagents')) return;
-    subagentDraft = { original: policy.allowed, allowed: new Set(policy.allowed) };
+    subagentDraft = { original: policy.allowed, allowed: new Set(policy.allowed),
+      savedModelUses: modelUsesByKey(policy.uses), pendingModelUses: new Map() };
     $('subagent-choice').hidden = false;
     renderSubagentPolicy();
   } catch (error) {
@@ -2999,8 +2973,11 @@ $('subagents-save').onclick = async () => {
   $('subagent-choice').inert = true;
   $('subagents-save').disabled = true;
   try {
-    const saved = await api['subagent-policy-save']({ mode: 'selected', allowed: [...subagentDraft.allowed] });
+    const saved = await api['subagent-policy-save']({ mode: 'selected', allowed: [...subagentDraft.allowed],
+      changes: [...subagentDraft.pendingModelUses] });
     subagentDraft.original = saved.allowed;
+    subagentDraft.savedModelUses = modelUsesByKey(saved.uses);
+    subagentDraft.pendingModelUses.clear();
     renderSubagentPolicy();
     $('subagent-status').textContent = 'Gespeichert.';
   } catch (error) { $('subagent-status').textContent = error.message; }
@@ -3147,11 +3124,11 @@ function closeProviderPanel() {
 $('settings-open').onclick = () => openSettings();
 $('settings-close').onclick = () => {
   if (providerBusy) closeProviderPanel();
-  else if (!subagentSaving && !modelSettingsSaving && !templateView.pending() && !runtimeUpdateView.isInstalling()) settingsDialog.close();
+  else if (!subagentSaving && !templateView.pending() && !runtimeUpdateView.isInstalling()) settingsDialog.close();
 };
 settingsDialog.oncancel = event => {
   if (providerBusy) { event.preventDefault(); closeProviderPanel(); }
-  else if (subagentSaving || modelSettingsSaving || templateView.pending() || runtimeUpdateView.isInstalling()) event.preventDefault();
+  else if (subagentSaving || templateView.pending() || runtimeUpdateView.isInstalling()) event.preventDefault();
 };
 settingsDialog.addEventListener('close', () => {
   templateView.closePicker();
@@ -3510,19 +3487,12 @@ function applyAppearance(value) {
   appearance = ['dark', 'light', 'system'].includes(value) ? value : 'dark';
   document.documentElement.dataset.appearance = appearance === 'system' ? (systemDark.matches ? 'dark' : 'light') : appearance;
   appearanceOptions.querySelector(`[value="${appearance}"]`).checked = true;
-  const next = document.documentElement.dataset.appearance === 'dark' ? 'Hell' : 'Dunkel';
-  $('appearance-toggle').title = `Zu „${next}“ wechseln`;
-  $('appearance-toggle').setAttribute('aria-label', $('appearance-toggle').title);
 }
 try { applyAppearance(localStorage.getItem('pi-desktop-appearance')); } catch { applyAppearance('dark'); }
 systemDark.addEventListener('change', () => { if (appearance === 'system') applyAppearance('system'); });
 appearanceOptions.onchange = event => {
   applyAppearance(event.target.value);
   try { localStorage.setItem('pi-desktop-appearance', appearance); } catch { /* Appearance still applies in this window. */ }
-};
-$('appearance-toggle').onclick = () => {
-  const next = document.documentElement.dataset.appearance === 'dark' ? 'light' : 'dark';
-  appearanceOptions.querySelector(`[value="${next}"]`).click();
 };
 const fontFamilySelect = $('font-family'), fontSizeInput = $('font-size');
 let selectedFontFamily = 'design', selectedFontSize = 15;

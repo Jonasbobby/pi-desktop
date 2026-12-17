@@ -68,7 +68,7 @@ async function verifyLiveScroll(window, run) {
   await run(`document.querySelector('.theme-option[value=blue]').click();`);
   await layout();
   await assertReading('changing the accent and answer logos');
-  await run(`document.getElementById('appearance-toggle').click();`);
+  await run(`document.querySelector('[name="appearance"][value="light"]').click();`);
   await layout();
   await assertReading('switching to light mode');
 

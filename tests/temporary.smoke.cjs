@@ -142,12 +142,13 @@ if (!process.versions.electron) {
     if (phase === 'write') {
       const initial = await run("return window.pi['subagent-policy']();");
       assert.equal(initial.mode, 'selected');
-      assert.deepEqual(initial.allowed.sort(), [...allowed, model].sort(), 'the former provider default becomes a fixed selection');
+      assert.deepEqual([...initial.allowed].sort(), [...allowed, model].sort(), 'the former provider default becomes a fixed selection');
       const savePolicy = (mode, list) => run(`return window.pi['subagent-policy-save'](${JSON.stringify({ mode, allowed: list })});`);
-      await savePolicy('selected', allowed);
-      const saveUses = value => run(`return window.pi['subagent-uses-save'](${JSON.stringify(value)});`);
+      const saveUses = changes => run(`return window.pi['subagent-policy-save'](${JSON.stringify({ mode: 'selected', allowed, changes })});`);
+      await assert.rejects(saveUses([[model, ['invalid']]]), /Ungültige Einsatzstufen/);
+      assert.deepEqual(await run("return window.pi['subagent-policy']();"), initial, 'invalid tiers leave permissions unchanged');
       const used = await saveUses(changes);
-      assert.deepEqual(used, { mode: 'selected', allowed, uses: stagedUses }, 'tier edits do not change the allowed pool');
+      assert.deepEqual(used, { mode: 'selected', allowed, uses: stagedUses }, 'permissions and tiers are saved together');
       assert.deepEqual((await saveUses([[model, ['advanced']]])).uses, [stagedUses[1]], 'deselecting removes only one tier');
       const reset = await saveUses([[model, []]]);
       assert.deepEqual(reset, { mode: 'selected', allowed, uses: [] }, 'automatic removes the assignment');
