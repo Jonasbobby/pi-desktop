@@ -44,6 +44,11 @@ app.whenReady().then(async () => {
       $('git-branch').textContent, visible($('appearance-toggle')), $('draft').value];
   `), ['standard', false, 'obsidian', 'green', 'Obsidian-Glas · Grün', 'brand', 'main / Testchat 0', true,
     true, 'feature/demo', true, 'Testentwurf']);
+  assert.equal(await run(`
+    const glass = getComputedStyle($('navigation'), '::before');
+    return glass.backgroundImage.startsWith('radial-gradient(') && glass.backgroundImage.includes('linear-gradient(')
+      && glass.backgroundPosition.startsWith('0% 100%') && glass.backgroundRepeat.startsWith('no-repeat');
+  `), true, 'the lower-left light and the existing glass tint render together');
   assert.deepEqual(await run(`
     $('navigation-toggle').click();
     const collapsed = $('navigation').hidden && visible($('navigation-toggle'));

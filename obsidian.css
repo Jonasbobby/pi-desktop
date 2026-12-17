@@ -25,12 +25,15 @@
   --glass-base: linear-gradient(139deg, light-dark(#c8c0dc, #94929f), light-dark(#e4e1f1, #636475) 29%, light-dark(#d9d6e5, #373845) 65%, light-dark(#cdc8d7, #32323c));
   --glass-tint: light-dark(#f6f5f799, #17171ec4);
   --glass-edge: light-dark(#30234022, #ffffff20);
+  --glass-light: radial-gradient(ellipse 95% 100% at left bottom,
+    light-dark(#ffffffa6, color-mix(in srgb, var(--accent) 13%, transparent)), transparent)
+    left bottom / min(100%, 240px) min(32%, 210px) no-repeat;
   --active-chat-background: light-dark(#ffffffac, color-mix(in srgb, var(--accent) 13%, transparent));
 }
 /* The prototype's purple is already in sRGB; don't rotate it a second time. */
 :is(:root, .theme-card)[data-design="obsidian"][data-accent="purple"] { --hue: h; }
 .theme-card[data-design="obsidian"] .theme-preview-sidebar {
-  background: linear-gradient(var(--glass-tint), var(--glass-tint)), var(--glass-base);
+  background: var(--glass-light), linear-gradient(var(--glass-tint), var(--glass-tint)), var(--glass-base);
 }
 .theme-card[data-design="obsidian"] .theme-preview-sidebar::before {
   background: url('obsidian-logo.svg') center / contain no-repeat;
@@ -57,7 +60,7 @@
   }
   .sidebar::before {
     content: ''; position: absolute; inset: 0; z-index: -1; pointer-events: none;
-    background: linear-gradient(135deg, #ffffff06, transparent 35%), var(--glass-tint);
+    background: var(--glass-light), linear-gradient(135deg, #ffffff06, transparent 35%), var(--glass-tint);
     backdrop-filter: blur(24px) saturate(115%); box-shadow: inset 0 1px #ffffff0a;
   }
   .brand { height: 76px; flex: none; padding: 0 0 0 6px; font-size: 1.4rem; letter-spacing: -.7px; white-space: nowrap; }
