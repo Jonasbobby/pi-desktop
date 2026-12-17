@@ -88,7 +88,7 @@ const askPicker = createPicker(askPickerRoot, {
 const chatMedia = createChatMedia({ api, mk, imagePreview });
 const md = new marked.Marked({ gfm: true });
 md.use({ renderer: {
-  html: () => '', image: chatMedia.marker,
+  html: () => '', image: chatMedia.marker, link: chatMedia.markdownLink,
   // Read-only markers without widening the sanitizer to input elements.
   checkbox: ({ checked }) => checked ? '☑ ' : '☐ ',
 } });
@@ -100,13 +100,7 @@ function markdownFragment(html, { codeBlocks = false, streaming = false, deferSy
     ALLOWED_ATTR: ['href', 'title', 'start'], ALLOW_DATA_ATTR: false, ALLOW_ARIA_ATTR: false,
     ADD_ATTR: (attr, tag) => codeBlocks && tag === 'code' && attr === 'class',
   });
-  for (const link of fragment.querySelectorAll('a')) {
-    try {
-      const url = new URL(link.getAttribute('href'));
-      if (!['https:', 'http:'].includes(url.protocol)) throw new Error();
-      link.href = url.href;
-    } catch { link.removeAttribute('href'); }
-  }
+  chatMedia.prepareLinks(fragment);
   if (codeBlocks) {
     chatMedia.decorate(fragment);
     decorateCodeBlocks(fragment, streaming, deferSyntax);
@@ -276,7 +270,7 @@ function openMarkdownLink(event, onError) {
   const link = event.target.closest('a');
   if (!link) return;
   event.preventDefault();
-  if (link.hasAttribute('href')) api.link(link.href).catch(error => onError(error.message));
+  if (link.hasAttribute('href')) api.link(link.dataset.localTarget ?? link.href).catch(error => onError(error.message));
 }
 function add(node) { chat.append(node); $('empty').hidden = true; }
 function card(type, label) {

@@ -305,6 +305,28 @@ app.whenReady().then(async () => {
     }
     return !dialog.open;
   `), true, 'user, assistant and downloaded images can be enlarged');
+  const literal = 'Siehe "C:\\Mein Projekt\\Foto.png" oder ../docs/Notiz.md und www.example.org.';
+  assert.deepEqual(await run(`
+    const node = document.createElement('div');
+    chatMedia.userText(node, ${JSON.stringify(literal)});
+    return [node.textContent, ...Array.from(node.querySelectorAll('a'), a => a.dataset.localTarget ?? a.href)];
+  `), [literal, 'C:\\Mein Projekt\\Foto.png', '../docs/Notiz.md', 'https://www.example.org/']);
+  const localMarkdown = [
+    '[**Farbmenü**](../pi-desktop-falz/Farbpaare.html)', '[Bild](./Mein%20Bild.png)',
+    '[Ordner](<C:\\Test Ordner\\Projekt>)', '[Datei](file:///C:/Test%20Ordner/index.html)',
+    'Siehe ../docs/test.pdf und `C:\\Test Ordner\\Text.txt`.',
+    '[Blockiert](javascript:alert) [Netz](//example.org/file)', '```txt\n../code/kein-link.txt\n```'
+  ].join('\n\n');
+  const requests = await run(`
+    const node = reply();
+    markdown(node, ${JSON.stringify(localMarkdown)}, { codeBlocks: true });
+    const before = testMediaRequests().length;
+    if (!node.querySelector('a strong') || node.querySelector('pre a')) throw Error('formatting or code changed');
+    for (const a of node.querySelectorAll('a[href]')) a.click();
+    return testMediaRequests().slice(before);
+  `);
+  assert.deepEqual(requests, ['../pi-desktop-falz/Farbpaare.html', './Mein Bild.png', 'C:\\Test Ordner\\Projekt',
+    'file:///C:/Test%20Ordner/index.html', '../docs/test.pdf', 'C:\\Test Ordner\\Text.txt'].map(target => ['link', target]));
   assert.deepEqual(pageErrors, []);
   console.log('Streaming smoke test passed: stable Markdown, coalesced updates, code, selection and deferred tool output');
   app.exit(0);

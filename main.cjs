@@ -18,6 +18,7 @@ const { builtins, commandList, parseCommand, modelInfo, modelUsageInfo, findMode
 const { contextFiles, readContext, saveContext, projectContextDraft, createProjectContext, createGlobalContext } = require(path.join(extensionDir, 'context-files.cjs'));
 const { promptImages } = require('./images.cjs');
 const { loadChatImage } = require('./main/chat-image.cjs');
+const { openLocalLink } = require('./main/chat-link.cjs');
 const { promptTextSections } = require('./prompt-attachments.cjs');
 const { createPdfReader } = require('./main/pdf-text.cjs');
 const { readGitStatus, readGitDiff, readGitCommitPreview } = require('./main/git-changes.cjs');
@@ -1482,10 +1483,27 @@ function handlers() {
   });
   handle('chat-image', href => loadChatImage(href));
   handle('link', async href => {
-    if (typeof href !== 'string' || href.length > 4096) return;
-    let url;
-    try { url = new URL(href); } catch { return; }
-    if (!['https:', 'http:'].includes(url.protocol)) return;
+    if (typeof href !== 'string' || href.length > 4096) throw new Error('Ungültiger Link.');
+    if (!/^https?:\/\//i.test(href)) {
+      const generation = chatGeneration, project = currentProject(), owner = window;
+      return openLocalLink(href, {
+        directory: general ? null : cwd, shell,
+        active: () => !quitting && !changing && owner === window && !owner.isDestroyed() &&
+          generation === chatGeneration && project === currentProject(),
+        async confirm({ path: target, action }) {
+          const labels = { html: 'HTML öffnen', folder: 'Ordner öffnen', file: 'Datei öffnen', reveal: 'Im Explorer zeigen' };
+          const note = action === 'html' ? 'HTML kann im Browser Skripte ausführen und Inhalte aus dem Internet laden.'
+            : action === 'reveal' ? 'Diese Datei wird nur markiert, nicht ausgeführt.' : 'Nur öffnen, wenn du dem Ziel vertraust.';
+          const result = await dialog.showMessageBox(owner, {
+            type: 'question', title: 'Lokaler Link', message: `${labels[action]}?`, detail: `${target}\n\n${note}`,
+            buttons: ['Abbrechen', labels[action]], defaultId: 0, cancelId: 0, noLink: true,
+          });
+          return result.response === 1;
+        },
+      });
+    }
+    const url = new URL(href);
+    if (url.username || url.password) throw new Error('Links mit Zugangsdaten werden nicht geöffnet.');
     const confirmed = await askDesktop({ method: 'confirm', title: 'Link im Browser öffnen?',
       message: url.href, confirmLabel: 'Im Browser öffnen', cancelLabel: 'Abbrechen' });
     if (confirmed && !quitting) await shell.openExternal(url.href);

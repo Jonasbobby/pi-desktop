@@ -40,6 +40,7 @@ files:
   - main/project-identity.cjs
   - main/chat-organization.cjs
   - main/chat-image.cjs
+  - main/chat-link.cjs
   - main/message-favorites.cjs
   - main/pdf-text.cjs
   - main/pdf-text-worker.cjs

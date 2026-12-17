@@ -71,13 +71,74 @@ function createChatMedia({ api, mk, imagePreview }) {
     }
   }
 
-  // User text stays literal, including Markdown and HTML. Only turn web URLs into links.
-  function userText(node, text) {
+  // Keep file paths out of navigable URLs, including during Markdown sanitization.
+  const localPrefix = '#pi-local:';
+  const explicitPath = /^(?:\.{1,2}[\\/]|~[\\/]|\/?[a-z]:[\\/]|file:\/\/\/[a-z]:\/)/i;
+  function markdownLink({ href, tokens }) {
+    if (!href || href.length > 4096 || /^[#?]/.test(href) || /^[\\/]{2}/.test(href)) return this.parser.parseInline(tokens);
+    if (/^[a-z][a-z\d+.-]*:/i.test(href) && !explicitPath.test(href)) return false;
+    let target = href;
+    if (!/^file:/i.test(href)) {
+      try { target = decodeURIComponent(href.split(/[?#]/, 1)[0]); } catch { /* Literal percent sign. */ }
+    }
+    return `<a href="${localPrefix}${encodeURIComponent(target.toWellFormed())}">${this.parser.parseInline(tokens)}</a>`;
+  }
+  function localLink(link, target) {
+    link.setAttribute('href', '#');
+    link.dataset.localTarget = target;
+    link.title = target;
+    link.draggable = false;
+    return link;
+  }
+  function prepareLinks(fragment) {
+    for (const link of fragment.querySelectorAll('a')) {
+      const href = link.getAttribute('href');
+      try {
+        if (href?.startsWith(localPrefix)) {
+          localLink(link, decodeURIComponent(href.slice(localPrefix.length)));
+          continue;
+        }
+        const url = new URL(href);
+        if (!['https:', 'http:'].includes(url.protocol)) throw new Error();
+        link.href = url.href;
+      } catch { link.removeAttribute('href'); }
+    }
+    const walker = document.createTreeWalker(fragment, NodeFilter.SHOW_TEXT);
+    const paths = [];
+    while (walker.nextNode()) {
+      const node = walker.currentNode;
+      if (!node.parentElement?.closest('pre, a, span[title]') && /[\\/]/.test(node.data)) paths.push(node);
+    }
+    for (const node of paths) {
+      const part = document.createDocumentFragment();
+      if (node.parentElement?.matches('code')) {
+        if (!explicitPath.test(node.data) || node.length > 4096 || /[\r\n]/.test(node.data)) continue;
+        part.append(localLink(mk('a', '', node.data), node.data));
+      } else if (!appendLinks(part, node.data, false)) continue;
+      node.replaceWith(part);
+    }
+  }
+
+  // Keep user text literal. GFM already handles web addresses in assistant messages.
+  function appendLinks(node, text, includeWeb) {
     let offset = 0;
-    for (const match of text.matchAll(/\bhttps?:\/\/[^\s<>"'`]+/gi)) {
-      if (match[0].length > 4096) continue;
-      // Keep balanced brackets in paths and IPv6 hosts. A final ! may be part of a query.
+    const pattern = /\b(?:https?:\/\/|www\.)[^\s<>"'`]+|(?<![\w/\\:])(?:\.{1,2}[\\/]|~[\\/]|[a-z]:[\\/]|file:\/\/\/[a-z]:\/)[^\s<>"'`]*/gi;
+    for (const match of text.matchAll(pattern)) {
+      if (match.index < offset || match[0].length > 4096) continue;
       let raw = match[0];
+      const quote = text[match.index - 1];
+      if (explicitPath.test(raw) && ['"', "'", '`'].includes(quote)) {
+        const end = text.indexOf(quote, match.index + raw.length);
+        if (end >= 0 && end - match.index <= 4096) {
+          const quoted = text.slice(match.index, end);
+          if (!/[\r\n]/.test(quoted)) {
+            node.append(text.slice(offset, match.index), localLink(mk('a', '', quoted), quoted));
+            offset = end;
+            continue;
+          }
+        }
+      }
+      // Keep balanced brackets in paths and IPv6 hosts. A final ! may be part of a query.
       const pairs = new Map([[')', '('], [']', '['], ['}', '{']]);
       const balance = new Map();
       for (const [close, open] of pairs) balance.set(close, raw.split(close).length - raw.split(open).length);
@@ -87,14 +148,19 @@ function createChatMedia({ api, mk, imagePreview }) {
         else if (!'.,;:'.includes(last) || raw.includes('?')) break;
         raw = raw.slice(0, -1);
       }
-      let url;
-      try { url = new URL(raw); } catch { continue; }
       const link = mk('a', '', raw);
-      link.href = url.href;
+      if (explicitPath.test(raw)) {
+        localLink(link, raw);
+      } else {
+        if (!includeWeb) continue;
+        try { link.href = new URL(/^www\./i.test(raw) ? `https://${raw}` : raw).href; } catch { continue; }
+      }
       node.append(text.slice(offset, match.index), link);
       offset = match.index + raw.length;
     }
-    node.append(text.slice(offset));
+    if (offset || includeWeb) node.append(text.slice(offset));
+    return offset > 0;
   }
-  return { marker, decorate, attachments, userText, close: () => viewer.close() };
+  function userText(node, text) { appendLinks(node, text, true); }
+  return { marker, decorate, attachments, userText, markdownLink, prepareLinks, close: () => viewer.close() };
 }
