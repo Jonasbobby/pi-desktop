@@ -714,11 +714,8 @@ document.addEventListener('pointerdown', event => {
 });
 document.addEventListener('keydown', event => {
   if (event.key === 'Escape') {
-    const menu = settingsDialog.querySelector('.model-use-menu:popover-open');
-    if (menu) {
+    if (subagentSettings.closePicker()) {
       event.preventDefault();
-      menu.hidePopover();
-      menu.previousElementSibling.focus({ preventScroll: true });
       return;
     }
     if (answerDetails.matches(':popover-open')) return;
@@ -838,7 +835,7 @@ function renderModels() {
     : { label: models.length ? 'Modell auswählen' : 'Kein Modell verfügbar' };
   modelPicker.set([...templateRows, ...modelRows], activeTemplate ? `template:${activeTemplate.id}` : index, fallback);
   if (settingsPanelActive('models') && pendingVisibleModels) renderModelVisibility();
-  if (settingsPanelActive('subagents') && subagentDraft) renderSubagentPolicy();
+  subagentSettings.refresh();
   renderThinking();
   renderQuota();
 }
@@ -1807,6 +1804,7 @@ const taskUseLabels = new Map([
   ['medium', 'Mittlere Aufgaben'], ['complex', 'Schwere Aufgaben'], ['advanced', 'Sehr schwere Aufgaben'],
 ]);
 const subagentSelectionLabels = new Map([
+  ['priority', 'Entspricht deiner festgelegten Reihenfolge für diese Stufe.'],
   ['single-fit', 'Einziges verfügbares, freigegebenes Modell, das zur Aufgabe passt.'],
   ['reasoning', 'Für die komplexe Aufgabe wurde ein Modell mit Denkfunktion bevorzugt.'],
   ['current-model', 'Für die komplexe Aufgabe wurde das passende, freigegebene Hauptmodell bevorzugt.'],
@@ -2777,8 +2775,11 @@ $('usage-close').onclick = () => usageDialog.close();
 const providerPanel = settingsPanels.providers, visibilitySearch = $('models-search');
 const visibleModelsOnly = $('models-active-only');
 const templateView = createAgentTemplatesPanel({ api, confirmAction, thinkingLabels, onChange: setTemplateChoices });
+const subagentSettings = createSubagentSettings({
+  api, mk, modelKey, getModels: () => models, openSettings, settingsPanelActive, settingsSwitchBlocked,
+});
 function settingsSwitchBlocked(panel) {
-  return subagentSaving || templateView.pending() || runtimeUpdateView.isInstalling()
+  return subagentSettings.isSaving() || templateView.pending() || runtimeUpdateView.isInstalling()
     || (activeSettingsPanel === 'providers' && providerBusy && panel !== 'providers');
 }
 function selectSettingsPanel(panel, { focus = false } = {}) {
@@ -2788,6 +2789,7 @@ function selectSettingsPanel(panel, { focus = false } = {}) {
   if (panel === 'providers') panelBeforeProvider = activeSettingsPanel;
   if (activeSettingsPanel === 'providers' && !providerBusy) { providerPicker.close(); clearAuthPanel(); }
   if (activeSettingsPanel === 'templates') templateView.closePicker();
+  if (activeSettingsPanel === 'subagents') subagentSettings.closePicker(false);
   activeSettingsPanel = panel;
   for (const [name, node] of Object.entries(settingsPanels)) node.hidden = name !== panel;
   for (const button of settingsDialog.querySelectorAll('.settings-nav-button')) {
@@ -2807,77 +2809,12 @@ function openSettings(panel = activeSettingsPanel) {
   selectSettingsPanel(panel, { focus: true });
 }
 let pendingVisibleModels;
-function modelUsesByKey(uses) {
-  const grouped = new Map();
-  for (const [key, level] of uses) {
-    if (!grouped.has(key)) grouped.set(key, []);
-    grouped.get(key).push(level);
-  }
-  return grouped;
-}
 function updateModelVisibilityStatus() {
   const count = models.filter(model => pendingVisibleModels.has(modelKey(model))).length;
   $('models-save').disabled = count === 0;
   $('models-all').disabled = $('models-none').disabled = visibilitySearch.disabled = visibleModelsOnly.disabled = !models.length;
   $('models-status').textContent = !models.length ? 'Öffne zuerst ein Projekt, um seine verfügbaren Modelle zu sehen.'
     : !count ? 'Wähle mindestens ein Modell aus.' : `${count} von ${models.length} Modellen im Chat sichtbar.`;
-}
-function modelUseField(model, key, index) {
-  const field = mk('div', 'model-use-field');
-  const trigger = mk('button', 'model-use-trigger');
-  const caption = mk('span', 'model-use-caption');
-  trigger.type = 'button';
-  trigger.append(caption);
-  field.append(mk('span', '', 'Subagenten-Einsatz'), trigger);
-  const { savedModelUses, pendingModelUses } = subagentDraft;
-
-  const title = `Subagenten-Einsatz für ${model.name} (${model.provider}/${model.id})`;
-  const menu = mk('div', 'model-use-menu');
-  menu.id = `model-use-menu-${index}`;
-  menu.popover = 'auto';
-  menu.setAttribute('role', 'group');
-  menu.setAttribute('aria-label', title);
-  trigger.popoverTargetElement = menu;
-  const original = savedModelUses.get(key) || [];
-  const selected = pendingModelUses.get(key) || original;
-  const checks = [];
-  for (const [level, text] of taskUseLabels) {
-    if (level === 'automatic') continue;
-    const label = mk('label', 'model-use-option'), check = mk('input');
-    check.type = 'checkbox';
-    check.value = level;
-    check.checked = selected.includes(level);
-    check.onchange = updateSelection;
-    checks.push(check);
-    label.append(check, mk('span', '', text));
-    menu.append(label);
-  }
-  const reset = mk('button', 'model-use-reset', 'Automatisch');
-  reset.type = 'button';
-  reset.onclick = () => {
-    for (const check of checks) check.checked = false;
-    checks[0].focus();
-    updateSelection();
-  };
-  function updateCaption(levels) {
-    const full = levels.map(level => taskUseLabels.get(level)).join(', ') || taskUseLabels.get('automatic');
-    const short = { trivial: 'Sehr leicht', simple: 'Leicht', medium: 'Mittel', complex: 'Schwer', advanced: 'Sehr schwer' };
-    caption.textContent = levels.length > 2 ? `${levels.length} Stufen` : levels.map(level => short[level]).join(', ') || full;
-    trigger.title = full;
-    trigger.setAttribute('aria-label', `${title}: ${full}`);
-    reset.disabled = !levels.length;
-  }
-  function updateSelection() {
-    const levels = checks.filter(check => check.checked).map(check => check.value);
-    if (levels.length === original.length && levels.every(level => original.includes(level))) pendingModelUses.delete(key);
-    else pendingModelUses.set(key, levels);
-    updateCaption(levels);
-    syncSubagentPolicy();
-  }
-  updateCaption(checks.filter(check => check.checked).map(check => check.value));
-  menu.append(reset);
-  field.append(menu);
-  return field;
 }
 function renderModelVisibility() {
   const list = $('models-list');
@@ -2944,112 +2881,6 @@ $('models-save').onclick = () => {
   renderModels();
   sync();
   $('models-status').textContent += ' Gespeichert.';
-};
-const subagentSearch = $('subagent-search'), allowedModelsOnly = $('subagents-active-only');
-let subagentDraft, subagentRead = 0, subagentSaving = false;
-const subagentModels = () => models.filter(model => !model.virtual);
-function syncSubagentPolicy() {
-  const candidates = subagentModels();
-  const count = candidates.filter(model => subagentDraft.allowed.has(modelKey(model))).length;
-  $('subagents-all').disabled = !candidates.length;
-  $('subagents-provider').disabled = !candidates.some(model => model.provider === currentModel?.provider);
-  $('subagents-save').disabled = subagentSaving;
-  const changed = subagentDraft.pendingModelUses.size;
-  $('subagent-status').textContent = `${count} von ${candidates.length} verfügbaren Modellen ausgewählt.` +
-    (changed ? ` Einsatzstufen geändert: ${changed}.` : '');
-}
-function renderSubagentPolicy() {
-  if (!subagentDraft) return;
-  const list = $('subagent-models');
-  list.replaceChildren();
-  const query = subagentSearch.value.trim().toLowerCase();
-  const visible = key => !allowedModelsOnly.checked || subagentDraft.allowed.has(key);
-  const available = subagentModels();
-  const keys = new Set(available.map(modelKey));
-  function addChoice(key, name, provider, model) {
-    const check = mk('input'), label = mk('label', 'model-filter-item');
-    check.type = 'checkbox';
-    check.checked = subagentDraft.allowed.has(key);
-    check.onchange = () => {
-      if (check.checked) subagentDraft.allowed.add(key);
-      else subagentDraft.allowed.delete(key);
-      if (allowedModelsOnly.checked) renderSubagentPolicy();
-      else syncSubagentPolicy();
-    };
-    const description = mk('span', 'model-setting-name');
-    description.append(mk('span', '', name), mk('small', '', provider));
-    label.append(check, description);
-    const row = mk('div', 'model-setting-row');
-    row.append(label);
-    if (model) row.append(modelUseField(model, key, list.childElementCount));
-    list.append(row);
-  }
-  let missing = false;
-  for (const key of new Set([...subagentDraft.original, ...subagentDraft.allowed])) {
-    if (keys.has(key) || !visible(key)) continue;
-    const [provider, id] = JSON.parse(key);
-    if (!`${provider}/${id}`.toLowerCase().includes(query)) continue;
-    if (!missing) list.append(mk('p', 'usage-note', 'Nicht verfügbar – Haken entfernen und speichern, um die Freigabe zu widerrufen.'));
-    missing = true;
-    addChoice(key, id, provider);
-  }
-  const matches = available.filter(model => visible(modelKey(model)) && `${model.name} ${model.provider} ${model.id}`.toLowerCase().includes(query));
-  if (missing && matches.length) list.append(mk('p', 'usage-note', 'Verfügbare Modelle'));
-  for (const model of matches) {
-    addChoice(modelKey(model), model.name, `${model.provider}/${model.id}`, model);
-  }
-  if (!list.childElementCount) list.append(mk('p', 'usage-note', 'Keine Treffer.'));
-  syncSubagentPolicy();
-}
-$('subagents-open').onclick = async () => {
-  if (settingsSwitchBlocked('subagents')) return;
-  const read = ++subagentRead;
-  subagentDraft = undefined;
-  allowedModelsOnly.checked = false;
-  $('subagent-choice').hidden = true;
-  $('subagents-save').disabled = true;
-  $('subagent-status').textContent = 'Einstellung wird geladen …';
-  subagentSearch.value = '';
-  openSettings('subagents');
-  try {
-    const policy = await api['subagent-policy']();
-    if (read !== subagentRead || !settingsPanelActive('subagents')) return;
-    subagentDraft = { original: policy.allowed, allowed: new Set(policy.allowed),
-      savedModelUses: modelUsesByKey(policy.uses), pendingModelUses: new Map() };
-    $('subagent-choice').hidden = false;
-    renderSubagentPolicy();
-  } catch (error) {
-    if (read === subagentRead) $('subagent-status').textContent = error.message;
-  }
-};
-function selectSubagentModels(selection) {
-  subagentDraft.allowed = new Set(selection.map(modelKey));
-  renderSubagentPolicy();
-}
-$('subagents-all').onclick = () => selectSubagentModels(subagentModels());
-$('subagents-provider').onclick = () => selectSubagentModels(subagentModels().filter(model => model.provider === currentModel?.provider));
-$('subagents-none').onclick = () => selectSubagentModels([]);
-allowedModelsOnly.onchange = renderSubagentPolicy;
-subagentSearch.oninput = renderSubagentPolicy;
-$('subagents-save').onclick = async () => {
-  if (!subagentDraft || subagentSaving || $('subagents-save').disabled) return;
-  subagentSaving = true;
-  $('subagent-choice').inert = true;
-  $('subagents-save').disabled = true;
-  try {
-    const saved = await api['subagent-policy-save']({ mode: 'selected', allowed: [...subagentDraft.allowed],
-      changes: [...subagentDraft.pendingModelUses] });
-    subagentDraft.original = saved.allowed;
-    subagentDraft.savedModelUses = modelUsesByKey(saved.uses);
-    subagentDraft.pendingModelUses.clear();
-    renderSubagentPolicy();
-    $('subagent-status').textContent = 'Gespeichert.';
-  } catch (error) { $('subagent-status').textContent = error.message; }
-  finally {
-    subagentSaving = false;
-    $('subagent-choice').inert = false;
-    $('subagents-save').disabled = false;
-  }
 };
 let providers = [], selectedProvider, providerBusy = false, providerMode = 'login', providerLoad = 0;
 const providerPicker = createPicker($('provider-select'), {
@@ -3188,14 +3019,15 @@ function closeProviderPanel() {
 $('settings-open').onclick = () => openSettings();
 $('settings-close').onclick = () => {
   if (providerBusy) closeProviderPanel();
-  else if (!subagentSaving && !templateView.pending() && !runtimeUpdateView.isInstalling()) settingsDialog.close();
+  else if (!subagentSettings.isSaving() && !templateView.pending() && !runtimeUpdateView.isInstalling()) settingsDialog.close();
 };
 settingsDialog.oncancel = event => {
   if (providerBusy) { event.preventDefault(); closeProviderPanel(); }
-  else if (subagentSaving || templateView.pending() || runtimeUpdateView.isInstalling()) event.preventDefault();
+  else if (subagentSettings.isSaving() || templateView.pending() || runtimeUpdateView.isInstalling()) event.preventDefault();
 };
 settingsDialog.addEventListener('close', () => {
   templateView.closePicker();
+  subagentSettings.closePicker(false);
   providerPicker.close();
   if (!providerBusy) clearAuthPanel();
 });

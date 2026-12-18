@@ -33,7 +33,7 @@ const { createChatSearch } = require('./chat-search-worker.cjs');
 const { chatMessageChecksum } = require('./chat-entry-target.cjs');
 const { chatMessageMatches } = require('./chat-fulltext.cjs');
 const { windowIconPixels } = require('./app-icon.cjs');
-const { normalizePolicy, parsePolicy, fixedPolicy, validModelUses, validModelChanges } = require(path.join(extensionDir, 'subagent-routing.cjs'));
+const { normalizePolicy, parsePolicy, fixedPolicy, validModelUses, validModelChanges, validTiers, normalizeTiers, tiersToAllowedAndUses } = require(path.join(extensionDir, 'subagent-routing.cjs'));
 const bridge = path.join(extensionDir, 'desktop-bridge.ts');
 const cwdGuard = path.join(unpackedApp, 'main', 'project-cwd.cjs');
 const chatIndex = createChatIndex(path.join(unpackedApp, 'chat-index.cjs'));
@@ -1233,6 +1233,13 @@ function handlers() {
     assertSubagentPolicyIdle();
     const previous = readSubagentPolicy();
     if (value?.mode !== 'selected') throw new Error('Bitte die Modelle einzeln freigeben.');
+    if (value.tiers !== undefined) {
+      if (!validTiers(value.tiers)) throw new Error('Ungültige Einsatzstufen für Subagenten.');
+      const tiers = normalizeTiers(value.tiers);
+      const { allowed, uses } = tiersToAllowedAndUses(tiers);
+      if (!validModelUses(uses)) throw new Error('Es können höchstens 1.000 Modelle eingestuft werden.');
+      return saveSubagentPolicy(parsePolicy({ mode: 'selected', allowed, uses, tiers }));
+    }
     const policy = parsePolicy({ mode: 'selected', allowed: value.allowed, uses: previous.uses });
     const { changes = [] } = value;
     if (!validModelChanges(changes)) throw new Error('Ungültige Einsatzstufen für Subagenten.');

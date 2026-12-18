@@ -35,6 +35,7 @@
   <script defer src="renderer/git-commit-preview.js"></script>
   <script defer src="renderer/git-push-preview.js"></script>
   <script defer src="renderer/git-changes.js"></script>
+  <script defer src="renderer/subagent-settings.js"></script>
   <script defer src="renderer.js"></script>
 </head>
 <body>
@@ -396,20 +397,29 @@
           </section>
           <section id="subagents-panel" class="settings-panel" data-settings-panel="subagents" aria-labelledby="subagents-title" tabindex="-1" hidden>
             <h3 id="subagents-title" class="settings-panel-title">Subagenten</h3>
-            <p class="usage-note">Pi wählt nur aus freigegebenen Modellen, auch wenn sie im Chat-Menü ausgeblendet sind. Im Dropdown „Subagenten-Einsatz“ kannst du mehrere Aufgabenstufen wählen. Ohne Markierung gilt „Automatisch“: Das Modell kommt infrage, wenn kein geeignetes freigegebenes Modell für diese Stufe markiert ist. Andere Anbieter können separate Kosten verursachen.</p>
-            <p class="usage-note">Neue Modelle sind nicht automatisch freigegeben. Ohne Auswahl starten keine Subagenten.</p>
-            <div id="subagent-choice" hidden>
-              <input id="subagent-search" type="search" aria-label="Subagent-Modelle suchen" placeholder="Modelle suchen …" autocomplete="off">
-              <label class="model-filter-item"><input id="subagents-active-only" type="checkbox"> Nur aktivierte Modelle</label>
-              <div class="model-filter-actions">
-                <button id="subagents-all" class="secondary" type="button">Alle auswählen</button>
-                <button id="subagents-provider" class="secondary" type="button">Nur aktueller Anbieter</button>
-                <button id="subagents-none" class="secondary" type="button">Alle abwählen</button>
+            <p class="usage-note">Ordne jeder Aufgabenstufe Modelle in deiner gewünschten Reihenfolge zu. Fällt ein Modell aus, springt automatisch das nächste ein; leere Stufen nutzen die nächste belegte Nachbarstufe. Andere Anbieter können separate Kosten verursachen.</p>
+            <div id="subagent-choice" class="subagent-choice" hidden>
+              <div id="subagent-tiers" class="subagent-tiers" role="tablist" aria-label="Aufgabenstufen"></div>
+              <div class="subagent-tier-section" role="tabpanel">
+                <div class="subagent-tier-head">
+                  <div>
+                    <h4 id="subagent-tier-title" class="subagent-tier-title"></h4>
+                    <p id="subagent-tier-desc" class="subagent-tier-desc"></p>
+                  </div>
+                  <div>
+                    <button id="subagent-add-model" class="primary" type="button" aria-expanded="false" aria-controls="subagent-model-picker">+ Modell hinzufügen</button>
+                    <div id="subagent-model-picker" class="subagent-model-picker" role="group" aria-label="Modell zur Stufe hinzufügen">
+                      <input id="subagent-picker-search" type="search" aria-label="Subagent-Modelle suchen" placeholder="Modell oder Anbieter suchen …" autocomplete="off">
+                      <div id="subagent-picker-list" class="subagent-picker-list"></div>
+                    </div>
+                  </div>
+                </div>
+                <div id="subagent-tier-list" class="subagent-tier-list" role="list" aria-label="Priorisierte Modellliste"></div>
               </div>
-              <div id="subagent-models" class="model-filter-list" role="group" aria-label="Erlaubte Subagent-Modelle"></div>
             </div>
             <p id="subagent-status" class="usage-note" role="status"></p>
             <div class="actions">
+              <button id="subagents-discard" class="secondary" type="button" disabled>Verwerfen</button>
               <button id="subagents-save" class="primary" type="button" disabled>Speichern</button>
             </div>
           </section>

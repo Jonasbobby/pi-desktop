@@ -33,9 +33,86 @@ function groupModelUses(uses) {
   }
   return grouped;
 }
+const emptyTiers = () => Object.fromEntries(taskLevels.map(level => [level, []]));
+function validTiers(value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  const keys = Object.keys(value);
+  if (keys.some(key => !taskLevels.includes(key))) return false;
+  const unique = new Set();
+  for (const level of taskLevels) {
+    const entries = value[level];
+    if (entries === undefined) continue;
+    if (!Array.isArray(entries) || entries.length > 1000) return false;
+    const seen = new Set();
+    for (const key of entries) {
+      if (!isModelKey(key) || JSON.stringify(JSON.parse(key)) !== key || seen.has(key)) return false;
+      seen.add(key);
+      unique.add(key);
+    }
+  }
+  return unique.size <= 1000;
+}
+function normalizeTiers(value) {
+  const tiers = emptyTiers();
+  if (!value || typeof value !== 'object') return tiers;
+  for (const level of taskLevels) {
+    const entries = Array.isArray(value[level]) ? value[level] : [];
+    const seen = new Set();
+    for (const key of entries) {
+      if (!isModelKey(key)) continue;
+      const canonical = JSON.stringify(JSON.parse(key));
+      if (seen.has(canonical)) continue;
+      seen.add(canonical);
+      tiers[level].push(canonical);
+    }
+  }
+  return tiers;
+}
+function tiersToAllowedAndUses(tiers) {
+  const allowed = [];
+  const seen = new Set();
+  const uses = [];
+  for (const level of taskLevels) {
+    for (const key of tiers[level] || []) {
+      if (!seen.has(key)) {
+        seen.add(key);
+        allowed.push(key);
+      }
+      uses.push([key, level]);
+    }
+  }
+  return { allowed, uses };
+}
+function policyToTiers(policy) {
+  if (policy?.tiers && validTiers(policy.tiers)) return normalizeTiers(policy.tiers);
+  const tiers = emptyTiers();
+  if (!policy || policy.mode !== 'selected') return tiers;
+  const allowed = [...new Set((policy.allowed || []).filter(isModelKey).map(key => JSON.stringify(JSON.parse(key))))];
+  const allowedSet = new Set(allowed);
+  const assigned = new Set();
+  for (const pair of policy.uses || []) {
+    if (!Array.isArray(pair) || pair.length !== 2) continue;
+    const [rawKey, level] = pair;
+    if (!isModelKey(rawKey) || !taskLevels.includes(level)) continue;
+    const key = JSON.stringify(JSON.parse(rawKey));
+    if (!allowedSet.has(key)) continue;
+    assigned.add(key);
+    if (!tiers[level].includes(key)) tiers[level].push(key);
+  }
+  // Carry over legacy "Automatisch" models (allowed without explicit tier) to the end of each tier so nothing disappears on upgrade.
+  for (const key of allowed) {
+    if (assigned.has(key)) continue;
+    for (const level of taskLevels) {
+      if (!tiers[level].includes(key)) tiers[level].push(key);
+    }
+  }
+  return tiers;
+}
 function normalizePolicy(value) {
   if (!modes.includes(value?.mode) || !Array.isArray(value?.allowed)) return { mode: 'provider', allowed: [], uses: [] };
-  return { mode: value.mode, allowed: [...new Set(value.allowed.filter(isModelKey))], uses: validModelUses(value.uses) ? value.uses : [] };
+  const base = { mode: value.mode, allowed: [...new Set(value.allowed.filter(isModelKey))], uses: validModelUses(value.uses) ? value.uses : [] };
+  if (value.tiers !== undefined && validTiers(value.tiers)) base.tiers = normalizeTiers(value.tiers);
+  return base;
 }
 const isOllama = model => model.provider?.toLowerCase() === 'ollama';
 const isAntigravityAcp = model => ['antigravity-acp', 'antigravity-acp-cli'].includes(model.provider?.toLowerCase());
@@ -50,7 +127,9 @@ function fixedPolicy(policy, models, provider) {
   return { mode: 'selected', allowed: [...new Set(allowed)], uses: policy.uses };
 }
 function parsePolicy(value) {
-  if (!modes.includes(value?.mode) || !Array.isArray(value?.allowed) || (value.uses !== undefined && !validModelUses(value.uses))) {
+  if (!modes.includes(value?.mode) || !Array.isArray(value?.allowed) ||
+    (value.uses !== undefined && !validModelUses(value.uses)) ||
+    (value.tiers !== undefined && !validTiers(value.tiers))) {
     throw new Error('Ungültige Subagent-Einstellungen.');
   }
   return normalizePolicy(value);
@@ -107,6 +186,37 @@ function rankAllSubagents(candidates, current, work, complexity) {
 function routeSubagentCandidates(models, current, policy, task, options = {}) {
   if (!current || !taskLevels.includes(task.complexity)) return [];
   const work = estimateWork(task);
+  const unavailable = options.unavailableKeys;
+  const applyCooldown = list => {
+    if (!unavailable?.size) return list;
+    const ready = list.filter(item => !unavailable.has(modelKey(item.model)));
+    const cooledDown = list.filter(item => unavailable.has(modelKey(item.model)));
+    return [...ready, ...cooledDown];
+  };
+
+  if (policy.mode === 'selected' && policy.tiers && validTiers(policy.tiers)) {
+    const eligibleByKey = new Map();
+    for (const model of models) {
+      if (fitsTask(model, work, task)) eligibleByKey.set(modelKey(model), model);
+    }
+    const seen = new Set();
+    const ordered = [];
+    const appendTier = (level, tierMatch) => {
+      for (const key of policy.tiers[level] || []) {
+        if (seen.has(key)) continue;
+        const model = eligibleByKey.get(key);
+        if (!model) continue;
+        seen.add(key);
+        ordered.push({ model, reason: 'priority', tierMatch });
+      }
+    };
+    appendTier(task.complexity, 'assigned');
+    if (options.allowAdjacentTiers !== false) {
+      for (const level of adjacentLevels(task.complexity)) appendTier(level, 'fallback');
+    }
+    return applyCooldown(ordered);
+  }
+
   const allowed = new Set(policy.allowed), uses = groupModelUses(policy.uses || []);
   const eligible = models.filter(model => (policy.mode === 'selected'
     ? allowed.has(modelKey(model)) : legacyAllows(policy.mode, model, current.provider)) && fitsTask(model, work, task));
@@ -137,13 +247,7 @@ function routeSubagentCandidates(models, current, policy, task, options = {}) {
     }
   }
 
-  const unavailable = options.unavailableKeys;
-  if (unavailable?.size) {
-    const ready = ordered.filter(item => !unavailable.has(modelKey(item.model)));
-    const cooledDown = ordered.filter(item => unavailable.has(modelKey(item.model)));
-    return [...ready, ...cooledDown];
-  }
-  return ordered;
+  return applyCooldown(ordered);
 }
 function routeSubagent(models, current, policy, task) {
   return routeSubagentCandidates(models, current, policy, task)[0];
@@ -197,4 +301,8 @@ function subagentThinkingLevel(levels, parentLevel, complexity) {
   return levels[0];
 }
 
-module.exports = { modelKey, taskLevels, validModelUses, validModelChanges, normalizePolicy, parsePolicy, fixedPolicy, routeSubagent, routeSubagentCandidates, subagentThinkingLevel };
+module.exports = {
+  modelKey, taskLevels, validModelUses, validModelChanges, validTiers, normalizeTiers,
+  tiersToAllowedAndUses, policyToTiers, normalizePolicy, parsePolicy, fixedPolicy,
+  routeSubagent, routeSubagentCandidates, subagentThinkingLevel,
+};

@@ -45,12 +45,28 @@ contextBridge.exposeInMainWorld('pi', {
   reply: async (id, answer) => { replies.push({ id, answer }); },
   providers: async () => [{ id: 'offline', name: 'Testanbieter', methods: [] }],
   'subagent-policy': async () => subagentPolicy,
-  'subagent-policy-save': async ({ changes, ...policy }) => {
+  'subagent-policy-save': async ({ changes, tiers, ...policy }) => {
+    if (tiers && typeof tiers === 'object') {
+      const levels = ['trivial', 'simple', 'medium', 'complex', 'advanced'];
+      const normalized = Object.fromEntries(levels.map(level => [level, [...(tiers[level] || [])]]));
+      const allowed = [];
+      const seen = new Set();
+      const uses = [];
+      for (const level of levels) {
+        for (const key of normalized[level]) {
+          if (!seen.has(key)) { seen.add(key); allowed.push(key); }
+          uses.push([key, level]);
+        }
+      }
+      subagentPolicy = { mode: 'selected', allowed, uses, tiers: normalized };
+      savedSubagentPolicies.push(subagentPolicy);
+      return subagentPolicy;
+    }
     savedSubagentPolicies.push(policy);
-    if (changes.length) savedModelUses.push(changes);
-    const changed = new Set(changes.map(([key]) => key));
+    if (changes?.length) savedModelUses.push(changes);
+    const changed = new Set((changes || []).map(([key]) => key));
     const uses = subagentPolicy.uses.filter(([key]) => !changed.has(key));
-    for (const [key, levels] of changes) for (const level of levels) uses.push([key, level]);
+    for (const [key, levels] of changes || []) for (const level of levels) uses.push([key, level]);
     subagentPolicy = { ...policy, uses };
     return subagentPolicy;
   },

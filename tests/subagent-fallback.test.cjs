@@ -6,7 +6,16 @@ const http = require('node:http');
 const os = require('node:os');
 const path = require('node:path');
 const { managedPi, Rpc } = require('../rpc.cjs');
-const { modelKey, routeSubagentCandidates } = require('../subagent-routing.cjs');
+const {
+  modelKey,
+  parsePolicy,
+  policyToTiers,
+  routeSubagentCandidates,
+  tiersToAllowedAndUses,
+  validTiers,
+  normalizeTiers,
+} = require('../subagent-routing.cjs');
+const rendererSubagent = require('../renderer/subagent-settings.js');
 
 const makeModel = (id, overrides = {}) => ({
   provider: 'test-provider',
@@ -78,6 +87,132 @@ test('routeSubagentCandidates orders same-tier, automatic, adjacent-tier fallbac
     routeSubagentCandidates([simpleA, complex], complex, onlySimplePolicy, { complexity: 'advanced', prompt: 'Design', readOnly: true }),
     [],
   );
+});
+
+test('tiers policy enforces strict priority order, empty-tier neighbor fallback, validation, and legacy migration', () => {
+  const expensive = makeModel('m-expensive', { cost: { input: 20, output: 60 }, reasoning: true });
+  const cheapMini = makeModel('m-cheap-mini', { cost: { input: 0.1, output: 0.2 } });
+  const complexA = makeModel('m-complex-a');
+  const complexB = makeModel('m-complex-b');
+  const auto = makeModel('m-auto');
+  const disallowed = makeModel('m-disallowed');
+  const all = [expensive, cheapMini, complexA, complexB, auto, disallowed];
+
+  const kExpensive = modelKey(expensive);
+  const kCheap = modelKey(cheapMini);
+  const kComplexA = modelKey(complexA);
+  const kComplexB = modelKey(complexB);
+  const kAuto = modelKey(auto);
+
+  // Validation and normalization.
+  assert.equal(validTiers({ trivial: [], simple: [kExpensive, kCheap], medium: [], complex: [kComplexA], advanced: [] }), true);
+  assert.equal(validTiers({ unknown: [kExpensive] }), false);
+  assert.equal(validTiers({ simple: [kExpensive, kExpensive] }), false);
+  assert.equal(validTiers({ simple: ['not-a-key'] }), false);
+  assert.deepEqual(normalizeTiers({ simple: [kExpensive, kExpensive, 'bad', kCheap] }), {
+    trivial: [],
+    simple: [kExpensive, kCheap],
+    medium: [],
+    complex: [],
+    advanced: [],
+  });
+
+  // Derived allowed and uses preserve order without duplicates.
+  const derived = tiersToAllowedAndUses({
+    trivial: [],
+    simple: [kExpensive, kCheap],
+    medium: [],
+    complex: [kComplexA, kExpensive],
+    advanced: [],
+  });
+  assert.deepEqual(derived.allowed, [kExpensive, kCheap, kComplexA]);
+  assert.deepEqual(derived.uses, [
+    [kExpensive, 'simple'],
+    [kCheap, 'simple'],
+    [kComplexA, 'complex'],
+    [kExpensive, 'complex'],
+  ]);
+
+  // parsePolicy keeps valid tiers and rejects invalid ones.
+  const parsed = parsePolicy({ mode: 'selected', allowed: derived.allowed, uses: derived.uses, tiers: { simple: [kExpensive] } });
+  assert.deepEqual(parsed.tiers, { trivial: [], simple: [kExpensive], medium: [], complex: [], advanced: [] });
+  assert.throws(() => parsePolicy({ mode: 'selected', allowed: [], tiers: { nope: [] } }), /Ungültige Subagent-Einstellungen/);
+
+  // Legacy migration maps explicit uses and appends old "Automatisch" models to all 5 tiers.
+  const legacyPolicy = {
+    mode: 'selected',
+    allowed: [kExpensive, kComplexA, kAuto],
+    uses: [[kExpensive, 'simple'], [kComplexA, 'complex']],
+  };
+  const migrated = policyToTiers(legacyPolicy);
+  assert.deepEqual(migrated, {
+    trivial: [kAuto],
+    simple: [kExpensive, kAuto],
+    medium: [kAuto],
+    complex: [kComplexA, kAuto],
+    advanced: [kAuto],
+  });
+  assert.deepEqual(rendererSubagent.policyToTiers(legacyPolicy), migrated);
+
+  // Strict priority order overrides cost/mini heuristics.
+  const tiersPolicy = {
+    mode: 'selected',
+    allowed: [kExpensive, kCheap, kComplexA, kComplexB],
+    uses: [],
+    tiers: {
+      trivial: [],
+      simple: [kExpensive, kCheap],
+      medium: [],
+      complex: [kComplexA, kComplexB, kExpensive],
+      advanced: [],
+    },
+  };
+  const simpleCandidates = routeSubagentCandidates(all, expensive, tiersPolicy, { complexity: 'simple', prompt: 'Check', readOnly: true });
+  assert.deepEqual(
+    simpleCandidates.map(item => [item.model.id, item.reason, item.tierMatch]),
+    [
+      ['m-expensive', 'priority', 'assigned'],
+      ['m-cheap-mini', 'priority', 'assigned'],
+      ['m-complex-a', 'priority', 'fallback'],
+      ['m-complex-b', 'priority', 'fallback'],
+    ],
+  );
+  assert.equal(simpleCandidates.some(item => item.model.id === 'm-disallowed'), false);
+
+  // Empty tier falls back to nearest populated neighbor (higher tier first on equal distance).
+  const mediumCandidates = routeSubagentCandidates(all, expensive, tiersPolicy, { complexity: 'medium', prompt: 'Implement', readOnly: true });
+  assert.deepEqual(
+    mediumCandidates.map(item => [item.model.id, item.tierMatch]),
+    [
+      ['m-complex-a', 'fallback'],
+      ['m-complex-b', 'fallback'],
+      ['m-expensive', 'fallback'],
+      ['m-cheap-mini', 'fallback'],
+    ],
+  );
+  assert.equal(rendererSubagent.nearestFilledNeighbor(tiersPolicy.tiers, 'medium')?.id, 'complex');
+
+  // Cooldown moves failed rank #1 behind rank #2 and neighbor fallbacks.
+  const cooledDown = routeSubagentCandidates(all, expensive, tiersPolicy, { complexity: 'simple', prompt: 'Check', readOnly: true }, {
+    unavailableKeys: new Set([kExpensive]),
+  });
+  assert.deepEqual(
+    cooledDown.map(item => item.model.id),
+    ['m-cheap-mini', 'm-complex-a', 'm-complex-b', 'm-expensive'],
+  );
+
+  // All tiers empty -> no subagent starts.
+  const emptyPolicy = {
+    mode: 'selected',
+    allowed: [],
+    uses: [],
+    tiers: { trivial: [], simple: [], medium: [], complex: [], advanced: [] },
+  };
+  assert.deepEqual(
+    routeSubagentCandidates(all, expensive, emptyPolicy, { complexity: 'simple', prompt: 'Check', readOnly: true }),
+    [],
+  );
+  assert.equal(rendererSubagent.nearestFilledNeighbor(emptyPolicy.tiers, 'simple'), null);
 });
 
 test('managed Pi subagent switches automatically to fallback model, remembers cooldown, and guards worker writes', { timeout: 60000 }, async () => {
@@ -270,6 +405,41 @@ test('managed Pi subagent switches automatically to fallback model, remembers co
     assert.equal(fs.existsSync(path.join(project, 'touched.txt')), true);
     const fourthText = fourth.result.content.map(part => part.text).join('\n');
     assert.match(fourthText, /Dateiänderungen/);
+
+    // 5. Explicit tiers policy routes strictly in user priority order.
+    const priorityTiers = {
+      trivial: [],
+      simple: [idKey(healthyMedium), idKey(brokenPrimary)],
+      medium: [],
+      complex: [idKey(healthyMedium)],
+      advanced: [],
+    };
+    const priorityDerived = tiersToAllowedAndUses(priorityTiers);
+    const priorityPolicy = { mode: 'selected', ...priorityDerived, tiers: priorityTiers };
+    const fifth = await runTurn(priorityPolicy, { role: 'scout', summary: 'Priorität prüfen', task: 'Check priority', complexity: 'simple' });
+    assert.equal(fifth.result.details.failed, false);
+    assert.equal(fifth.result.details.model, healthyMedium);
+    assert.equal(fifth.result.details.selectionReason, 'priority');
+    assert.equal(fifth.result.details.tierMatch, 'assigned');
+    assert.equal(fifth.result.details.attempts, 1);
+    assert.deepEqual(calls, [parent, healthyMedium, parent]);
+
+    // 6. Empty tier in tiers policy automatically falls back to the nearest populated neighbor tier.
+    const emptyTierTiers = {
+      trivial: [],
+      simple: [],
+      medium: [],
+      complex: [idKey(healthyMedium)],
+      advanced: [],
+    };
+    const emptyTierPolicy = { mode: 'selected', ...tiersToAllowedAndUses(emptyTierTiers), tiers: emptyTierTiers };
+    const sixth = await runTurn(emptyTierPolicy, { role: 'scout', summary: 'Nachbarstufe prüfen', task: 'Check neighbor fallback', complexity: 'medium' });
+    assert.equal(sixth.result.details.failed, false);
+    assert.equal(sixth.result.details.model, healthyMedium);
+    assert.equal(sixth.result.details.selectionReason, 'priority');
+    assert.equal(sixth.result.details.tierMatch, 'fallback');
+    assert.equal(sixth.result.details.attempts, 1);
+    assert.deepEqual(calls, [parent, healthyMedium, parent]);
   } finally {
     await client?.stop();
     server.closeAllConnections();

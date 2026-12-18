@@ -551,105 +551,123 @@ app.whenReady().then(async () => {
     return details;
   `), [true, true, true, true], 'missing fields stay unknown and another provider’s quota is not carried over');
   await inPage("testModelState(true); $('settings-open').click(); $('models-open').click();");
-  assert.equal(await inPage(`return $('models-list').querySelector('.model-use-field') === null;`), true);
+  assert.equal(await inPage(`return $('models-list').querySelector('.subagent-tiers') === null;`), true);
   await inPage("$('subagents-open').click();");
-  const useSelector = '#subagent-models .model-use-trigger[aria-label*="(alternative/test):"]';
   for (let attempt = 0; attempt < 100; attempt++) {
-    if (await inPage(`return document.querySelector(${JSON.stringify(useSelector)})?.disabled === false;`)) break;
+    if (await inPage(`return !$('subagent-choice').hidden && $('subagent-tiers').querySelectorAll('.subagent-tier-tab').length === 5;`)) break;
     await new Promise(resolve => setTimeout(resolve, 25));
-    assert.ok(attempt < 99, 'model tiers did not load');
+    assert.ok(attempt < 99, 'subagent tiers did not load');
   }
   assert.deepEqual(await inPage(`
-    const trigger = document.querySelector(${JSON.stringify(useSelector)});
-    const menu = trigger.popoverTargetElement;
-    const options = Array.from(menu.querySelectorAll('input'), input => input.value);
-    const checkbox = trigger.closest('.model-setting-row').querySelector('input');
-    if (checkbox.checked) throw new Error('new provider was enabled automatically');
-    trigger.scrollIntoView({ block: 'center' });
-    const height = trigger.closest('.model-setting-row').offsetHeight;
-    trigger.click();
-    menu.querySelectorAll('input')[2].click();
-    menu.querySelectorAll('input')[4].click();
-    const caption = trigger.querySelector('.model-use-caption').textContent;
-    const rect = menu.getBoundingClientRect();
+    const tabs = [...$('subagent-tiers').querySelectorAll('.subagent-tier-tab')].map(tab => tab.dataset.tier);
+    const active = $('subagent-tiers').querySelector('.subagent-tier-tab[aria-selected="true"]')?.dataset.tier;
+    const rows = [...$('subagent-tier-list').querySelectorAll('.subagent-priority-row')];
+    const keys = rows.map(row => row.dataset.modelKey);
+    const ranks = rows.map(row => row.querySelector('.subagent-rank').textContent);
+    const missingMarked = rows[1]?.classList.contains('is-missing') && rows[1]?.textContent.includes('Nicht verfügbar');
+    return [tabs, active, keys, ranks, missingMarked, $('subagents-save').disabled, $('subagents-discard').disabled];
+  `), [
+    ['trivial', 'simple', 'medium', 'complex', 'advanced'],
+    'simple',
+    [JSON.stringify(['offline', 'test']), JSON.stringify(['offline', 'retired'])],
+    ['1 · Primär', '2 · Fallback 1'],
+    true,
+    true,
+    true,
+  ], 'legacy policy migrates into five tiers with missing models marked');
+
+  assert.deepEqual(await inPage(`
+    const addButton = $('subagent-add-model');
+    addButton.scrollIntoView({ block: 'center' });
+    addButton.click();
+    const picker = $('subagent-model-picker');
+    const search = $('subagent-picker-search');
+    search.value = 'alternative';
+    search.dispatchEvent(new Event('input'));
+    const items = [...$('subagent-picker-list').querySelectorAll('.subagent-picker-item')];
+    const rect = picker.getBoundingClientRect();
     const visible = rect.width > 0 && rect.top >= 0 && rect.bottom <= innerHeight && rect.left >= 0 && rect.right <= innerWidth;
-    menu.querySelector('input').focus();
-    return [menu.matches(':popover-open'), visible, trigger.closest('.model-setting-row').offsetHeight === height, checkbox.checked, options, caption];
-  `), [true, true, true, false, ['trivial', 'simple', 'medium', 'complex', 'advanced'], 'Mittel, Sehr schwer'],
-  'five combinable tiers overlay the list without resizing the row');
+    items[0].click();
+    const afterDisabled = $('subagent-picker-list').querySelector('.subagent-picker-item').disabled;
+    const afterBadge = $('subagent-picker-list').querySelector('.subagent-picker-item .subagent-badge').textContent;
+    return [picker.matches(':popover-open'), visible, items.length, afterDisabled, afterBadge];
+  `), [true, true, 1, true, 'Hinzugefügt'], 'searchable model picker opens inside viewport and disables added models');
+
   const pressKey = async keyCode => {
     for (const type of ['keyDown', 'keyUp']) webContents.sendInputEvent({ type, keyCode });
     await new Promise(resolve => setTimeout(resolve, 40));
   };
-  await pressKey('Space');
-  assert.equal(await inPage(`return document.querySelector(${JSON.stringify(useSelector)}).textContent;`), '3 Stufen');
-  await pressKey('Space');
   await pressKey('Escape');
-  assert.equal(await inPage(`return $('settings-dialog').open && !document.querySelector('.model-use-menu:popover-open');`), true);
-  await inPage("$('subagents-save').click();");
-  for (let attempt = 0; attempt < 100; attempt++) {
-    if (await inPage("return $('subagent-status').textContent.includes('Gespeichert.');")) break;
-    await new Promise(resolve => setTimeout(resolve, 25));
-    assert.ok(attempt < 99, 'model tier was not saved');
-  }
-  assert.deepEqual(await inPage('return testSavedModelUses();'), [[[JSON.stringify(['alternative', 'test']), ['medium', 'advanced']]]],
-    'the tier edit uses the exact provider and id');
-  await inPage("$('subagents-open').click();");
-  for (let attempt = 0; attempt < 100; attempt++) {
-    if (await inPage('return $("subagent-status").textContent.includes("ausgewählt");')) break;
-    await new Promise(resolve => setTimeout(resolve, 25));
-    assert.ok(attempt < 99, 'subagent policy did not load');
-  }
+  assert.equal(await inPage(`return $('settings-dialog').open && !$('subagent-model-picker').matches(':popover-open');`), true,
+    'Escape closes the model picker without closing settings');
+
   assert.deepEqual(await inPage(`
-    const search = $('subagent-search');
-    const filter = value => { search.value = value; search.dispatchEvent(new Event('input')); };
-    filter('retired');
-    const list = $('subagent-models');
-    const wasAllowed = list.querySelector('input').checked;
-    const marked = list.textContent.includes('Nicht verfügbar');
-    list.querySelector('input').click();
-    filter(''); filter('retired');
-    $('subagents-active-only').click();
-    const revoked = !list.querySelector('input');
-    $('subagents-active-only').click();
-    filter('');
-    $('subagents-save').click();
-    return [marked, wasAllowed, revoked];
-  `), [true, true, true], 'missing models stay visible and revocable across search changes');
-  for (let attempt = 0; attempt < 100; attempt++) {
-    if (await inPage('return $("subagent-status").textContent === "Gespeichert.";')) break;
-    await new Promise(resolve => setTimeout(resolve, 25));
-    assert.ok(attempt < 99, 'subagent policy was not saved');
-  }
-  assert.deepEqual(await inPage('return testSubagentPolicies();'), [
-    { mode: 'selected', allowed: [JSON.stringify(['offline', 'test']), JSON.stringify(['offline', 'retired'])] },
-    { mode: 'selected', allowed: [JSON.stringify(['offline', 'test'])] }]);
-  assert.equal(await inPage("return $('subagent-models').textContent.includes('retired');"), false);
+    const rows = () => [...$('subagent-tier-list').querySelectorAll('.subagent-priority-row')];
+    rows()[2].querySelector('button[data-action="up"]').click();
+    const moved = rows().map(row => row.dataset.modelKey);
+    const dirtyEnabled = !$('subagents-save').disabled && !$('subagents-discard').disabled;
+    $('subagents-discard').click();
+    const reverted = rows().map(row => row.dataset.modelKey);
+    const cleanDisabled = $('subagents-save').disabled && $('subagents-discard').disabled;
+    return [moved, dirtyEnabled, reverted, cleanDisabled];
+  `), [
+    [JSON.stringify(['offline', 'test']), JSON.stringify(['alternative', 'test']), JSON.stringify(['offline', 'retired'])],
+    true,
+    [JSON.stringify(['offline', 'test']), JSON.stringify(['offline', 'retired'])],
+    true,
+  ], 'priority reordering updates order and discard restores saved tiers');
+
   assert.deepEqual(await inPage(`
-    $('subagents-active-only').click();
-    const count = () => $('subagent-models').querySelectorAll('.model-filter-item input').length;
-    const before = count();
-    $('subagents-none').click();
-    const empty = count() === 0 && !$('subagents-save').disabled;
-    $('subagents-all').click();
+    const rows = () => [...$('subagent-tier-list').querySelectorAll('.subagent-priority-row')];
+    // Remove missing retired model from simple, add alternative/test and move it to primary rank.
+    rows()[1].querySelector('button[data-action="remove"]').click();
+    $('subagent-add-model').click();
+    const search = $('subagent-picker-search');
+    search.value = 'alternative';
+    search.dispatchEvent(new Event('input'));
+    $('subagent-picker-list').querySelector('.subagent-picker-item').click();
+    $('subagent-model-picker').hidePopover();
+    rows()[1].querySelector('button[data-action="up"]').click();
+    const simpleOrder = rows().map(row => [row.dataset.modelKey, row.querySelector('.subagent-rank').textContent]);
+
+    // Switch to medium and clear all entries to verify empty-tier neighbor hint.
+    $('subagent-tiers').querySelector('[data-tier="medium"]').click();
+    while ($('subagent-tier-list').querySelector('button[data-action="remove"]')) {
+      $('subagent-tier-list').querySelector('button[data-action="remove"]').click();
+    }
+    const mediumHint = $('subagent-tiers').querySelector('[data-tier="medium"] .subagent-tier-hint').textContent;
+    const emptyNotice = $('subagent-tier-list').textContent.includes('Schwere Aufgaben');
     $('subagents-save').click();
-    return [before, empty, count()];
-  `), [1, true, 4], 'the filter tracks explicit selection and allows disabling subagents');
+    return [simpleOrder, mediumHint, emptyNotice];
+  `), [
+    [[JSON.stringify(['alternative', 'test']), '1 · Primär'], [JSON.stringify(['offline', 'test']), '2 · Fallback 1']],
+    '→ Schwer',
+    true,
+  ], 'reordering, removing retired models, and empty-tier neighbor fallback hint work together');
+
   for (let attempt = 0; attempt < 100; attempt++) {
     if (await inPage("return $('subagent-status').textContent === 'Gespeichert.';")) break;
     await new Promise(resolve => setTimeout(resolve, 25));
-    assert.ok(attempt < 99, 'subagent pool change was not saved');
+    assert.ok(attempt < 99, 'subagent tiers were not saved');
   }
-  assert.deepEqual(await inPage('return testSubagentPolicies().at(-1);'), { mode: 'selected',
-    allowed: [['offline', 'test'], ['alternative', 'test'], ['offline', 'second-test'], ['third-provider', 'unique']].map(key => JSON.stringify(key)) });
+  assert.deepEqual(await inPage('const saved = testSubagentPolicies().at(-1); return [saved.mode, saved.tiers.simple, saved.tiers.medium];'), [
+    'selected',
+    [JSON.stringify(['alternative', 'test']), JSON.stringify(['offline', 'test'])],
+    [],
+  ], 'saved policy persists exact tier order and empty tiers');
+
   await inPage("$('models-open').click(); $('subagents-open').click();");
   for (let attempt = 0; attempt < 100; attempt++) {
-    if (await inPage(`const trigger = document.querySelector(${JSON.stringify(useSelector)});
-      return trigger && trigger.querySelector('.model-use-caption').textContent === 'Mittel, Sehr schwer';`)) break;
+    if (await inPage(`return !$('subagent-choice').hidden && $('subagent-tiers').querySelectorAll('.subagent-tier-tab').length === 5;`)) break;
     await new Promise(resolve => setTimeout(resolve, 25));
-    assert.ok(attempt < 99, 'saved model tier was not restored after changing the allowed pool');
+    assert.ok(attempt < 99, 'saved subagent tiers did not reload');
   }
-  assert.equal(await inPage(`return document.querySelector(${JSON.stringify(useSelector)}).closest('.model-setting-row').querySelector('input').checked;`), true);
+  assert.deepEqual(await inPage(`
+    $('subagent-tiers').querySelector('[data-tier="simple"]').click();
+    return [...$('subagent-tier-list').querySelectorAll('.subagent-priority-row')].map(row => row.dataset.modelKey);
+  `), [JSON.stringify(['alternative', 'test']), JSON.stringify(['offline', 'test'])],
+    'saved priority order is restored when reopening subagent settings');
+
   await inPage("$('models-open').click();");
   assert.equal(await inPage(`return [...$('models-list').querySelectorAll('label')].find(label => label.textContent.includes('alternative/test')).querySelector('input').checked;`), false, 'subagent permission does not change chat visibility');
   assert.deepEqual(await inPage(`
