@@ -7,6 +7,7 @@ const { providerRuntime, providerList, clearAntigravityProfileAuth } = require('
 const { antigravityQuotaEvent } = require('../usage-headers.cjs');
 const { fixedPolicy, modelKey, routeSubagent } = require('../subagent-routing.cjs');
 const { managedPi } = require('../rpc.cjs');
+const { extractThinkingActivity, formatLiveDuration, formatLiveStatus } = require('../renderer/stream-activity.js');
 
 test('providerRuntime loads extension-registered native providers and clearAntigravityProfileAuth cleans profile tokens', async () => {
   const previousAgentDir = process.env.PI_CODING_AGENT_DIR;
@@ -153,4 +154,27 @@ test('subagent routing excludes Antigravity ACP from implicit allowlists and blo
   const bothAllowedPolicy = { mode: 'selected', allowed: [modelKey(antigravity), modelKey(codex)], uses: [] };
   const readOnlyPick = routeSubagent(models, antigravity, bothAllowedPolicy, { complexity: 'complex', prompt: 'Review code', readOnly: true });
   assert.equal(readOnlyPick?.model.provider, 'openai-codex');
+});
+
+test('extractThinkingActivity parses Antigravity tool and plan updates and formats live duration', () => {
+  assert.equal(extractThinkingActivity(''), '');
+  assert.equal(extractThinkingActivity('Kurz nachdenken über die Struktur'), 'Pi denkt nach …');
+  assert.equal(
+    extractThinkingActivity('Überlegung\n[Antigravity tool: Reading renderer.js — in_progress]\n'),
+    'Antigravity: Reading renderer.js (läuft)',
+  );
+  assert.equal(
+    extractThinkingActivity(
+      '\n[Antigravity tool: Reading renderer.js — in_progress]\n[Antigravity tool update: Running tests — completed]\nDetails\n',
+    ),
+    'Antigravity: Running tests (fertig)',
+  );
+  assert.equal(
+    extractThinkingActivity('\n[Antigravity plan]\n- [completed] Analyse\n- [in_progress] Statuszeile anpassen\n- [pending] Tests\n'),
+    'Antigravity (Plan): Statuszeile anpassen',
+  );
+  assert.equal(formatLiveDuration(2500), '');
+  assert.equal(formatLiveDuration(12_400), '12 s');
+  assert.equal(formatLiveDuration(74_000), '1 min 14 s');
+  assert.equal(formatLiveStatus('Antigravity: Reading renderer.js (läuft)', 12_000), 'Antigravity: Reading renderer.js (läuft) · 12 s');
 });

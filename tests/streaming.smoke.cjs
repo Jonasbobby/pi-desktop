@@ -327,6 +327,14 @@ app.whenReady().then(async () => {
   `);
   assert.deepEqual(requests, ['../pi-desktop-falz/Farbpaare.html', './Mein Bild.png', 'C:\\Test Ordner\\Projekt',
     'file:///C:/Test%20Ordner/index.html', '../docs/test.pdf', 'C:\\Test Ordner\\Text.txt'].map(target => ['link', target]));
+  assert.deepEqual(await run(`
+    emitTestEvent({ type: 'agent_start' });
+    emitTestEvent({ type: 'message_update', message: { role: 'assistant', provider: 'antigravity-acp', model: 'gemini-4-neon' },
+      assistantMessageEvent: { type: 'thinking_delta', contentIndex: 0, delta: '\\n[Antigravity tool: Reading renderer.js — in_progress]\\n' } });
+    const active = $('status').textContent;
+    emitTestEvent({ type: 'agent_settled', aborted: false });
+    return [active, $('status').textContent];
+  `), ['Antigravity: Reading renderer.js (läuft)', 'Bereit'], 'Antigravity thinking updates appear live in status and clear when settled');
   assert.deepEqual(pageErrors, []);
   console.log('Streaming smoke test passed: stable Markdown, coalesced updates, code, selection and deferred tool output');
   app.exit(0);

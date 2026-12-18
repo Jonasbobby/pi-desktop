@@ -522,13 +522,33 @@ function notice(text, error = false) {
   add(mk('article', error ? 'notice error' : 'notice', String(text)));
 }
 let currentStatus = 'Projekt auswählen';
+let liveActivityLabel = '', liveActivitySince = 0, liveStatusTimer;
+const streamThinking = new Map();
 function renderStatus() {
-  const text = historyLoad ? 'Chatverlauf wird geladen …' : ready && !currentModel && !busy
-    ? (models.length ? 'Kein Modell ausgewählt' : 'Kein Modell verfügbar')
-    : currentStatus;
+  const text = historyLoad ? 'Chatverlauf wird geladen …' : busy && liveActivityLabel
+    ? formatLiveStatus(liveActivityLabel, Date.now() - liveActivitySince)
+    : ready && !currentModel && !busy
+      ? (models.length ? 'Kein Modell ausgewählt' : 'Kein Modell verfügbar')
+      : currentStatus;
   const status = $('status');
   if (status.textContent !== text) status.textContent = text;
   status.title = text;
+}
+function stopLiveActivity() {
+  if (liveStatusTimer) clearInterval(liveStatusTimer);
+  liveStatusTimer = undefined;
+  liveActivityLabel = '';
+  liveActivitySince = 0;
+  streamThinking.clear();
+}
+function setLiveActivity(label) {
+  if (!busy || !label) return;
+  if (label !== liveActivityLabel) {
+    liveActivityLabel = label;
+    liveActivitySince = Date.now();
+  }
+  if (!liveStatusTimer) liveStatusTimer = setInterval(renderStatus, 1000);
+  renderStatus();
 }
 function showStatus(text) { currentStatus = text; renderStatus(); }
 function promptCommand(text) {
@@ -1699,6 +1719,8 @@ async function apply(state) {
     activeChatName = state.sessionName;
     ready = true;
     busy = state.busy;
+    if (!busy) stopLiveActivity();
+    else if (!liveActivityLabel) setLiveActivity('Pi arbeitet …');
     currentModel = state.model;
     activeThinking = state.thinking;
     activeTemplate = state.activeTemplate ?? null;
@@ -1997,7 +2019,28 @@ function takePartial() {
   return view;
 }
 function stream(update, message) {
+  if (update?.type === 'thinking_start') {
+    streamThinking.set(update.contentIndex ?? 0, '');
+    setLiveActivity('Pi denkt nach …');
+    return;
+  }
+  if (update?.type === 'thinking_delta' || update?.type === 'thinking_end') {
+    const index = update.contentIndex ?? 0;
+    const raw = update.type === 'thinking_end' && typeof update.content === 'string'
+      ? update.content
+      : (streamThinking.get(index) || '') + (update.delta || '');
+    const bounded = raw.length > 16384 ? raw.slice(-16384) : raw;
+    streamThinking.set(index, bounded);
+    const activity = extractThinkingActivity(bounded);
+    if (activity) setLiveActivity(activity);
+    return;
+  }
+  if (update?.type === 'toolcall_start') {
+    setLiveActivity('Werkzeugaufruf wird vorbereitet …');
+    return;
+  }
   if (!['text_delta', 'text_end'].includes(update?.type)) return;
+  if (busy) setLiveActivity('Pi antwortet …');
   if (!partial) {
     const view = card('assistant', 'PI');
     partial = { ...view, blocks: [], markdown: createMarkdownStream(view.text, { lex: text => md.lexer(text), renderToken: renderMarkdownToken }) };
@@ -3627,6 +3670,7 @@ async function sendPrompt(queueMode) {
   sending = true;
   if (!wasBusy) {
     busy = !desktop;
+    if (busy) setLiveActivity('Pi arbeitet …');
     showStatus(desktop ? 'Befehl wird ausgeführt …' : 'Pi arbeitet …');
   }
   sync();
@@ -3646,7 +3690,10 @@ async function sendPrompt(queueMode) {
       if (response.thinking) activeThinking = response.thinking;
       if (Object.hasOwn(response, 'activeTemplate')) activeTemplate = response.activeTemplate;
       renderModels();
-      if (!response.state?.cwd) busy = Boolean(response.busy ?? response.state?.busy);
+      if (!response.state?.cwd) {
+        busy = Boolean(response.busy ?? response.state?.busy);
+        if (!busy) stopLiveActivity();
+      }
       showStatus(busy ? 'Pi arbeitet …' : 'Bereit');
       if (response.text) notice(response.text);
       if (response.authDialog) void openProviderPanel(response.authDialog);
@@ -3660,7 +3707,7 @@ async function sendPrompt(queueMode) {
     }
   } catch (error) {
     if (leftTemporaryScope()) return;
-    if (!wasBusy) { busy = false; finishPendingTools(); }
+    if (!wasBusy) { busy = false; stopLiveActivity(); finishPendingTools(); }
     if (submittedScope === draftScope && draft.value !== text && text) {
       const recovered = draft.value ? `${text}\n\n${draft.value}` : text;
       if (recovered.length <= draft.maxLength) draft.value = recovered;
@@ -3737,6 +3784,7 @@ function receiveEvent(event) {
       renderChats();
       finishPendingTools();
       finishActiveSubagents('interrupted');
+      stopLiveActivity();
       renderQueue();
       showStatus('Verbindung getrennt'); listProjects(); notice(event.reason, true);
       break;
@@ -3756,9 +3804,16 @@ function receiveEvent(event) {
         $('provider-code').hidden = !event.code;
       }
       break;
-    case 'agent_start': busy = true; showStatus('Pi arbeitet …'); sync(); break;
+    case 'agent_start':
+      busy = true;
+      streamThinking.clear();
+      setLiveActivity('Pi arbeitet …');
+      showStatus('Pi arbeitet …');
+      sync();
+      break;
     case 'agent_settled':
       busy = false;
+      stopLiveActivity();
       finishPendingTools(event.aborted ? 'Abgebrochen' : 'Ohne Ergebnis');
       finishActiveSubagents(event.aborted ? 'aborted' : 'interrupted');
       showStatus(event.aborted ? 'Gestoppt' : 'Bereit'); sync(); void refreshUsage(); void refreshChats(); refreshGitBranch();
@@ -3778,12 +3833,25 @@ function receiveEvent(event) {
       break;
     case 'queue_update': renderQueue(event); break;
     case 'questions_cleared': clearQuestionCards(); break;
-    case 'compaction_start': showStatus('Pi fasst den Kontext zusammen …'); break;
-    case 'compaction_end': if (busy) showStatus('Pi arbeitet …'); break;
-    case 'auto_retry_start': showStatus(`Pi versucht es erneut (${event.attempt}/${event.maxAttempts}) …`); break;
-    case 'auto_retry_end': if (busy) showStatus('Pi arbeitet …'); break;
+    case 'compaction_start':
+      if (busy) setLiveActivity('Pi fasst den Kontext zusammen …');
+      showStatus('Pi fasst den Kontext zusammen …');
+      break;
+    case 'compaction_end':
+      if (busy) { setLiveActivity('Pi arbeitet …'); showStatus('Pi arbeitet …'); }
+      break;
+    case 'auto_retry_start': {
+      const retryText = `Pi versucht es erneut (${event.attempt}/${event.maxAttempts}) …`;
+      if (busy) setLiveActivity(retryText);
+      showStatus(retryText);
+      break;
+    }
+    case 'auto_retry_end':
+      if (busy) { setLiveActivity('Pi arbeitet …'); showStatus('Pi arbeitet …'); }
+      break;
     case 'message_update': stream(event.assistantMessageEvent, event.message); break;
     case 'message_end':
+      streamThinking.clear();
       if (event.message?.role === 'user' || event.message?.role === 'assistant') promoteChatDraft();
       showMessage(event.message);
       refreshAnswerToolbar();
@@ -3792,6 +3860,7 @@ function receiveEvent(event) {
     case 'tool_execution_start': {
       const tool = showTool(event.toolCallId, event.toolName, event.args);
       if (!tool.subagent) tool.status.textContent = 'Läuft';
+      if (busy) setLiveActivity(tool.subagent ? (tool.subagent.caption || 'Subagent arbeitet …') : toolCaption(event.toolName, event.args));
       break;
     }
     case 'tool_execution_update': {
@@ -3801,7 +3870,10 @@ function receiveEvent(event) {
       else showToolOutput(tool, content);
       break;
     }
-    case 'tool_execution_end': toolResult(event.toolCallId, event.toolName, event.result?.content, event.isError, busy, event.result?.details); break;
+    case 'tool_execution_end':
+      toolResult(event.toolCallId, event.toolName, event.result?.content, event.isError, busy, event.result?.details);
+      if (busy && pendingTools.size === 0) setLiveActivity('Pi verarbeitet Ergebnis …');
+      break;
     case 'extension_error': notice(event.error, true); break;
     case 'extension_ui_request':
       if (event.method === 'choice') showChoice(event);
