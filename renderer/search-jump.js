@@ -6,7 +6,7 @@ function findSearchJumpRange(root, query) {
   const walker = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT, {
     acceptNode(node) {
       if (node.nodeType === Node.TEXT_NODE) return NodeFilter.FILTER_ACCEPT;
-      if (node.matches('[hidden], details:not([open]), button, .code-block-header, .artifact-preview, .artifact-chart, .attachments')) return NodeFilter.FILTER_REJECT;
+      if (node.matches('[hidden], details:not([open]):not(.answer-explanation), button:not(.answer-term-inline), .code-block-header, .artifact-preview, .artifact-chart, .attachments')) return NodeFilter.FILTER_REJECT;
       return node.tagName === 'BR' ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_SKIP;
     },
   });

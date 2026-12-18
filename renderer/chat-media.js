@@ -73,8 +73,19 @@ function createChatMedia({ api, mk, imagePreview }) {
 
   // Keep file paths out of navigable URLs, including during Markdown sanitization.
   const localPrefix = '#pi-local:';
+  const termPrefix = '#pi-term:';
   const explicitPath = /^(?:\.{1,2}[\\/]|~[\\/]|\/?[a-z]:[\\/]|file:\/\/\/[a-z]:\/)/i;
   function markdownLink({ href, tokens }) {
+    const termMatch = typeof href === 'string' && href.length <= 200 && href.match(/^#(?:pi-)?term:([^\s#?]+)$/i);
+    if (termMatch) {
+      let ref = termMatch[1];
+      try { ref = decodeURIComponent(ref); } catch { /* Literal percent sign. */ }
+      ref = ref.trim();
+      if (ref && ref.length <= 120) {
+        return `<a href="${termPrefix}${encodeURIComponent(ref.toWellFormed())}">${this.parser.parseInline(tokens)}</a>`;
+      }
+      return this.parser.parseInline(tokens);
+    }
     if (!href || href.length > 4096 || /^[#?]/.test(href) || /^[\\/]{2}/.test(href)) return this.parser.parseInline(tokens);
     if (/^[a-z][a-z\d+.-]*:/i.test(href) && !explicitPath.test(href)) return false;
     let target = href;
@@ -96,6 +107,12 @@ function createChatMedia({ api, mk, imagePreview }) {
       try {
         if (href?.startsWith(localPrefix)) {
           localLink(link, decodeURIComponent(href.slice(localPrefix.length)));
+          continue;
+        }
+        if (href?.startsWith(termPrefix)) {
+          const ref = decodeURIComponent(href.slice(termPrefix.length)).trim();
+          link.removeAttribute('href');
+          if (ref && ref.length <= 120) link.dataset.termRef = ref;
           continue;
         }
         const url = new URL(href);

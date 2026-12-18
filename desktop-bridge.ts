@@ -12,6 +12,8 @@ const questionTitle = 'pi-desktop:choice:v1';
 const artifactInstructions = [
   'Pi Desktop can render interactive artifacts when useful or requested. Keep ordinary short answers as plain text.',
   'Standard Markdown task lists (- [ ] / - [x]) are automatically interactive in Pi Desktop. For a titled checklist or items with notes, you may write a fenced pi-checklist block containing JSON, e.g. {"version":1,"title":"Checkliste","items":[{"text":"Schritt 1","checked":false,"note":"Optionaler Hinweis"}]}.',
+  'For explicitly marked technical terms (only when helpful, never blanket-mark ordinary words), you may link a term inline as [Begriff](#pi-term:kennung) and define it in a fenced pi-terms JSON block, e.g. {"version":1,"terms":[{"id":"kennung","term":"Begriff","summary":"Kurze Erklärung","example":"Optionales Beispiel","sources":[{"label":"Quelle","url":"https://example.org"}]}]}.',
+  'For a longer derivation or collapsible explanation, you may write a fenced pi-explanation JSON block, e.g. {"version":1,"title":"Herleitung","summary":"Kurze Vorschau","content":"Ausführliche Erklärung in Markdown"} or with "steps":[...].',
   'For a chart, write a fenced pi-chart block containing only JSON, e.g. {"type":"bar","title":"Example","data":[{"label":"Label","value":42}]}. Use type "bar" or "line" and real supplied values, or clearly label example data.',
   'For a clickable HTML prototype, write a fenced pi-preview block containing plain HTML. Use native details/summary, inputs and selects, or button popovertarget="id" with a section id="id" popover for interaction. No scripts, CSS, forms, links, or external resources are active. Explain that this is a prototype, not a running app.',
 ].join('\n');

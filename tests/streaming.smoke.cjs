@@ -518,7 +518,180 @@ app.whenReady().then(async () => {
     return items.length === 2 && items.every(el => el.scrollWidth <= el.clientWidth + 1) && document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1;
   `), true, 'interactive checklists fit cleanly inside a 650x500 window without horizontal overflow');
 
+  // 16c: Explicitly marked technical terms, popover interaction, collapsible explanations, hidden search and plain-text copy.
+  const termsAndExplanationReply = [
+    'Bei verteilten Systemen ist [Idempotenz](#pi-term:idempotenz) zentral, während [Unbekannt](#pi-term:missing) unmarkiert bleibt und normale Wörter wie Algorithmus nicht pauschal markiert werden.',
+    '',
+    '```pi-terms',
+    JSON.stringify({
+      version: 1,
+      title: 'Begriffe im Abschnitt',
+      terms: [
+        {
+          id: 'idempotenz',
+          term: 'Idempotenz',
+          summary: 'Mehrfaches Ausführen führt zum selben Endzustand wie einmaliges Ausführen.',
+          example: 'PUT /users/42 setzt denselben Datensatz.',
+          sources: [
+            { label: 'RFC 9110', url: 'https://httpwg.org/specs/rfc9110.html' },
+            'Skript Verteilte Systeme',
+          ],
+        },
+        {
+          id: 'deadlock',
+          term: 'Deadlock',
+          summary: 'Gegenseitige Blockade mehrerer Prozesse beim Warten auf Ressourcen.',
+        },
+      ],
+    }, null, 2),
+    '```',
+    '',
+    '```pi-explanation',
+    JSON.stringify({
+      version: 1,
+      title: 'Herleitung der Laufzeit',
+      summary: 'Schrittweise Begründung im Detail',
+      content: 'Mit [Deadlock](#term:deadlock) und **Rekursion** gilt `T(n)` für die Spezialherleitung-16c.',
+      steps: [
+        { title: 'Aufteilen', text: 'Lineare Arbeit pro Ebene.' },
+        'Summieren über log n Ebenen.',
+      ],
+    }, null, 2),
+    '```',
+    '',
+    '```pi-terms',
+    JSON.stringify({ version: 1, terms: [{ term: 'Unsicher', summary: 'Block', sources: [{ label: 'Bad', url: 'javascript:alert(1)' }] }] }),
+    '```',
+    '',
+    'Abschluss nach den Erklärungen.',
+  ].join('\n');
+
+  await run(`
+    emitTestEvent({ type: 'agent_start' });
+    emitTestEvent({ type: 'message_update', message: { role: 'assistant', provider: 'offline', model: 'test' },
+      assistantMessageEvent: { type: 'text_delta', contentIndex: 0, delta: ${JSON.stringify(termsAndExplanationReply.slice(0, 140))} } });
+  `);
+  await new Promise(resolve => setTimeout(resolve, 40));
+  assert.equal(await run("return transcript.lastElementChild.querySelectorAll('.answer-term-inline, .answer-term-chip, .answer-explanation').length;"), 0,
+    'streaming terms and explanation blocks wait until message_end before upgrading');
+
+  await run(`
+    emitTestEvent({ type: 'message_end', message: { role: 'assistant', timestamp: 1700200002000, provider: 'offline', model: 'test',
+      content: [{ type: 'text', text: ${JSON.stringify(termsAndExplanationReply)} }] } });
+    emitTestEvent({ type: 'agent_settled', aborted: false });
+  `);
+
+  const rendered16c = await run(`
+    const article = transcript.lastElementChild;
+    const canonical = document.createElement('div');
+    markdown(canonical, ${JSON.stringify(termsAndExplanationReply)}, { codeBlocks: true });
+    const inlineButtons = [...article.querySelectorAll('button.answer-term-inline')];
+    const chips = [...article.querySelectorAll('button.answer-term-chip')];
+    const explanation = article.querySelector('details.answer-explanation');
+    const fallback = article.querySelector('.answer-block-fallback');
+    return {
+      parity: article.querySelector('.text').innerHTML === canonical.innerHTML,
+      inlineLabels: inlineButtons.map(b => b.textContent),
+      chipLabels: chips.map(b => b.textContent),
+      unmatchedUnwrapped: article.querySelectorAll('a[data-term-ref]').length === 0 && article.textContent.includes('Unbekannt'),
+      explanationOpenInitially: Boolean(explanation?.open),
+      explanationTitle: explanation?.querySelector('.answer-explanation-title')?.textContent,
+      explanationTeaser: explanation?.querySelector('.answer-explanation-teaser')?.textContent,
+      explanationSteps: explanation?.querySelectorAll('.answer-explanation-step').length,
+      hasUnsafeFallback: Boolean(fallback?.querySelector('.usage-note')?.textContent.includes('http(s)')),
+      keepsOutro: article.textContent.includes('Abschluss nach den Erklärungen.'),
+    };
+  `);
+  assert.deepEqual(rendered16c, {
+    parity: true,
+    inlineLabels: ['Idempotenz', 'Deadlock'],
+    chipLabels: ['Idempotenz', 'Deadlock'],
+    unmatchedUnwrapped: true,
+    explanationOpenInitially: false,
+    explanationTitle: 'Herleitung der Laufzeit',
+    explanationTeaser: 'Schrittweise Begründung im Detail',
+    explanationSteps: 2,
+    hasUnsafeFallback: true,
+    keepsOutro: true,
+  }, '16c terms, inline term links, collapsible explanations and unsafe-URL fallback render with full streaming parity');
+
+  // Open term popover by clicking the inline term, verify content + viewport bounds at 650x500, and close via Escape with focus return.
+  await run("transcript.lastElementChild.querySelector('button.answer-term-inline').click();");
+  const popoverState = await run(`
+    const pop = $('term-popover');
+    const box = pop.getBoundingClientRect();
+    const links = [...pop.querySelectorAll('#term-popover-sources a')];
+    return {
+      open: pop.matches(':popover-open'),
+      heading: $('term-popover-heading').textContent,
+      summary: $('term-popover-summary').textContent,
+      example: $('term-popover-example').textContent,
+      sourceCount: pop.querySelectorAll('#term-popover-sources li').length,
+      sourceHref: links[0]?.href,
+      insideViewport: box.left >= 0 && box.right <= innerWidth + 1 && box.top >= 0 && box.bottom <= innerHeight + 1,
+    };
+  `);
+  assert.deepEqual(popoverState, {
+    open: true,
+    heading: 'Idempotenz',
+    summary: 'Mehrfaches Ausführen führt zum selben Endzustand wie einmaliges Ausführen.',
+    example: 'PUT /users/42 setzt denselben Datensatz.',
+    sourceCount: 2,
+    sourceHref: 'https://httpwg.org/specs/rfc9110.html',
+    insideViewport: true,
+  }, 'clicking an inline term opens the term popover with summary, example and safe sources inside 650x500 viewport');
+
+  window.show();
+  window.focus();
+  await until('return document.hasFocus();', 'window did not keep focus before Escape test on term popover');
+  webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Escape' });
+  webContents.sendInputEvent({ type: 'keyUp', keyCode: 'Escape' });
+  await until("return !$('term-popover').matches(':popover-open');", 'Escape did not close the term popover');
+  assert.equal(await run("return document.activeElement === transcript.lastElementChild.querySelector('button.answer-term-inline');"), true,
+    'closing the term popover with Escape returns focus to the triggering term');
+
+  // Keyboard activation (Enter) on a term chip without optional example/sources.
+  await run("transcript.lastElementChild.querySelectorAll('button.answer-term-chip')[1].focus();");
+  webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Return' });
+  webContents.sendInputEvent({ type: 'char', keyCode: '\r' });
+  webContents.sendInputEvent({ type: 'keyUp', keyCode: 'Return' });
+  await until("return $('term-popover').matches(':popover-open') && $('term-popover-heading').textContent === 'Deadlock';",
+    'Enter on a focused term chip did not open the term popover');
+  assert.deepEqual(await run("return [$('term-popover-example-wrap').hidden, $('term-popover-sources-wrap').hidden];"), [true, true],
+    'optional example and sources sections stay hidden when not provided');
+  await run("$('term-popover-close').click();");
+  await until("return !$('term-popover').matches(':popover-open');", 'close button did not close the term popover');
+
+  // In-chat search inside collapsed explanation reveals and opens the hidden section.
+  await run(`
+    setChatFindOpen(true);
+    chatFindInput.value = 'Spezialherleitung-16c';
+    chatFindInput.dispatchEvent(new Event('input', { bubbles: true }));
+  `);
+  assert.deepEqual(await run(`
+    const explanation = transcript.lastElementChild.querySelector('details.answer-explanation');
+    return [explanation.open, $('chat-find-count').textContent];
+  `), [true, '1 / 1'], 'in-chat search finds text inside a collapsed explanation and opens it');
+  await run('setChatFindOpen(false);');
+
+  // Copy 16c answer as readable plain text.
+  const copied16cBefore = await run('return testCopiedAnswers().length;');
+  await run("transcript.lastElementChild.querySelector('.answer-head').focus(); transcript.lastElementChild.querySelector('.answer-copy').click();");
+  await until(`return testCopiedAnswers().length === ${copied16cBefore + 1};`, '16c answer was not copied');
+  const copied16c = await run('return testCopiedAnswers().at(-1);');
+  assert.ok(copied16c.includes('Bei verteilten Systemen ist Idempotenz zentral'), 'copied text keeps inline term text without #pi-term: markup');
+  assert.ok(!copied16c.includes('#pi-term:'), 'copied text never leaks internal #pi-term: references');
+  assert.ok(copied16c.includes('Begriffe im Abschnitt\n- Idempotenz: Mehrfaches Ausführen'), 'copied text formats pi-terms readably');
+  assert.ok(copied16c.includes('Herleitung der Laufzeit\n\nSchrittweise Begründung im Detail'), 'copied text formats pi-explanation with title and summary');
+  assert.ok(copied16c.includes('1. Aufteilen: Lineare Arbeit pro Ebene.\n2. Summieren über log n Ebenen.'), 'copied text keeps explanation step order');
+
+  // Narrow window overflow check with open explanation and term strip.
+  assert.equal(await run(`
+    const blocks = [...transcript.lastElementChild.querySelectorAll('.answer-terms, .answer-explanation')];
+    return blocks.length === 2 && blocks.every(el => el.scrollWidth <= el.clientWidth + 1) && document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1;
+  `), true, '16c terms and explanation blocks fit inside 650x500 without horizontal overflow');
+
   assert.deepEqual(pageErrors, []);
-  console.log('Streaming smoke test passed: stable Markdown, coalesced updates, code, selection, interactive blocks and checklists');
+  console.log('Streaming smoke test passed: stable Markdown, coalesced updates, code, selection, interactive blocks, checklists, terms and explanations');
   app.exit(0);
 }).catch(error => { console.error(error); app.exit(1); }).finally(() => clearTimeout(deadline));

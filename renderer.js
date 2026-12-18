@@ -116,6 +116,7 @@ function markdownFragment(html, { codeBlocks = false, streaming = false, deferSy
 }
 function markdown(node, text, options) {
   node.replaceChildren(markdownFragment(md.parse(text), options));
+  if (options?.codeBlocks && !options?.streaming) upgradeAnswerTerms(node);
 }
 function renderMarkdownToken(token, complete) {
   const fragment = markdownFragment(md.parser([token]), { codeBlocks: true, streaming: !complete });
@@ -235,7 +236,9 @@ function decorateCodeBlocks(fragment, streaming, deferSyntax) {
     pre.replaceWith(block);
     block.append(header, pre);
     if (!streaming && answerBlock) {
-      renderAnswerBlock(language, source, block);
+      renderAnswerBlock(language, source, block, {
+        renderMarkdown: body => markdownFragment(md.parse(body), { codeBlocks: false }),
+      });
       continue;
     }
     if (!streaming && chart) {
@@ -396,8 +399,12 @@ answerDetails.addEventListener('toggle', event => { if (event.newState === 'clos
 $('answer-details-close').onclick = closeAnswerDetails;
 scroll.addEventListener('scroll', () => {
   if (Math.abs(scroll.scrollTop - answerDetailsScrollTop) > 1) closeAnswerDetails();
+  if (Math.abs(scroll.scrollTop - termPopoverScrollTop) > 1) closeTermPopover();
 }, { passive: true });
-window.addEventListener('resize', closeAnswerDetails);
+window.addEventListener('resize', () => {
+  closeAnswerDetails();
+  closeTermPopover();
+});
 function openAnswerDetails(button, message) {
   const wasOpen = answerDetailsTrigger === button;
   closeAnswerDetails();
@@ -418,6 +425,69 @@ function openAnswerDetails(button, message) {
   const below = anchor.bottom + 5;
   answerDetails.style.top = `${below + box.height <= innerHeight - 8 ? below : Math.max(8, anchor.top - box.height - 5)}px`;
 }
+const termPopover = $('term-popover');
+let termPopoverTrigger, termPopoverScrollTop = 0, termPopoverRestoreFocus = false;
+function closeTermPopover(restoreFocus = false) {
+  if (!termPopover.matches(':popover-open')) return;
+  termPopoverRestoreFocus = restoreFocus;
+  termPopover.hidePopover();
+}
+termPopover.addEventListener('beforetoggle', event => {
+  if (event.newState !== 'closed') return;
+  const trigger = termPopoverTrigger;
+  const shouldRestore = termPopoverRestoreFocus;
+  termPopoverRestoreFocus = false;
+  termPopoverTrigger?.setAttribute('aria-expanded', 'false');
+  termPopoverTrigger = undefined;
+  if (shouldRestore && trigger?.isConnected) {
+    queueMicrotask(() => { if (trigger.isConnected) trigger.focus({ preventScroll: true }); });
+  }
+});
+$('term-popover-close').onclick = () => closeTermPopover(true);
+termPopover.onclick = event => openMarkdownLink(event, message => notice(message, true));
+function openTermPopover(button, entry) {
+  if (!button || !entry) return;
+  const wasOpen = termPopoverTrigger === button && termPopover.matches(':popover-open');
+  closeTermPopover(wasOpen);
+  if (wasOpen) return;
+  $('term-popover-heading').textContent = entry.term;
+  $('term-popover-summary').textContent = entry.summary;
+  const exampleWrap = $('term-popover-example-wrap');
+  const exampleNode = $('term-popover-example');
+  exampleWrap.hidden = !entry.example;
+  exampleNode.textContent = entry.example || '';
+  const sourcesWrap = $('term-popover-sources-wrap');
+  const sourcesList = $('term-popover-sources');
+  sourcesList.replaceChildren();
+  const sources = Array.isArray(entry.sources) ? entry.sources : [];
+  sourcesWrap.hidden = !sources.length;
+  for (const src of sources) {
+    const li = mk('li');
+    if (src.url) {
+      const link = mk('a', '', src.label || src.host || src.url);
+      link.href = src.url;
+      link.title = src.url;
+      li.append(link);
+      if (src.host && src.label && !src.label.toLowerCase().includes(src.host.toLowerCase())) {
+        li.append(mk('span', 'term-popover-source-host', src.host));
+      }
+    } else {
+      li.append(mk('span', '', src.label));
+    }
+    sourcesList.append(li);
+  }
+  termPopoverScrollTop = scroll.scrollTop;
+  termPopover.showPopover({ source: button });
+  termPopoverTrigger = button;
+  button.setAttribute('aria-expanded', 'true');
+  const anchor = button.getBoundingClientRect(), box = termPopover.getBoundingClientRect();
+  termPopover.style.left = `${Math.max(8, Math.min(anchor.left, innerWidth - box.width - 8))}px`;
+  const below = anchor.bottom + 6;
+  const maxTop = Math.max(8, innerHeight - box.height - 8);
+  const preferredTop = below + box.height <= innerHeight - 8 ? below : anchor.top - box.height - 6;
+  termPopover.style.top = `${Math.max(8, Math.min(preferredTop, maxTop))}px`;
+  $('term-popover-close').focus({ preventScroll: true });
+}
 async function copyAnswer(article, record) {
   if (record.copying) return;
   record.copying = true;
@@ -429,6 +499,9 @@ async function copyAnswer(article, record) {
       getChecked({ kind, fingerprint, occurrence, defaultChecked }) {
         const itemKey = checklistItemKey(scope, kind, fingerprint, occurrence);
         return chatChecklistState.has(itemKey) ? chatChecklistState.get(itemKey) : defaultChecked;
+      },
+      renderMarkdownPlainText(body) {
+        return plainAnswerText(markdownFragment(md.parse(body)));
       },
     });
     await api['copy-answer'](text);
@@ -805,6 +878,11 @@ document.addEventListener('keydown', event => {
   if (event.key === 'Escape') {
     if (subagentSettings.closePicker()) {
       event.preventDefault();
+      return;
+    }
+    if (termPopover.matches(':popover-open')) {
+      event.preventDefault();
+      closeTermPopover(true);
       return;
     }
     if (answerDetails.matches(':popover-open')) return;
@@ -1587,7 +1665,17 @@ function collectChatFindRanges() {
   }
   return ranges;
 }
+function revealRangeAncestors(range) {
+  let el = range.startContainer.nodeType === Node.ELEMENT_NODE
+    ? range.startContainer
+    : range.startContainer.parentElement;
+  while (el && el !== chat) {
+    if (el.tagName === 'DETAILS' && !el.open) el.open = true;
+    el = el.parentElement;
+  }
+}
 function scrollToFindRange(range) {
+  revealRangeAncestors(range);
   const rect = range.getBoundingClientRect(), view = scroll.getBoundingClientRect();
   if (rect.bottom < view.top || rect.top > view.bottom) {
     scroll.scrollTop += rect.top - view.top - view.height / 2 + rect.height / 2;
@@ -1728,6 +1816,7 @@ function resetChat() {
   chatChecklistState = new Map();
   localChecklistEdits = new Set();
   closeAnswerDetails();
+  closeTermPopover();
   activeAnswer = hoveredAnswer = undefined;
   answerToolbar.hidden = true;
   answerToolbar.remove();
@@ -2125,8 +2214,10 @@ function showMessage(message, live = busy) {
       const metadata = answerMetadata(message, { detailed: false });
       showAnswerModel(view, text.trim() || images ? metadata : {}, true);
       view.article.dataset.chatAnchor = messageAnchor(message, anchorOccurrences);
-      if (view.markdown) view.markdown.update(text, true);
-      else markdown(view.text, text, { codeBlocks: true, deferSyntax: Boolean(historyLoad) });
+      if (view.markdown) {
+        view.markdown.update(text, true);
+        upgradeAnswerTerms(view.text);
+      } else markdown(view.text, text, { codeBlocks: true, deferSyntax: Boolean(historyLoad) });
       if (images) view.text.append(images);
       if (text) {
         finishAnswerHeader(view, message, text, metadata);
@@ -3278,7 +3369,19 @@ draft.onkeydown = event => {
     if (!event.repeat) $('compose').requestSubmit();
   }
 };
-chat.onclick = event => openMarkdownLink(event, message => notice(message, true));
+chat.onclick = event => {
+  const termButton = event.target instanceof Element ? event.target.closest('.answer-term-chip, .answer-term-inline') : null;
+  if (termButton) {
+    const selection = getSelection();
+    if (termButton.classList.contains('answer-term-inline') && selection && !selection.isCollapsed && selection.containsNode(termButton, true)) return;
+    const entry = getAnswerTermData(termButton);
+    if (entry) {
+      openTermPopover(termButton, entry);
+      return;
+    }
+  }
+  openMarkdownLink(event, message => notice(message, true));
+};
 function imagePreview(image) {
   if (!imageTypes.includes(image.mimeType) || typeof image.data !== 'string') return null;
   const img = mk('img');

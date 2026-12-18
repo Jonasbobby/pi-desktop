@@ -43,7 +43,11 @@ function plainAnswerText(fragment, options = {}) {
         const code = node.firstElementChild && tag(node.firstElementChild) === 'CODE' ? node.firstElementChild : null;
         const lang = (code?.getAttribute('class') || '').match(/^language-(\S+)$/)?.[1]?.toLowerCase();
         if (lang && typeof isBlockLang === 'function' && isBlockLang(lang) && typeof formatBlock === 'function') {
-          text = formatBlock(lang, raw, { getChecked: options.getChecked, seen });
+          text = formatBlock(lang, raw, {
+            getChecked: options.getChecked,
+            renderMarkdownPlainText: options.renderMarkdownPlainText,
+            seen,
+          });
         } else {
           text = raw;
         }

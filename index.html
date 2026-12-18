@@ -105,6 +105,21 @@
       <dt>Zeitpunkt</dt><dd><time id="answer-details-time"></time></dd>
     </dl>
   </div>
+  <div id="term-popover" class="term-popover" popover aria-labelledby="term-popover-heading" role="dialog">
+    <div class="term-popover-head">
+      <strong id="term-popover-heading"></strong>
+      <button id="term-popover-close" class="secondary" type="button" aria-label="Begriffsinfo schließen">×</button>
+    </div>
+    <p id="term-popover-summary" class="term-popover-summary"></p>
+    <div id="term-popover-example-wrap" class="term-popover-section" hidden>
+      <div class="term-popover-label">Beispiel</div>
+      <p id="term-popover-example" class="term-popover-example"></p>
+    </div>
+    <div id="term-popover-sources-wrap" class="term-popover-section" hidden>
+      <div class="term-popover-label">Quellen</div>
+      <ul id="term-popover-sources" class="term-popover-sources"></ul>
+    </div>
+  </div>
   <main>
     <header class="top">
       <button id="navigation-toggle" class="secondary icon-button" type="button" aria-controls="navigation" aria-expanded="false" aria-label="Navigation einblenden" title="Navigation einblenden">

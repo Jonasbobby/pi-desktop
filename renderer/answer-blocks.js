@@ -6,12 +6,28 @@
   const MAX_ITEM_TEXT_LENGTH = 500;
   const MAX_ITEM_NOTE_LENGTH = 300;
   const MAX_ITEM_ID_LENGTH = 80;
+  const MAX_TERMS_ITEMS = 30;
+  const MAX_TERM_LABEL_LENGTH = 120;
+  const MAX_TERM_SUMMARY_LENGTH = 600;
+  const MAX_TERM_EXAMPLE_LENGTH = 600;
+  const MAX_TERM_SOURCES = 6;
+  const MAX_TERM_SOURCE_LABEL_LENGTH = 200;
+  const MAX_TERM_SOURCE_URL_LENGTH = 1000;
+  const MAX_TERM_ALIASES = 6;
+  const MAX_EXPLANATION_SUMMARY_LENGTH = 240;
+  const MAX_EXPLANATION_CONTENT_LENGTH = 16_000;
+  const MAX_EXPLANATION_STEPS = 30;
+  const MAX_EXPLANATION_STEP_TEXT_LENGTH = 1500;
   const UNSAFE_CONTROL = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/;
   const BLOCK_LANGUAGE_ALIASES = Object.freeze({
     'pi-block': null,
     'pi-checklist': 'checklist',
+    'pi-terms': 'terms',
+    'pi-explanation': 'explanation',
   });
   const TASK_MARKER = /^([☑☐])(?:\s+|$)/;
+  const termButtonData = new WeakMap();
+  const termsBlockRegistry = new WeakMap();
 
   function isPlainObject(value) {
     return value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -19,6 +35,10 @@
 
   function normalizeFingerprintText(value) {
     return String(value ?? '').replace(/\r\n?/g, '\n').replace(/\s+/g, ' ').trim();
+  }
+
+  function normalizeTermKey(value) {
+    return normalizeFingerprintText(String(value ?? '').replace(/^#/, '')).toLowerCase();
   }
 
   function hash64(value) {
@@ -64,6 +84,19 @@
     return { ok: true, value: trimmed };
   }
 
+  function validateTermSourceUrl(value, field) {
+    const cleaned = cleanBlockString(value, MAX_TERM_SOURCE_URL_LENGTH, { required: false, field });
+    if (!cleaned.ok) return cleaned;
+    if (!cleaned.value) return { ok: true, value: '', host: '' };
+    let parsed;
+    try { parsed = new URL(cleaned.value); }
+    catch { return { ok: false, error: `${field} ist keine gültige Webadresse.` }; }
+    if (!['http:', 'https:'].includes(parsed.protocol) || parsed.username || parsed.password) {
+      return { ok: false, error: `${field} muss eine sichere http(s)-Adresse ohne Zugangsdaten sein.` };
+    }
+    return { ok: true, value: parsed.href, host: parsed.hostname };
+  }
+
   function validateChecklistBlock(raw) {
     const title = cleanBlockString(raw.title, MAX_TITLE_LENGTH, { required: false, field: 'Titel' });
     if (!title.ok) return title;
@@ -107,8 +140,172 @@
     };
   }
 
+  function validateTermsBlock(raw) {
+    const title = cleanBlockString(raw.title, MAX_TITLE_LENGTH, { required: false, field: 'Titel' });
+    if (!title.ok) return title;
+    const rawTerms = raw.terms !== undefined ? raw.terms : raw.items;
+    if (!Array.isArray(rawTerms) || !rawTerms.length) {
+      return { ok: false, error: 'Die Begriffsliste braucht mindestens einen Fachbegriff.' };
+    }
+    if (rawTerms.length > MAX_TERMS_ITEMS) {
+      return { ok: false, error: `Maximal ${MAX_TERMS_ITEMS} Fachbegriffe pro Block werden unterstützt.` };
+    }
+    const terms = [];
+    for (let index = 0; index < rawTerms.length; index++) {
+      const entry = rawTerms[index];
+      if (!isPlainObject(entry)) {
+        return { ok: false, error: `Begriff ${index + 1} hat ein ungültiges Format.` };
+      }
+      const rawTerm = entry.term !== undefined ? entry.term : entry.name;
+      const term = cleanBlockString(rawTerm, MAX_TERM_LABEL_LENGTH, { required: true, field: `Begriff ${index + 1}` });
+      if (!term.ok) return term;
+      const id = cleanBlockString(entry.id, MAX_ITEM_ID_LENGTH, { required: false, field: `Kennung ${index + 1}` });
+      if (!id.ok) return id;
+      const rawSummary = entry.summary !== undefined ? entry.summary : entry.definition;
+      const summary = cleanBlockString(rawSummary, MAX_TERM_SUMMARY_LENGTH, { required: true, field: `Kurzinfo ${index + 1}` });
+      if (!summary.ok) return summary;
+      const example = cleanBlockString(entry.example, MAX_TERM_EXAMPLE_LENGTH, { required: false, field: `Beispiel ${index + 1}` });
+      if (!example.ok) return example;
+      const aliases = [];
+      if (entry.aliases !== undefined) {
+        if (!Array.isArray(entry.aliases)) {
+          return { ok: false, error: `Aliase von Begriff ${index + 1} müssen eine Liste sein.` };
+        }
+        if (entry.aliases.length > MAX_TERM_ALIASES) {
+          return { ok: false, error: `Maximal ${MAX_TERM_ALIASES} Aliase pro Begriff werden unterstützt.` };
+        }
+        for (let aliasIndex = 0; aliasIndex < entry.aliases.length; aliasIndex++) {
+          const alias = cleanBlockString(entry.aliases[aliasIndex], MAX_TERM_LABEL_LENGTH, {
+            required: true,
+            field: `Alias ${aliasIndex + 1} von Begriff ${index + 1}`,
+          });
+          if (!alias.ok) return alias;
+          aliases.push(alias.value);
+        }
+      }
+      const sources = [];
+      if (entry.sources !== undefined) {
+        if (!Array.isArray(entry.sources)) {
+          return { ok: false, error: `Quellen von Begriff ${index + 1} müssen eine Liste sein.` };
+        }
+        if (entry.sources.length > MAX_TERM_SOURCES) {
+          return { ok: false, error: `Maximal ${MAX_TERM_SOURCES} Quellen pro Begriff werden unterstützt.` };
+        }
+        for (let srcIndex = 0; srcIndex < entry.sources.length; srcIndex++) {
+          const rawSource = entry.sources[srcIndex];
+          if (typeof rawSource === 'string') {
+            const label = cleanBlockString(rawSource, MAX_TERM_SOURCE_LABEL_LENGTH, {
+              required: true,
+              field: `Quelle ${srcIndex + 1} von Begriff ${index + 1}`,
+            });
+            if (!label.ok) return label;
+            sources.push({ label: label.value, url: '', host: '' });
+            continue;
+          }
+          if (!isPlainObject(rawSource)) {
+            return { ok: false, error: `Quelle ${srcIndex + 1} von Begriff ${index + 1} hat ein ungültiges Format.` };
+          }
+          const rawLabel = rawSource.label !== undefined ? rawSource.label : rawSource.title;
+          const label = cleanBlockString(rawLabel, MAX_TERM_SOURCE_LABEL_LENGTH, {
+            required: false,
+            field: `Quellentitel ${srcIndex + 1} von Begriff ${index + 1}`,
+          });
+          if (!label.ok) return label;
+          const url = validateTermSourceUrl(rawSource.url, `Quellen-URL ${srcIndex + 1} von Begriff ${index + 1}`);
+          if (!url.ok) return url;
+          if (!label.value && !url.value) {
+            return { ok: false, error: `Quelle ${srcIndex + 1} von Begriff ${index + 1} ist leer.` };
+          }
+          sources.push({ label: label.value || url.host || url.value, url: url.value, host: url.host });
+        }
+      }
+      terms.push({
+        id: id.value,
+        term: term.value,
+        summary: summary.value,
+        example: example.value,
+        aliases,
+        sources,
+      });
+    }
+    return {
+      ok: true,
+      version: ANSWER_BLOCK_VERSION,
+      type: 'terms',
+      title: title.value,
+      data: { terms },
+    };
+  }
+
+  function validateExplanationBlock(raw) {
+    const title = cleanBlockString(raw.title, MAX_TITLE_LENGTH, { required: true, field: 'Titel' });
+    if (!title.ok) return title;
+    const rawSummary = raw.summary !== undefined ? raw.summary : (raw.teaser !== undefined ? raw.teaser : raw.hint);
+    const summary = cleanBlockString(rawSummary, MAX_EXPLANATION_SUMMARY_LENGTH, { required: false, field: 'Kurzfassung' });
+    if (!summary.ok) return summary;
+    const rawContent = raw.content !== undefined ? raw.content : raw.body;
+    const content = cleanBlockString(rawContent, MAX_EXPLANATION_CONTENT_LENGTH, { required: false, field: 'Erklärung' });
+    if (!content.ok) return content;
+    const steps = [];
+    if (raw.steps !== undefined) {
+      if (!Array.isArray(raw.steps)) {
+        return { ok: false, error: 'Schritte der Erklärung müssen eine Liste sein.' };
+      }
+      if (raw.steps.length > MAX_EXPLANATION_STEPS) {
+        return { ok: false, error: `Maximal ${MAX_EXPLANATION_STEPS} Schritte pro Erklärung werden unterstützt.` };
+      }
+      for (let index = 0; index < raw.steps.length; index++) {
+        const entry = raw.steps[index];
+        if (typeof entry === 'string') {
+          const text = cleanBlockString(entry, MAX_EXPLANATION_STEP_TEXT_LENGTH, {
+            required: true,
+            field: `Schritt ${index + 1}`,
+          });
+          if (!text.ok) return text;
+          steps.push({ title: '', text: text.value });
+          continue;
+        }
+        if (!isPlainObject(entry)) {
+          return { ok: false, error: `Schritt ${index + 1} hat ein ungültiges Format.` };
+        }
+        const stepTitle = cleanBlockString(entry.title, MAX_TITLE_LENGTH, {
+          required: false,
+          field: `Überschrift von Schritt ${index + 1}`,
+        });
+        if (!stepTitle.ok) return stepTitle;
+        const rawText = entry.text !== undefined ? entry.text : (entry.body !== undefined ? entry.body : entry.content);
+        const text = cleanBlockString(rawText, MAX_EXPLANATION_STEP_TEXT_LENGTH, {
+          required: true,
+          field: `Schritt ${index + 1}`,
+        });
+        if (!text.ok) return text;
+        steps.push({ title: stepTitle.value, text: text.value });
+      }
+    }
+    if (!content.value && !steps.length) {
+      return { ok: false, error: 'Die Erklärung braucht einen Inhalt oder mindestens einen Schritt.' };
+    }
+    if (raw.open !== undefined && typeof raw.open !== 'boolean') {
+      return { ok: false, error: 'Der Öffnungszustand muss wahr oder falsch sein.' };
+    }
+    return {
+      ok: true,
+      version: ANSWER_BLOCK_VERSION,
+      type: 'explanation',
+      title: title.value,
+      data: {
+        summary: summary.value,
+        content: content.value,
+        steps,
+        open: Boolean(raw.open),
+      },
+    };
+  }
+
   const ANSWER_BLOCK_VALIDATORS = {
     checklist: validateChecklistBlock,
+    terms: validateTermsBlock,
+    explanation: validateExplanationBlock,
   };
 
   function isAnswerBlockLanguage(language) {
@@ -119,6 +316,8 @@
   function answerBlockLanguageLabel(language) {
     const key = typeof language === 'string' ? language.trim().toLowerCase() : '';
     if (key === 'pi-checklist') return 'Aufgabenliste';
+    if (key === 'pi-terms') return 'Fachbegriffe';
+    if (key === 'pi-explanation') return 'Erklärung';
     return 'Interaktiver Block';
   }
 
@@ -190,6 +389,40 @@
       }
       return lines.join('\n');
     }
+    if (parsed.type === 'terms') {
+      const lines = [parsed.title || 'Fachbegriffe'];
+      for (const entry of parsed.data.terms) {
+        lines.push(`- ${entry.term}: ${entry.summary}`);
+        if (entry.example) lines.push(`  Beispiel: ${entry.example}`);
+        if (entry.sources.length) {
+          const sourceText = entry.sources.map(src => (
+            src.url ? (src.label && src.label !== src.url ? `${src.label} (${src.url})` : src.url) : src.label
+          )).join(', ');
+          lines.push(`  Quellen: ${sourceText}`);
+        }
+      }
+      return lines.join('\n');
+    }
+    if (parsed.type === 'explanation') {
+      const parts = [parsed.title];
+      if (parsed.data.summary) parts.push(parsed.data.summary);
+      if (parsed.data.content) {
+        const plain = typeof options.renderMarkdownPlainText === 'function'
+          ? options.renderMarkdownPlainText(parsed.data.content)
+          : parsed.data.content;
+        if (plain) parts.push(plain);
+      }
+      if (parsed.data.steps.length) {
+        const stepLines = parsed.data.steps.map((step, index) => {
+          const plainStep = typeof options.renderMarkdownPlainText === 'function'
+            ? options.renderMarkdownPlainText(step.text)
+            : step.text;
+          return `${index + 1}. ${step.title ? `${step.title}: ` : ''}${plainStep || step.text}`;
+        });
+        parts.push(stepLines.join('\n'));
+      }
+      return parts.join('\n\n');
+    }
     return String(source ?? '').replace(/\n$/, '');
   }
 
@@ -246,7 +479,25 @@
     return { wrapper, details };
   }
 
-  function renderAnswerBlock(language, source, sourceBlock) {
+  function appendExplanationText(doc, container, text, renderMarkdown) {
+    if (!text) return;
+    if (typeof renderMarkdown === 'function') {
+      const fragment = renderMarkdown(text);
+      if (fragment) {
+        container.append(fragment);
+        return;
+      }
+    }
+    for (const paragraph of text.split(/\n{2,}/)) {
+      const clean = paragraph.trim();
+      if (!clean) continue;
+      const p = doc.createElement('p');
+      p.textContent = clean;
+      container.append(p);
+    }
+  }
+
+  function renderAnswerBlock(language, source, sourceBlock, options = {}) {
     const doc = sourceBlock?.ownerDocument || document;
     const parsed = parseAnswerBlock(language, source);
     if (!parsed.ok) {
@@ -299,12 +550,132 @@
       if (sourceBlock) sourceBlock.replaceWith(section);
       return section;
     }
+    if (parsed.type === 'terms') {
+      const section = doc.createElement('section');
+      section.className = 'answer-block answer-terms';
+      section.dataset.blockType = 'terms';
+      section.setAttribute('aria-label', parsed.title || 'Fachbegriffe');
+      const head = doc.createElement('div');
+      head.className = 'answer-terms-head';
+      const title = doc.createElement('span');
+      title.className = 'answer-terms-title';
+      title.textContent = parsed.title || 'Fachbegriffe';
+      const hint = doc.createElement('span');
+      hint.className = 'answer-terms-hint';
+      hint.textContent = 'Zum Nachschlagen anklicken';
+      head.append(title, hint);
+      const list = doc.createElement('div');
+      list.className = 'answer-terms-list';
+      for (const entry of parsed.data.terms) {
+        const button = doc.createElement('button');
+        button.type = 'button';
+        button.className = 'answer-term-chip';
+        button.textContent = entry.term;
+        button.setAttribute('aria-haspopup', 'dialog');
+        button.setAttribute('aria-expanded', 'false');
+        termButtonData.set(button, entry);
+        list.append(button);
+      }
+      termsBlockRegistry.set(section, parsed.data.terms);
+      section.append(head, list);
+      if (sourceBlock) sourceBlock.replaceWith(section);
+      return section;
+    }
+    if (parsed.type === 'explanation') {
+      const details = doc.createElement('details');
+      details.className = 'answer-block answer-explanation';
+      details.dataset.blockType = 'explanation';
+      if (parsed.data.open) details.open = true;
+      const summary = doc.createElement('summary');
+      summary.className = 'answer-explanation-summary';
+      const title = doc.createElement('span');
+      title.className = 'answer-explanation-title';
+      title.textContent = parsed.title;
+      summary.append(title);
+      if (parsed.data.summary) {
+        const teaser = doc.createElement('span');
+        teaser.className = 'answer-explanation-teaser';
+        teaser.textContent = parsed.data.summary;
+        summary.append(teaser);
+      }
+      const body = doc.createElement('div');
+      body.className = 'answer-explanation-body';
+      if (parsed.data.content) {
+        appendExplanationText(doc, body, parsed.data.content, options.renderMarkdown);
+      }
+      if (parsed.data.steps.length) {
+        const list = doc.createElement('ol');
+        list.className = 'answer-explanation-steps';
+        for (const step of parsed.data.steps) {
+          const li = doc.createElement('li');
+          li.className = 'answer-explanation-step';
+          if (step.title) {
+            const heading = doc.createElement('strong');
+            heading.className = 'answer-explanation-step-title';
+            heading.textContent = step.title;
+            li.append(heading);
+          }
+          const stepBody = doc.createElement('div');
+          stepBody.className = 'answer-explanation-step-body';
+          appendExplanationText(doc, stepBody, step.text, options.renderMarkdown);
+          li.append(stepBody);
+          list.append(li);
+        }
+        body.append(list);
+      }
+      details.append(summary, body);
+      if (sourceBlock) sourceBlock.replaceWith(details);
+      return details;
+    }
     const { wrapper, details } = createFallbackBlock(doc, 'Dieser Blocktyp wird nicht unterstützt.');
     if (sourceBlock) {
       sourceBlock.replaceWith(wrapper);
       details.append(sourceBlock);
     }
     return wrapper;
+  }
+
+  function getAnswerTermData(element) {
+    return element ? (termButtonData.get(element) || null) : null;
+  }
+
+  function upgradeAnswerTerms(root) {
+    if (!root?.querySelectorAll) return 0;
+    const doc = root.ownerDocument || document;
+    const lookup = new Map();
+    const addKey = (key, entry) => {
+      const normalized = normalizeTermKey(key);
+      if (normalized && !lookup.has(normalized)) lookup.set(normalized, entry);
+    };
+    for (const section of root.querySelectorAll('.answer-terms')) {
+      const entries = termsBlockRegistry.get(section);
+      if (!entries) continue;
+      for (const entry of entries) {
+        if (entry.id) addKey(entry.id, entry);
+        addKey(entry.term, entry);
+        for (const alias of entry.aliases || []) addKey(alias, entry);
+      }
+    }
+    let linked = 0;
+    for (const anchor of Array.from(root.querySelectorAll('a[data-term-ref]'))) {
+      if (anchor.closest?.('.code-block, .artifact-chart, .artifact-preview, .answer-block-fallback')) continue;
+      const entry = lookup.get(normalizeTermKey(anchor.dataset.termRef))
+        || lookup.get(normalizeTermKey(anchor.textContent));
+      if (!entry) {
+        anchor.replaceWith(...anchor.childNodes);
+        continue;
+      }
+      const button = doc.createElement('button');
+      button.type = 'button';
+      button.className = 'answer-term-inline';
+      button.setAttribute('aria-haspopup', 'dialog');
+      button.setAttribute('aria-expanded', 'false');
+      button.append(...anchor.childNodes);
+      termButtonData.set(button, entry);
+      anchor.replaceWith(button);
+      linked++;
+    }
+    return linked;
   }
 
   function leadingTaskTextNode(li) {
@@ -394,7 +765,7 @@
     const lists = Array.from(root.querySelectorAll('ul'));
     for (const ul of lists) {
       if (!ul.parentNode) continue;
-      if (ul.closest?.('.answer-checklist, .code-block, .artifact-chart, .artifact-preview, .answer-block-fallback')) continue;
+      if (ul.closest?.('.answer-checklist, .answer-explanation, .code-block, .artifact-chart, .artifact-preview, .answer-block-fallback')) continue;
       const hasTask = Array.from(ul.children).some(child => child.nodeName.toUpperCase() === 'LI' && leadingTaskTextNode(child));
       if (!hasTask) continue;
       const section = doc.createElement('section');
@@ -419,7 +790,20 @@
     MAX_ITEM_TEXT_LENGTH,
     MAX_ITEM_NOTE_LENGTH,
     MAX_ITEM_ID_LENGTH,
+    MAX_TERMS_ITEMS,
+    MAX_TERM_LABEL_LENGTH,
+    MAX_TERM_SUMMARY_LENGTH,
+    MAX_TERM_EXAMPLE_LENGTH,
+    MAX_TERM_SOURCES,
+    MAX_TERM_SOURCE_LABEL_LENGTH,
+    MAX_TERM_SOURCE_URL_LENGTH,
+    MAX_TERM_ALIASES,
+    MAX_EXPLANATION_SUMMARY_LENGTH,
+    MAX_EXPLANATION_CONTENT_LENGTH,
+    MAX_EXPLANATION_STEPS,
+    MAX_EXPLANATION_STEP_TEXT_LENGTH,
     normalizeFingerprintText,
+    normalizeTermKey,
     hash64,
     messageChecklistScope,
     checklistItemKey,
@@ -431,6 +815,8 @@
     formatAnswerBlockPlainText,
     syncChecklistSection,
     renderAnswerBlock,
+    getAnswerTermData,
+    upgradeAnswerTerms,
     hasMarkdownTaskList,
     upgradeMarkdownChecklists,
   };

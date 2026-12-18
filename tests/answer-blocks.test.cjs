@@ -8,7 +8,10 @@ const {
   ANSWER_BLOCK_VERSION,
   MAX_BLOCK_SOURCE_LENGTH,
   MAX_CHECKLIST_ITEMS,
+  MAX_TERMS_ITEMS,
+  MAX_EXPLANATION_STEPS,
   isAnswerBlockLanguage,
+  answerBlockLanguageLabel,
   parseAnswerBlock,
   formatAnswerBlockPlainText,
   formatChecklistProgress,
@@ -28,8 +31,12 @@ test('16a: recognizes versioned answer block languages and parses valid checklis
   assert.equal(isAnswerBlockLanguage('pi-block'), true);
   assert.equal(isAnswerBlockLanguage('pi-checklist'), true);
   assert.equal(isAnswerBlockLanguage('PI-CHECKLIST'), true);
+  assert.equal(isAnswerBlockLanguage('pi-terms'), true);
+  assert.equal(isAnswerBlockLanguage('pi-explanation'), true);
   assert.equal(isAnswerBlockLanguage('json'), false);
   assert.equal(isAnswerBlockLanguage('pi-chart'), false);
+  assert.equal(answerBlockLanguageLabel('pi-terms'), 'Fachbegriffe');
+  assert.equal(answerBlockLanguageLabel('pi-explanation'), 'Erklärung');
 
   const viaAlias = parseAnswerBlock('pi-checklist', JSON.stringify({
     title: 'Release-Check',
@@ -149,4 +156,91 @@ test('16b: chat-checklists store persists atomically, removes chat state and ref
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test('16c: validates terms blocks, rejects unsafe source URLs and formats readable plain text', () => {
+  const validSource = JSON.stringify({
+    version: 1,
+    title: 'Wichtige Begriffe',
+    terms: [
+      {
+        id: 'idempotenz',
+        term: 'Idempotenz',
+        aliases: ['idempotent'],
+        summary: 'Mehrfaches Ausführen liefert dasselbe Ergebnis wie einmaliges Ausführen.',
+        example: 'PUT /users/42 setzt denselben Zustand.',
+        sources: [
+          { label: 'RFC 9110', url: 'https://httpwg.org/specs/rfc9110.html' },
+          'Vorlesung Verteilte Systeme',
+        ],
+      },
+    ],
+  });
+  const parsed = parseAnswerBlock('pi-terms', validSource);
+  assert.equal(parsed.ok, true);
+  assert.equal(parsed.type, 'terms');
+  assert.equal(parsed.data.terms.length, 1);
+  assert.equal(parsed.data.terms[0].sources[0].host, 'httpwg.org');
+  assert.equal(parsed.data.terms[0].sources[1].url, '');
+
+  const plain = formatAnswerBlockPlainText('pi-terms', validSource);
+  assert.equal(plain, [
+    'Wichtige Begriffe',
+    '- Idempotenz: Mehrfaches Ausführen liefert dasselbe Ergebnis wie einmaliges Ausführen.',
+    '  Beispiel: PUT /users/42 setzt denselben Zustand.',
+    '  Quellen: RFC 9110 (https://httpwg.org/specs/rfc9110.html), Vorlesung Verteilte Systeme',
+  ].join('\n'));
+
+  assert.equal(parseAnswerBlock('pi-terms', JSON.stringify({ terms: [] })).ok, false);
+  assert.match(parseAnswerBlock('pi-terms', JSON.stringify({
+    terms: [{ term: 'XSS', summary: 'Test', sources: [{ label: 'Bad', url: 'javascript:alert(1)' }] }],
+  })).error, /sichere http\(s\)-Adresse/);
+  assert.match(parseAnswerBlock('pi-terms', JSON.stringify({
+    terms: [{ term: 'Cred', summary: 'Test', sources: [{ label: 'Bad', url: 'https://user:pass@example.org' }] }],
+  })).error, /sichere http\(s\)-Adresse/);
+  assert.match(parseAnswerBlock('pi-terms', JSON.stringify({
+    terms: [{ term: 'File', summary: 'Test', sources: [{ label: 'Bad', url: 'file:///C:/secret.txt' }] }],
+  })).error, /sichere http\(s\)-Adresse/);
+
+  const tooManyTerms = Array.from({ length: MAX_TERMS_ITEMS + 1 }, (_, i) => ({
+    term: `Begriff ${i}`, summary: 'Kurzinfo',
+  }));
+  assert.match(parseAnswerBlock('pi-terms', JSON.stringify({ terms: tooManyTerms })).error, /Maximal/);
+});
+
+test('16c: validates explanation blocks with content or steps and formats readable plain text', () => {
+  const validExplanation = JSON.stringify({
+    version: 1,
+    type: 'explanation',
+    title: 'Herleitung der Laufzeit',
+    summary: 'Rekursionsgleichung schrittweise auflösen',
+    content: 'Wir betrachten **Quicksort** mit `T(n)`.',
+    steps: [
+      { title: 'Partition', text: 'Das Array wird in O(n) geteilt.' },
+      'Danach folgen zwei Teilprobleme.',
+    ],
+    open: false,
+  });
+  const parsed = parseAnswerBlock('pi-block', validExplanation);
+  assert.equal(parsed.ok, true);
+  assert.equal(parsed.type, 'explanation');
+  assert.equal(parsed.data.open, false);
+  assert.equal(parsed.data.steps.length, 2);
+
+  const plain = formatAnswerBlockPlainText('pi-explanation', validExplanation, {
+    renderMarkdownPlainText: text => text.replace(/\*\*/g, '').replace(/`/g, ''),
+  });
+  assert.equal(plain, [
+    'Herleitung der Laufzeit',
+    'Rekursionsgleichung schrittweise auflösen',
+    'Wir betrachten Quicksort mit T(n).',
+    '1. Partition: Das Array wird in O(n) geteilt.\n2. Danach folgen zwei Teilprobleme.',
+  ].join('\n\n'));
+
+  assert.equal(parseAnswerBlock('pi-explanation', JSON.stringify({ title: 'Leer' })).ok, false);
+  assert.equal(parseAnswerBlock('pi-explanation', JSON.stringify({ content: 'Ohne Titel' })).ok, false);
+  assert.equal(parseAnswerBlock('pi-explanation', JSON.stringify({ title: 'Falsch', content: 'Ok', open: 'yes' })).ok, false);
+
+  const tooManySteps = Array.from({ length: MAX_EXPLANATION_STEPS + 1 }, (_, i) => `Schritt ${i}`);
+  assert.match(parseAnswerBlock('pi-explanation', JSON.stringify({ title: 'Zu lang', steps: tooManySteps })).error, /Maximal/);
 });

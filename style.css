@@ -303,8 +303,64 @@ pre code { padding: 0; font-size: inherit; }
   color: var(--muted); text-decoration: line-through; text-decoration-thickness: 1px;
 }
 .answer-checklist-item.is-checked > .answer-checklist-label .answer-checklist-note { opacity: .82; }
+.answer-terms-head { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.answer-terms-title { font-size: 13px; font-weight: 650; color: var(--text); overflow-wrap: anywhere; }
+.answer-terms-hint { font-size: 12px; color: var(--muted); }
+.answer-terms-list { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+button.answer-term-chip {
+  padding: 4px 10px; border-radius: 999px; border: 1px solid var(--tint-line);
+  background: var(--tint); color: var(--text); font-size: 13px; line-height: 1.35;
+  overflow-wrap: anywhere; text-align: left;
+}
+button.answer-term-chip:hover, button.answer-term-chip[aria-expanded="true"] {
+  background: var(--tint-strong); border-color: var(--accent);
+}
+button.answer-term-inline {
+  display: inline; padding: 0 2px; margin: 0; border: 0; border-bottom: 1.5px dotted var(--accent);
+  border-radius: 3px; background: transparent; color: inherit; font: inherit; line-height: inherit;
+  text-align: inherit; vertical-align: baseline; user-select: text;
+}
+button.answer-term-inline:hover, button.answer-term-inline[aria-expanded="true"] {
+  background: var(--tint); border-bottom-style: solid;
+}
+.term-popover {
+  position: fixed; inset: auto; margin: 0; width: min(360px, calc(100vw - 24px));
+  max-height: min(420px, calc(100vh - 16px)); overflow: auto; padding: 12px 14px;
+  color: var(--text); background: var(--panel); border: 1px solid var(--tint-line);
+  border-radius: var(--panel-radius); box-shadow: 0 10px 24px var(--shadow); overflow-wrap: anywhere;
+}
+.term-popover-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.term-popover-head strong { font-size: 14px; color: var(--text); }
+.term-popover-head button { padding: 2px 8px; flex: none; }
+.term-popover-summary { margin: 8px 0 0; line-height: 1.5; color: var(--text); }
+.term-popover-section { margin-top: 10px; padding-top: 8px; border-top: 1px solid var(--line); }
+.term-popover-label { font-size: 11px; font-weight: 650; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); margin-bottom: 4px; }
+.term-popover-example { margin: 0; padding: 6px 8px; border-radius: 6px; background: var(--code); font-size: 13px; line-height: 1.45; white-space: pre-wrap; color: var(--text); }
+.term-popover-sources { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; font-size: 13px; }
+.term-popover-sources a { color: var(--accent-hover); }
+.term-popover-source-host { color: var(--muted); font-size: 12px; margin-left: 6px; }
+details.answer-block.answer-explanation {
+  margin: 12px 0; padding: 10px 12px; border: 1px solid var(--tint-line);
+  border-radius: var(--input-radius); background: var(--base); color: var(--text); font-size: inherit;
+}
+.answer-explanation-summary {
+  cursor: pointer; list-style-position: outside; margin-left: 16px; color: var(--text);
+}
+.answer-explanation-title { font-size: 14px; font-weight: 650; color: var(--text); overflow-wrap: anywhere; }
+.answer-explanation-teaser { display: block; font-size: 12px; color: var(--muted); margin-top: 2px; overflow-wrap: anywhere; }
+.answer-explanation-body { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--line); color: var(--text); }
+.answer-explanation-body > :first-child { margin-top: 0; }
+.answer-explanation-body > :last-child { margin-bottom: 0; }
+.text ol.answer-explanation-steps { margin: 8px 0 0; padding-left: 20px; display: grid; gap: 8px; }
+.answer-explanation-body > ol.answer-explanation-steps:first-child { margin-top: 0; }
+.answer-explanation-step { min-width: 0; overflow-wrap: anywhere; }
+.answer-explanation-step-title { display: block; font-size: 13px; color: var(--text); margin-bottom: 2px; }
+.answer-explanation-step-body > :first-child { margin-top: 0; }
+.answer-explanation-step-body > :last-child { margin-bottom: 0; }
 @media (forced-colors: active) {
   .answer-checklist-progress-fill { background: Highlight; }
+  button.answer-term-inline { border-bottom-color: LinkText; }
+  button.answer-term-chip { border-color: ButtonText; }
 }
 .code-block :is(.hljs-comment, .hljs-quote) { color: light-dark(#506675, #9baebb); }
 .code-block :is(.hljs-keyword, .hljs-selector-tag, .hljs-meta) { color: light-dark(#7434a3, #d6a5ff); }
