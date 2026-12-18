@@ -522,32 +522,47 @@ function notice(text, error = false) {
   add(mk('article', error ? 'notice error' : 'notice', String(text)));
 }
 let currentStatus = 'Projekt auswählen';
-let liveActivityLabel = '', liveActivitySince = 0, liveStatusTimer;
+let liveActivityLabel = '', liveActivityKey = '', liveActivitySince = 0, liveStatusTimer;
 const streamThinking = new Map();
+function refreshPendingToolTimers() {
+  for (const tool of pendingTools) {
+    if (tool.phase === 'running') renderToolStatus(tool);
+  }
+}
 function renderStatus() {
   const text = historyLoad ? 'Chatverlauf wird geladen …' : busy && liveActivityLabel
     ? formatLiveStatus(liveActivityLabel, Date.now() - liveActivitySince)
     : ready && !currentModel && !busy
       ? (models.length ? 'Kein Modell ausgewählt' : 'Kein Modell verfügbar')
       : currentStatus;
+  const state = historyLoad ? 'loading'
+    : busy ? 'running'
+      : (ready && !currentModel) || currentStatus === 'Verbindung getrennt' ? 'error'
+        : currentStatus === 'Gestoppt' ? 'aborted'
+          : text === 'Bereit' ? 'ready' : 'idle';
   const status = $('status');
   if (status.textContent !== text) status.textContent = text;
+  if (status.dataset.state !== state) status.dataset.state = state;
   status.title = text;
 }
 function stopLiveActivity() {
   if (liveStatusTimer) clearInterval(liveStatusTimer);
   liveStatusTimer = undefined;
   liveActivityLabel = '';
+  liveActivityKey = '';
   liveActivitySince = 0;
   streamThinking.clear();
 }
-function setLiveActivity(label) {
+function setLiveActivity(label, key = '') {
   if (!busy || !label) return;
-  if (label !== liveActivityLabel) {
+  if (key && key === liveActivityKey) {
     liveActivityLabel = label;
+  } else if (label !== liveActivityLabel || key !== liveActivityKey) {
+    liveActivityLabel = label;
+    liveActivityKey = key;
     liveActivitySince = Date.now();
   }
-  if (!liveStatusTimer) liveStatusTimer = setInterval(renderStatus, 1000);
+  if (!liveStatusTimer) liveStatusTimer = setInterval(() => { renderStatus(); refreshPendingToolTimers(); }, 1000);
   renderStatus();
 }
 function showStatus(text) { currentStatus = text; renderStatus(); }
@@ -1620,8 +1635,12 @@ function renderQueue({ steering = [], followUp = [] } = {}) {
   }
   syncActivity();
 }
-function finishPendingTools(status = 'Ohne Ergebnis') {
-  for (const tool of pendingTools) tool.status.textContent = status;
+function finishPendingTools(status = 'Ohne Ergebnis', phase = 'interrupted') {
+  for (const tool of pendingTools) {
+    tool.phase = phase;
+    tool.durationMs = tool.startedAt ? Date.now() - tool.startedAt : 0;
+    renderToolStatus(tool, status);
+  }
   pendingTools.clear();
 }
 function resetChat() {
@@ -1932,6 +1951,34 @@ function finishActiveSubagents(phase) {
   for (const agent of activeSubagents) finishSubagentCard(agent, phase);
 }
 setInterval(() => { for (const agent of activeSubagents) renderSubagentCard(agent); }, 1000);
+function renderToolStatus(tool, fallbackText) {
+  tool.item.dataset.phase = tool.phase;
+  const elapsed = tool.phase === 'running'
+    ? (tool.startedAt ? Date.now() - tool.startedAt : 0)
+    : (tool.durationMs || 0);
+  const label = tool.phase === 'interrupted' && fallbackText && !tool.progress?.label && !formatToolElapsed(elapsed)
+    ? fallbackText
+    : formatToolStatus(tool.phase, tool.progress, elapsed);
+  if (tool.status.textContent !== label) tool.status.textContent = label;
+  const pct = tool.phase === 'running' && typeof tool.progress?.percent === 'number' ? tool.progress.percent : undefined;
+  if (pct !== undefined) {
+    tool.item.dataset.determinate = 'true';
+    tool.meter.hidden = false;
+    tool.meter.style.setProperty('--tool-progress', `${pct}%`);
+    tool.meter.setAttribute('aria-valuenow', String(pct));
+  } else {
+    delete tool.item.dataset.determinate;
+    tool.meter.hidden = true;
+  }
+}
+function updateToolProgress(tool, content) {
+  const parsed = extractToolProgress(tool.name, content);
+  if (parsed) tool.progress = parsed;
+  renderToolStatus(tool);
+  if (busy && tool.phase === 'running' && tool.progress?.label) {
+    setLiveActivity(`${tool.caption} · ${tool.progress.label}`, `tool:${tool.id}`);
+  }
+}
 function showTool(id, name, args, live = busy) {
   if (tools.has(id)) return tools.get(id);
   if (name === 'desktop_subagent') {
@@ -1942,13 +1989,22 @@ function showTool(id, name, args, live = busy) {
   }
   const item = mk('details', 'tool-card');
   if (typeof id === 'string') item.dataset.chatAnchor = `tool:${id}`;
+  const caption = toolCaption(name, args);
+  const phase = live ? 'waiting' : 'recorded';
+  item.dataset.phase = phase;
   const heading = mk('summary'), status = mk('span', 'tool-status', live ? 'Wartet' : 'Auftrag');
-  heading.append(mk('span', 'tool-caption', toolCaption(name, args)), status);
+  const meter = mk('span', 'tool-meter');
+  meter.hidden = true;
+  meter.setAttribute('role', 'progressbar');
+  meter.setAttribute('aria-valuemin', '0');
+  meter.setAttribute('aria-valuemax', '100');
+  meter.setAttribute('aria-label', 'Fortschritt');
+  heading.append(mk('span', 'tool-caption', caption), status, meter);
   item.append(heading, mk('div', 'subagent-detail-label', `Werkzeug · ${name || 'Pi'}`));
   if (args !== undefined) item.append(mk('pre', '', JSON.stringify(args, null, 2)));
   const output = createToolOutput(item);
   add(item);
-  const tool = { item, status, output };
+  const tool = { id, name, caption, item, status, meter, output, phase, startedAt: 0, durationMs: 0, progress: null };
   if (live) pendingTools.add(tool);
   tools.set(id, tool);
   return tool;
@@ -1969,8 +2025,11 @@ function toolResult(id, name, content, failed, live = busy, details) {
     return;
   }
   pendingTools.delete(tool);
-  tool.item.dataset.phase = failed ? 'failed' : 'done';
-  tool.status.textContent = failed ? 'Fehler' : 'Fertig';
+  tool.phase = failed ? 'failed' : 'done';
+  tool.durationMs = tool.startedAt ? Date.now() - tool.startedAt : 0;
+  const finalProgress = extractToolProgress(tool.name, content);
+  if (finalProgress) tool.progress = finalProgress;
+  renderToolStatus(tool);
   showToolOutput(tool, content);
 }
 function showMessage(message, live = busy) {
@@ -3652,7 +3711,7 @@ function receiveEvent(event) {
     case 'agent_settled':
       busy = false;
       stopLiveActivity();
-      finishPendingTools(event.aborted ? 'Abgebrochen' : 'Ohne Ergebnis');
+      finishPendingTools(event.aborted ? 'Abgebrochen' : 'Ohne Ergebnis', event.aborted ? 'aborted' : 'interrupted');
       finishActiveSubagents(event.aborted ? 'aborted' : 'interrupted');
       showStatus(event.aborted ? 'Gestoppt' : 'Bereit'); sync(); void refreshUsage(); void refreshChats(); refreshGitBranch();
       scheduleHistorySyntax();
@@ -3679,8 +3738,9 @@ function receiveEvent(event) {
       if (busy) { setLiveActivity('Pi arbeitet …'); showStatus('Pi arbeitet …'); }
       break;
     case 'auto_retry_start': {
-      const retryText = `Pi versucht es erneut (${event.attempt}/${event.maxAttempts}) …`;
-      if (busy) setLiveActivity(retryText);
+      const wait = Number.isFinite(event.delayMs) && event.delayMs >= 1000 ? `, warte ${Math.round(event.delayMs / 1000)} s` : '';
+      const retryText = `Pi versucht es erneut (${event.attempt}/${event.maxAttempts}${wait}) …`;
+      if (busy) setLiveActivity(retryText, `retry:${event.attempt}`);
       showStatus(retryText);
       break;
     }
@@ -3697,15 +3757,34 @@ function receiveEvent(event) {
       break;
     case 'tool_execution_start': {
       const tool = showTool(event.toolCallId, event.toolName, event.args);
-      if (!tool.subagent) tool.status.textContent = 'Läuft';
-      if (busy) setLiveActivity(tool.subagent ? (tool.subagent.caption || 'Subagent arbeitet …') : toolCaption(event.toolName, event.args));
+      if (!tool.subagent) {
+        tool.phase = 'running';
+        tool.startedAt = Date.now();
+        renderToolStatus(tool);
+      }
+      if (busy) {
+        setLiveActivity(
+          tool.subagent ? (tool.subagent.caption || 'Subagent arbeitet …') : tool.caption,
+          `${tool.subagent ? 'subagent' : 'tool'}:${event.toolCallId}`,
+        );
+      }
       break;
     }
     case 'tool_execution_update': {
       const tool = showTool(event.toolCallId, event.toolName, event.args);
       const { content, details } = event.partialResult || {};
-      if (tool.subagent) updateSubagentCard(tool, details, content, details?.phase || 'running');
-      else showToolOutput(tool, content);
+      if (tool.subagent) {
+        updateSubagentCard(tool, details, content, details?.phase || 'running');
+        if (busy) {
+          const subLabel = tool.currentTool
+            ? `${tool.caption || 'Subagent'} · ${toolCaption(tool.currentTool)}`
+            : (tool.caption || 'Subagent arbeitet …');
+          setLiveActivity(subLabel, `subagent:${event.toolCallId}`);
+        }
+      } else {
+        showToolOutput(tool, content);
+        updateToolProgress(tool, content);
+      }
       break;
     }
     case 'tool_execution_end':

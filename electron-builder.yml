@@ -73,6 +73,7 @@ files:
   - renderer/stream-activity.js
   - renderer/subagent-settings.js
   - renderer/tool-output.js
+  - renderer/tool-progress.js
   - renderer/theme-selection.js
   - index.html
   - style.css

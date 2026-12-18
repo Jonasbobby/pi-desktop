@@ -24,12 +24,13 @@ function toolCaption(name, args) {
 }
 
 const terminalActions = [
-  [/^(?:(?:npm|pnpm|yarn) (?:run )?test(?:[:\s]|$)|node --test\b|(?:cargo|go|dotnet) test\b|pytest\b|python3? -m pytest\b)/, 'Führt Tests aus'],
-  [/^(?:npm|pnpm|yarn) (?:run )?(?:lint|typecheck)\b/, 'Prüft den Code auf Fehler'],
-  [/^(?:npm|pnpm|yarn) (?:run )?(?:dev|start)\b/, 'Startet die Anwendung'],
+  [/^(?:(?:npm|pnpm|yarn) (?:run )?test(?:[:\s]|$)|(?:npx |pnpm |yarn )?(?:vitest|jest|playwright|mocha|ava)\b|node --test\b|(?:cargo|go|dotnet) test\b|pytest\b|python3? -m pytest\b)/, 'Führt Tests aus'],
+  [/^(?:(?:npm|pnpm|yarn) (?:run )?(?:lint|typecheck)\b|(?:npx |pnpm |yarn )?(?:tsc|eslint|biome)\b)/, 'Prüft den Code auf Fehler'],
+  [/^(?:(?:npm|pnpm|yarn) (?:run )?(?:dev|start)\b|(?:npx |pnpm |yarn )?(?:vite|webpack)(?:\s+serve|\s+dev)?$)/, 'Startet die Anwendung'],
   [/^(?:npm|pnpm|yarn|pip3?) (?:ci|install|add)\b/, 'Installiert Abhängigkeiten'],
   [/^(?:npm|pnpm|yarn) audit\b/, 'Prüft Abhängigkeiten auf Sicherheitsprobleme'],
-  [/^(?:(?:npm|pnpm|yarn|cargo|go|dotnet) (?:run )?build\b|make\b)/, 'Erstellt den Build'],
+  [/^(?:npx |pnpm |yarn )?electron-builder\b/, 'Erstellt Installationspaket'],
+  [/^(?:(?:npm|pnpm|yarn|cargo|go|dotnet) (?:run )?build\b|(?:npx |pnpm |yarn )?(?:vite build|esbuild|webpack|rollup)\b|make\b)/, 'Erstellt den Build'],
   [/^node (?:--check|-c)\b/, 'Prüft die JavaScript-Syntax'],
   [/^git status\b/, 'Prüft den Git-Status'], [/^git diff\b/, 'Vergleicht Änderungen'],
   [/^git (?:log|show|rev-parse)\b/, 'Prüft den Git-Verlauf'], [/^git branch\b/, 'Prüft Git-Branches'],
@@ -156,4 +157,8 @@ function createToolOutput(host) {
     return Boolean(text);
   }
   return { set };
+}
+
+if (typeof module === 'object' && module.exports) {
+  module.exports = { toolCaption, terminalCaption, toolOutputFirstLine, toolOutputLength };
 }

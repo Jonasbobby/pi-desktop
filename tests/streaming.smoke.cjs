@@ -331,10 +331,42 @@ app.whenReady().then(async () => {
     emitTestEvent({ type: 'agent_start' });
     emitTestEvent({ type: 'message_update', message: { role: 'assistant', provider: 'antigravity-acp', model: 'gemini-4-neon' },
       assistantMessageEvent: { type: 'thinking_delta', contentIndex: 0, delta: '\\n[Antigravity tool: Reading renderer.js — in_progress]\\n' } });
-    const active = $('status').textContent;
+    const active = [$('status').textContent, $('status').dataset.state];
     emitTestEvent({ type: 'agent_settled', aborted: false });
-    return [active, $('status').textContent];
-  `), ['Antigravity: Reading renderer.js (läuft)', 'Bereit'], 'Antigravity thinking updates appear live in status and clear when settled');
+    return [...active, $('status').textContent, $('status').dataset.state];
+  `), ['Antigravity: Reading renderer.js (läuft)', 'running', 'Bereit', 'ready'], 'Antigravity thinking updates appear live in status and clear when settled');
+  assert.deepEqual(await run(`
+    emitTestEvent({ type: 'agent_start' });
+    emitTestEvent({ type: 'tool_execution_start', toolCallId: 'prog-tests', toolName: 'bash', args: { command: 'npm test' } });
+    const card = tool('prog-tests');
+    const started = [card.dataset.phase, card.querySelector('.tool-status').textContent, card.querySelector('.tool-meter').hidden];
+    emitTestEvent({ type: 'tool_execution_update', toolCallId: 'prog-tests', toolName: 'bash',
+      partialResult: { content: [{ type: 'text', text: '✔ alpha\\n✔ beta\\n' }] } });
+    const indeterminate = [card.querySelector('.tool-status').textContent, card.querySelector('.tool-meter').hidden, $('status').textContent];
+    emitTestEvent({ type: 'tool_execution_update', toolCallId: 'prog-tests', toolName: 'bash',
+      partialResult: { content: [{ type: 'text', text: '[3/5] Running suite\\n' }] } });
+    const determinate = [card.querySelector('.tool-status').textContent, card.querySelector('.tool-meter').hidden,
+      card.querySelector('.tool-meter').getAttribute('aria-valuenow')];
+    emitTestEvent({ type: 'tool_execution_end', toolCallId: 'prog-tests', toolName: 'bash', isError: false,
+      result: { content: [{ type: 'text', text: 'ℹ tests 5\\nℹ pass 5\\nℹ fail 0\\n' }] } });
+    const done = [card.dataset.phase, card.querySelector('.tool-status').textContent, card.querySelector('.tool-meter').hidden];
+
+    emitTestEvent({ type: 'tool_execution_start', toolCallId: 'prog-abort', toolName: 'bash', args: { command: 'npm run build' } });
+    emitTestEvent({ type: 'tool_execution_update', toolCallId: 'prog-abort', toolName: 'bash',
+      partialResult: { content: [{ type: 'text', text: '  • packaging platform=win32\\n' }] } });
+    const abortCard = tool('prog-abort');
+    const beforeAbort = [abortCard.querySelector('.tool-status').textContent, abortCard.querySelector('.tool-meter').hidden];
+    emitTestEvent({ type: 'agent_settled', aborted: true });
+    const aborted = [abortCard.dataset.phase, abortCard.querySelector('.tool-status').textContent, $('status').textContent, $('status').dataset.state];
+    return { started, indeterminate, determinate, done, beforeAbort, aborted };
+  `), {
+    started: ['running', 'Läuft', true],
+    indeterminate: ['Läuft · 2 bestanden', true, 'Führt Tests aus · 2 bestanden'],
+    determinate: ['Läuft · Schritt 3/5', false, '60'],
+    done: ['done', 'Fertig · 5 bestanden', true],
+    beforeAbort: ['Läuft · Paketierung', true],
+    aborted: ['aborted', 'Abgebrochen · Paketierung', 'Gestoppt', 'aborted'],
+  }, 'tool cards and footer status report real counters, determinate meters only when backed by ratios, and distinct abort/done states');
   assert.deepEqual(pageErrors, []);
   console.log('Streaming smoke test passed: stable Markdown, coalesced updates, code, selection and deferred tool output');
   app.exit(0);
