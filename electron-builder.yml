@@ -45,6 +45,7 @@ files:
   - main/updates.cjs
   - main/project-identity.cjs
   - main/chat-organization.cjs
+  - main/chat-checklists.cjs
   - main/chat-image.cjs
   - main/chat-link.cjs
   - main/message-favorites.cjs
@@ -65,6 +66,7 @@ files:
   - renderer/chat-position.js
   - renderer/chat-scroll.js
   - renderer/search-jump.js
+  - renderer/answer-blocks.js
   - renderer/answer-actions.js
   - renderer/git-changes.js
   - renderer/git-commit-preview.js

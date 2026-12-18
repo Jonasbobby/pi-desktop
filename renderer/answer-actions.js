@@ -1,6 +1,17 @@
-function plainAnswerText(fragment) {
+const answerBlockFormatter = typeof module !== 'undefined' ? require('./answer-blocks.js') : null;
+
+function plainAnswerText(fragment, options = {}) {
   const tag = node => node.nodeName.toUpperCase();
   const trimSpaces = text => text.replace(/^ +| +$/g, '');
+  const isBlockLang = typeof options.isAnswerBlockLanguage === 'function'
+    ? options.isAnswerBlockLanguage
+    : (answerBlockFormatter?.isAnswerBlockLanguage ?? globalThis.isAnswerBlockLanguage);
+  const formatBlock = typeof options.formatAnswerBlockPlainText === 'function'
+    ? options.formatAnswerBlockPlainText
+    : (answerBlockFormatter?.formatAnswerBlockPlainText ?? globalThis.formatAnswerBlockPlainText);
+  const normalizeFp = answerBlockFormatter?.normalizeFingerprintText ?? globalThis.normalizeFingerprintText
+    ?? (value => String(value ?? '').replace(/\r\n?/g, '\n').replace(/\s+/g, ' ').trim());
+  const seen = new Map();
   function blocks(parent, separator = '\n\n') {
     const parts = [];
     let inline = '';
@@ -28,13 +39,40 @@ function plainAnswerText(fragment) {
       }
       if (name === 'PRE') {
         // Marked appends a presentation newline after the code payload.
-        text = node.textContent.replace(/\n$/, '');
+        const raw = node.textContent.replace(/\n$/, '');
+        const code = node.firstElementChild && tag(node.firstElementChild) === 'CODE' ? node.firstElementChild : null;
+        const lang = (code?.getAttribute('class') || '').match(/^language-(\S+)$/)?.[1]?.toLowerCase();
+        if (lang && typeof isBlockLang === 'function' && isBlockLang(lang) && typeof formatBlock === 'function') {
+          text = formatBlock(lang, raw, { getChecked: options.getChecked, seen });
+        } else {
+          text = raw;
+        }
       } else if (name === 'UL' || name === 'OL') {
         const start = node.getAttribute('start')?.trim() ?? '';
         const number = /^[+-]?\d+$/.test(start) && Number.isSafeInteger(Number(start)) ? Number(start) : 1;
         text = Array.from(node.children).filter(item => tag(item) === 'LI').map((item, index) => {
           const marker = name === 'OL' ? `${number + index}.` : '-';
-          const [first, ...rest] = blocks(item, '\n').split('\n');
+          let content = blocks(item, '\n');
+          if (name === 'UL') {
+            const taskMatch = content.match(/^([☑☐])(?:\s+|$)/);
+            if (taskMatch) {
+              const defaultChecked = taskMatch[1] === '☑';
+              const restText = content.slice(taskMatch[0].length);
+              const ownParts = [];
+              for (const child of item.childNodes) {
+                if (child.nodeType === 1 && /^(UL|OL)$/.test(tag(child))) continue;
+                ownParts.push(child.textContent || '');
+              }
+              const fp = normalizeFp(ownParts.join(' ').replace(/^[☑☐](?:\s+|$)/, ''));
+              const occurrence = seen.get(`m:${fp}`) || 0;
+              seen.set(`m:${fp}`, occurrence + 1);
+              const checked = typeof options.getChecked === 'function'
+                ? options.getChecked({ kind: 'md', fingerprint: fp, occurrence, defaultChecked })
+                : defaultChecked;
+              content = `${checked ? '[x]' : '[ ]'}${restText ? ` ${restText}` : ''}`;
+            }
+          }
+          const [first, ...rest] = content.split('\n');
           const indent = ' '.repeat(marker.length + 1);
           return [first ? `${marker} ${first}` : marker, ...rest.map(line => line ? indent + line : '')].join('\n');
         }).join('\n');

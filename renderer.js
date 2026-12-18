@@ -98,18 +98,19 @@ md.use({ renderer: {
   // Read-only markers without widening the sanitizer to input elements.
   checkbox: ({ checked }) => checked ? '☑ ' : '☐ ',
 } });
-function markdownFragment(html, { codeBlocks = false, streaming = false, deferSyntax = false } = {}) {
+function markdownFragment(html, { codeBlocks = false, streaming = false, deferSyntax = false, preserveCodeLang = false } = {}) {
   if (!html) return document.createDocumentFragment();
   const fragment = DOMPurify.sanitize(html, {
     RETURN_DOM_FRAGMENT: true,
     ALLOWED_TAGS: ['p', 'span', 'br', 'em', 'strong', 'del', 'ul', 'ol', 'li', 'a', 'blockquote', 'pre', 'code', 'hr', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'table', 'thead', 'tbody', 'tr', 'th', 'td'],
     ALLOWED_ATTR: ['href', 'title', 'start'], ALLOW_DATA_ATTR: false, ALLOW_ARIA_ATTR: false,
-    ADD_ATTR: (attr, tag) => codeBlocks && tag === 'code' && attr === 'class',
+    ADD_ATTR: (attr, tag) => (codeBlocks || preserveCodeLang) && tag === 'code' && attr === 'class',
   });
   chatMedia.prepareLinks(fragment);
   if (codeBlocks) {
     chatMedia.decorate(fragment);
     decorateCodeBlocks(fragment, streaming, deferSyntax);
+    if (!streaming) upgradeMarkdownChecklists(fragment);
   }
   return fragment;
 }
@@ -118,7 +119,7 @@ function markdown(node, text, options) {
 }
 function renderMarkdownToken(token, complete) {
   const fragment = markdownFragment(md.parser([token]), { codeBlocks: true, streaming: !complete });
-  const needsFinal = !complete && Boolean(fragment.querySelector('.code-block'));
+  const needsFinal = !complete && Boolean(fragment.querySelector('.code-block') || (token.type === 'list' && hasMarkdownTaskList(fragment)));
   let appendCode;
   if (!complete && token.type === 'code' && !token.escaped) {
     const code = fragment.querySelector('.code-block pre > code');
@@ -192,8 +193,9 @@ function decorateCodeBlocks(fragment, streaming, deferSyntax) {
     const hint = (code.getAttribute('class') || '').match(/^language-(\S+)$/)?.[1];
     const language = hint?.toLowerCase();
     const chart = language === 'pi-chart';
+    const answerBlock = isAnswerBlockLanguage(language);
     const prototype = language === 'pi-preview';
-    const syntax = chart ? 'json' : prototype ? 'html' : language;
+    const syntax = chart || answerBlock ? 'json' : prototype ? 'html' : language;
     const plain = !syntax || ['text', 'plaintext', 'txt'].includes(syntax);
     const grammar = !plain && globalThis.hljs?.getLanguage(syntax);
     // Marked appends a presentation newline to the code token.
@@ -211,7 +213,7 @@ function decorateCodeBlocks(fragment, streaming, deferSyntax) {
       } else highlightCode(code, source, syntax);
     }
     const block = mk('div', 'code-block'), header = mk('div', 'code-block-header');
-    const label = mk('span', 'code-block-language', chart ? 'Diagrammdaten' : prototype ? 'HTML-Prototyp' : plain ? 'Klartext' : grammar?.name || hint);
+    const label = mk('span', 'code-block-language', chart ? 'Diagrammdaten' : answerBlock ? answerBlockLanguageLabel(language) : prototype ? 'HTML-Prototyp' : plain ? 'Klartext' : grammar?.name || hint);
     const feedback = mk('span', 'code-copy-feedback');
     feedback.setAttribute('role', 'status');
     const button = mk('button', 'code-copy-button secondary');
@@ -232,6 +234,10 @@ function decorateCodeBlocks(fragment, streaming, deferSyntax) {
     header.append(label, feedback, button);
     pre.replaceWith(block);
     block.append(header, pre);
+    if (!streaming && answerBlock) {
+      renderAnswerBlock(language, source, block);
+      continue;
+    }
     if (!streaming && chart) {
       try {
         const rendered = createArtifactChart(source), data = mk('details', 'artifact-source');
@@ -377,6 +383,7 @@ function hoverAnswer(node) {
 chat.addEventListener('pointerover', event => hoverAnswer(event.target));
 chat.addEventListener('pointerout', event => hoverAnswer(event.relatedTarget));
 document.addEventListener('focusin', refreshAnswerToolbar);
+let answerDetailsScrollTop = 0;
 function closeAnswerDetails() {
   if (answerDetails.matches(':popover-open')) answerDetails.hidePopover();
 }
@@ -387,7 +394,9 @@ answerDetails.addEventListener('beforetoggle', event => {
 });
 answerDetails.addEventListener('toggle', event => { if (event.newState === 'closed') refreshAnswerToolbar(); });
 $('answer-details-close').onclick = closeAnswerDetails;
-scroll.addEventListener('scroll', closeAnswerDetails, { passive: true });
+scroll.addEventListener('scroll', () => {
+  if (Math.abs(scroll.scrollTop - answerDetailsScrollTop) > 1) closeAnswerDetails();
+}, { passive: true });
 window.addEventListener('resize', closeAnswerDetails);
 function openAnswerDetails(button, message) {
   const wasOpen = answerDetailsTrigger === button;
@@ -400,6 +409,7 @@ function openAnswerDetails(button, message) {
   time.textContent = longTime || 'Nicht verfügbar';
   if (isoTime) time.dateTime = isoTime;
   else time.removeAttribute('datetime');
+  answerDetailsScrollTop = scroll.scrollTop;
   answerDetails.showPopover({ source: button });
   answerDetailsTrigger = button;
   button.setAttribute('aria-expanded', 'true');
@@ -414,7 +424,13 @@ async function copyAnswer(article, record) {
   let copied = false;
   try {
     if (record.source.length > 2_000_000) throw new Error('Die Antwort ist zum Kopieren zu groß.');
-    const text = plainAnswerText(markdownFragment(md.parse(record.source)));
+    const scope = messageChecklistScope(record.source, article.dataset.chatAnchor);
+    const text = plainAnswerText(markdownFragment(md.parse(record.source), { preserveCodeLang: true }), {
+      getChecked({ kind, fingerprint, occurrence, defaultChecked }) {
+        const itemKey = checklistItemKey(scope, kind, fingerprint, occurrence);
+        return chatChecklistState.has(itemKey) ? chatChecklistState.get(itemKey) : defaultChecked;
+      },
+    });
     await api['copy-answer'](text);
     copied = true;
   } catch { /* The button and the status region report failures. */ }
@@ -452,6 +468,64 @@ answerFavorite.onclick = async () => {
   } catch (error) { notice(error.message, true); }
   finally { answerFavorite.disabled = Boolean(busy || locked || sending || stopping || temporary || !ready); }
 };
+let chatChecklistState = new Map(), localChecklistEdits = new Set(), checklistRead = 0;
+const checklistBoxKeys = new WeakMap();
+function bindAnswerChecklists(article, source) {
+  if (!article || !source) return;
+  const boxes = article.querySelectorAll('input.answer-checklist-box');
+  if (!boxes.length) return;
+  const scope = messageChecklistScope(source, article.dataset.chatAnchor);
+  const seen = new Map();
+  for (const box of boxes) {
+    const kind = box.dataset.checklistKind === 'block' ? 'block' : 'md';
+    const fp = box.dataset.itemFingerprint || '';
+    const countKey = `${kind === 'block' ? 'b' : 'm'}:${fp}`;
+    const occurrence = seen.get(countKey) || 0;
+    seen.set(countKey, occurrence + 1);
+    const itemKey = checklistItemKey(scope, kind, fp, occurrence);
+    checklistBoxKeys.set(box, itemKey);
+    const defaultChecked = box.dataset.defaultChecked === 'true';
+    box.checked = chatChecklistState.has(itemKey) ? chatChecklistState.get(itemKey) : defaultChecked;
+  }
+  for (const section of article.querySelectorAll('.answer-checklist')) syncChecklistSection(section);
+}
+function applyChatChecklistState() {
+  for (const box of chat.querySelectorAll('input.answer-checklist-box')) {
+    const key = checklistBoxKeys.get(box);
+    if (!key) continue;
+    box.checked = chatChecklistState.has(key) ? chatChecklistState.get(key) : box.dataset.defaultChecked === 'true';
+  }
+  for (const section of chat.querySelectorAll('.answer-checklist')) syncChecklistSection(section);
+}
+async function refreshChatChecklists() {
+  const projectId = chatProject?.projectId, chatId = activeChat;
+  const read = ++checklistRead;
+  if (temporary || !projectId || !chatId || !api['chat-checklists-get']) return;
+  try {
+    const stored = await api['chat-checklists-get'](projectId, chatId);
+    if (read !== checklistRead || temporary || chatProject?.projectId !== projectId || activeChat !== chatId) return;
+    for (const [key, checked] of Object.entries(stored || {})) {
+      if (typeof checked === 'boolean' && !localChecklistEdits.has(key)) chatChecklistState.set(key, checked);
+    }
+    applyChatChecklistState();
+  } catch { /* Keep default checklist states if reading fails. */ }
+}
+chat.addEventListener('change', event => {
+  const box = event.target instanceof HTMLInputElement && event.target.classList.contains('answer-checklist-box') ? event.target : null;
+  if (!box) return;
+  syncChecklistSection(box.closest('.answer-checklist'));
+  const itemKey = checklistBoxKeys.get(box);
+  if (!itemKey) return;
+  const checked = Boolean(box.checked);
+  chatChecklistState.set(itemKey, checked);
+  localChecklistEdits.add(itemKey);
+  if (temporary) return;
+  const projectId = chatProject?.projectId, chatId = activeChat;
+  if (!projectId || !chatId || !api['chat-checklist-set']) return;
+  api['chat-checklist-set'](projectId, chatId, itemKey, checked).catch(error => {
+    if (chatProject?.projectId === projectId && activeChat === chatId) notice(error.message, true);
+  });
+});
 async function refreshFavoriteIndexes() {
   const projectId = chatProject?.projectId, chatId = activeChat;
   if (temporary || !projectId || !chatId || !api['favorites-for-chat']) { favoriteOrdinals.clear(); return; }
@@ -1650,6 +1724,9 @@ function resetChat() {
   answerOrdinal = 0;
   lastModelKey = null;
   favoriteOrdinals = new Set();
+  checklistRead++;
+  chatChecklistState = new Map();
+  localChecklistEdits = new Set();
   closeAnswerDetails();
   activeAnswer = hoveredAnswer = undefined;
   answerToolbar.hidden = true;
@@ -1757,7 +1834,7 @@ async function apply(state) {
   displayPath();
   listProjects();
   renderChats();
-  if (state.cwd) { void refreshChats(); void refreshFavoriteIndexes(); }
+  if (state.cwd) { void refreshChats(); void refreshFavoriteIndexes(); void refreshChatChecklists(); }
   showStatus(busy ? 'Pi arbeitet …' : !ready ? 'Projekt auswählen' : activeChat ? 'Bereit' : 'Kein Chat geöffnet');
   if (state.cwd) {
     refreshGitBranch();
@@ -1971,12 +2048,17 @@ function renderToolStatus(tool, fallbackText) {
     tool.meter.hidden = true;
   }
 }
+function compactToolStatusCaption(caption, progress) {
+  if (progress?.kind === 'tests') return 'Führt Tests aus';
+  const parts = typeof caption === 'string' ? caption.split(' · ').filter(Boolean) : [];
+  return parts[0] || 'Führt ein Werkzeug aus';
+}
 function updateToolProgress(tool, content) {
   const parsed = extractToolProgress(tool.name, content);
   if (parsed) tool.progress = parsed;
   renderToolStatus(tool);
   if (busy && tool.phase === 'running' && tool.progress?.label) {
-    setLiveActivity(`${tool.caption} · ${tool.progress.label}`, `tool:${tool.id}`);
+    setLiveActivity(`${compactToolStatusCaption(tool.caption, tool.progress)} · ${tool.progress.label}`, `tool:${tool.id}`);
   }
 }
 function showTool(id, name, args, live = busy) {
@@ -2046,7 +2128,10 @@ function showMessage(message, live = busy) {
       if (view.markdown) view.markdown.update(text, true);
       else markdown(view.text, text, { codeBlocks: true, deferSyntax: Boolean(historyLoad) });
       if (images) view.text.append(images);
-      if (text) finishAnswerHeader(view, message, text, metadata);
+      if (text) {
+        finishAnswerHeader(view, message, text, metadata);
+        bindAnswerChecklists(view.article, text);
+      }
       if (!view.article.isConnected) add(view.article);
     } else {
       view.markdown?.dispose();
@@ -2103,7 +2188,15 @@ function stream(update, message) {
   if (busy) setLiveActivity('Pi antwortet …');
   if (!partial) {
     const view = card('assistant', 'PI');
-    partial = { ...view, blocks: [], markdown: createMarkdownStream(view.text, { lex: text => md.lexer(text), renderToken: renderMarkdownToken }) };
+    partial = { ...view, blocks: [], markdown: createMarkdownStream(view.text, {
+      lex: text => md.lexer(text),
+      renderToken: renderMarkdownToken,
+      onFlush(complete) {
+        if (!complete) return;
+        const record = answerData.get(view.article);
+        if (record?.source) bindAnswerChecklists(view.article, record.source);
+      },
+    }) };
   }
   const view = partial, index = update.contentIndex;
   const source = message || update.partial;
@@ -3764,7 +3857,7 @@ function receiveEvent(event) {
       }
       if (busy) {
         setLiveActivity(
-          tool.subagent ? (tool.subagent.caption || 'Subagent arbeitet …') : tool.caption,
+          tool.subagent ? (tool.subagent.caption || 'Subagent arbeitet …') : compactToolStatusCaption(tool.caption),
           `${tool.subagent ? 'subagent' : 'tool'}:${event.toolCallId}`,
         );
       }

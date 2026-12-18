@@ -13,6 +13,7 @@ const ollama = require(path.join(extensionDir, 'main', 'ollama.cjs'));
 const { registration, saveRegistrations } = require(path.join(extensionDir, 'main', 'ollama-config.cjs'));
 const { loadAgentTemplates, saveAgentTemplate, saveAgentTemplateInstructions, deleteAgentTemplate, agentTemplateRevision, editableAgentTemplate, assertAgentTemplateRevision } = require(path.join(extensionDir, 'main', 'agent-templates.cjs'));
 const { getChatOrganization, loadChatOrganization, removeChatOrganization, setChatOrganization } = require('./main/chat-organization.cjs');
+const { getChatChecklists, setChatChecklistItem, removeChatChecklists } = require('./main/chat-checklists.cjs');
 const { getMessageFavorites, findMessageFavorite, removeMessageFavorite, removeMessageFavoritesForChat, saveMessageFavorite } = require('./main/message-favorites.cjs');
 const { assertProjectLocation, listedProjectIdentities, manualMoveFor, projectIdentities, projectIdentityById, prepareProjectMove, projectIdentityFor, ProjectMovedError, ProjectMoveOldPathBlockedError, ProjectUnavailableError, recentProjectPaths, startupProject, verifiedMove } = require('./main/project-identity.cjs');
 const { relocateProject, copyChat } = require('./main/project-relocation.cjs');
@@ -79,6 +80,7 @@ function updateProjectOrder(order) {
 }
 const agentTemplatesFile = () => path.join(app.getPath('userData'), 'agent-templates.json');
 const chatOrganizationFile = () => path.join(app.getPath('userData'), 'chat-organization.json');
+const chatChecklistsFile = () => path.join(app.getPath('userData'), 'chat-checklists.json');
 const messageFavoritesFile = () => path.join(app.getPath('userData'), 'message-favorites.json');
 const subagentPolicyFile = () => path.join(app.getPath('userData'), 'subagent-models.json');
 function readSubagentPolicy() {
@@ -1188,6 +1190,17 @@ function handlers() {
     if (patch && Object.hasOwn(patch, 'title')) throw new Error('Bitte verwende „Umbenennen…“.');
     return setChatOrganization(chatOrganizationFile(), projectId, chatId, patch);
   });
+  handle('chat-checklists-get', (projectId, chatId) => {
+    if (isTemporary()) return {};
+    if (projectId !== projectIdentity?.projectId) throw new Error('Das Projekt ist nicht mehr geöffnet.');
+    return getChatChecklists(chatChecklistsFile(), projectId, chatId);
+  });
+  handle('chat-checklist-set', (projectId, chatId, itemKey, checked) => {
+    if (isTemporary()) throw new Error('Temporäre Chats werden nicht gespeichert.');
+    if (changing || projectId !== projectIdentity?.projectId) throw new Error('Das Projekt ist nicht mehr verfügbar.');
+    checkActiveProject();
+    return setChatChecklistItem(chatChecklistsFile(), projectId, chatId, itemKey, checked);
+  });
   handle('favorites-for-chat', favoritesForChat);
   handle('favorites-list', () => resolvedMessageFavorites());
   handle('favorite-toggle', toggleMessageFavorite);
@@ -1512,6 +1525,7 @@ function handlers() {
       try {
         if (saved) await shell.trashItem(await chatIndex.resolve(packageDir, cwd, dir, id));
         try { removeChatOrganization(chatOrganizationFile(), projectIdentity?.projectId, id); } catch { /* The chat is already deleted. */ }
+        try { removeChatChecklists(chatChecklistsFile(), projectIdentity?.projectId, id); } catch { /* Checklists must not block deletion. */ }
         try { removeMessageFavoritesForChat(messageFavoritesFile(), projectIdentity?.projectId, id); } catch { /* Favorites must not block deletion. */ }
       } catch {
         return { state, warning: 'Der Chat konnte nicht in den Papierkorb verschoben werden. Die App hat ihn nicht gelöscht.' };

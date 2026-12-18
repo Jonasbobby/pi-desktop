@@ -1,6 +1,6 @@
 // Marked still lexes the whole active reply: a later reference definition or
 // list continuation can change an earlier token. Only changed tokens touch the DOM.
-function createMarkdownStream(node, { lex, renderToken }) {
+function createMarkdownStream(node, { lex, renderToken, onFlush }) {
   const document = node.ownerDocument;
   let records = [], linksKey, latest, rendered, complete = false, renderedComplete = false, waiting = false;
 
@@ -51,6 +51,7 @@ function createMarkdownStream(node, { lex, renderToken }) {
     linksKey = nextLinksKey;
     rendered = latest;
     renderedComplete = complete;
+    onFlush?.(complete);
   }
   function update(text, final = false) { latest = text; complete = final; flush(); }
   function dispose() { stopWaiting(); records = []; }

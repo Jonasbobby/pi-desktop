@@ -1,16 +1,8 @@
-const antigravityStatusLabels = {
-  pending: 'wartet',
-  in_progress: 'läuft',
-  running: 'läuft',
-  completed: 'fertig',
-  done: 'fertig',
-  failed: 'Fehler',
-  error: 'Fehler',
-  cancelled: 'abgebrochen',
-  canceled: 'abgebrochen',
-};
+const toolOutputHelpers = typeof module === 'object' && module.exports
+  ? require('./tool-output.js')
+  : null;
 
-const friendlyToolNames = new Map([
+const permissionToolNames = new Map([
   ['pi-bridge_pi_desktop_subagent', 'Subagent'],
   ['pi_desktop_subagent', 'Subagent'],
   ['desktop_subagent', 'Subagent'],
@@ -39,6 +31,48 @@ const friendlyToolNames = new Map([
   ['generate_image', 'Bild erstellen'],
 ]);
 
+const activityToolLabels = new Map([
+  ['pi-bridge_pi_desktop_subagent', 'Subagent arbeitet …'],
+  ['pi_desktop_subagent', 'Subagent arbeitet …'],
+  ['desktop_subagent', 'Subagent arbeitet …'],
+  ['pi-bridge_pi_ask_user_choice', 'Fragt nach …'],
+  ['pi_ask_user_choice', 'Fragt nach …'],
+  ['pi-bridge_pi_questionnaire', 'Fragt nach …'],
+  ['pi_questionnaire', 'Fragt nach …'],
+  ['pi-bridge_pi_read', 'Liest eine Datei'],
+  ['pi_read', 'Liest eine Datei'],
+  ['read', 'Liest eine Datei'],
+  ['view_file', 'Liest eine Datei'],
+  ['pi-bridge_pi_edit', 'Bearbeitet eine Datei'],
+  ['pi_edit', 'Bearbeitet eine Datei'],
+  ['edit', 'Bearbeitet eine Datei'],
+  ['edit_file', 'Bearbeitet eine Datei'],
+  ['replace_file_content', 'Bearbeitet eine Datei'],
+  ['multi_replace_file_content', 'Bearbeitet eine Datei'],
+  ['pi-bridge_pi_write', 'Schreibt eine Datei'],
+  ['pi_write', 'Schreibt eine Datei'],
+  ['write', 'Schreibt eine Datei'],
+  ['write_to_file', 'Schreibt eine Datei'],
+  ['pi-bridge_pi_bash', 'Führt einen Terminalbefehl aus'],
+  ['pi_bash', 'Führt einen Terminalbefehl aus'],
+  ['bash', 'Führt einen Terminalbefehl aus'],
+  ['run_command', 'Führt einen Terminalbefehl aus'],
+  ['pi-bridge_pi_web_search', 'Sucht im Web'],
+  ['pi_web_search', 'Sucht im Web'],
+  ['search_web', 'Sucht im Web'],
+  ['pi-bridge_pi_web_fetch', 'Lädt Webseite'],
+  ['pi_web_fetch', 'Lädt Webseite'],
+  ['read_url_content', 'Lädt Webseite'],
+  ['list_dir', 'Prüft Ordnerinhalt'],
+  ['ls', 'Prüft Ordnerinhalt'],
+  ['find_by_name', 'Sucht Dateien'],
+  ['find', 'Sucht Dateien'],
+  ['grep_search', 'Durchsucht Dateien'],
+  ['grep', 'Durchsucht Dateien'],
+  ['manage_task', 'Prüft laufende Aufgabe'],
+  ['generate_image', 'Erstellt ein Bild'],
+]);
+
 const permissionOptionKindLabels = {
   'allow once': 'Einmal erlauben',
   'allow always': 'Immer erlauben',
@@ -46,7 +80,7 @@ const permissionOptionKindLabels = {
   'reject always': 'Immer ablehnen',
 };
 
-function sanitizeActivityText(value, limit = 72) {
+function sanitizeActivityText(value, limit = 56) {
   const text = typeof value === 'string'
     ? value.replace(/[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/g, ' ').replace(/\s+/g, ' ').trim()
     : '';
@@ -64,16 +98,103 @@ function isOpaqueToolId(label) {
   return false;
 }
 
-function cleanToolLabel(rawLabel) {
+function cleanPermissionToolLabel(rawLabel) {
   const withoutJson = typeof rawLabel === 'string' ? rawLabel.replace(/\s*\{[\s\S]*$/, '').trim() : '';
   const base = sanitizeActivityText(withoutJson, 60);
   if (!base || isOpaqueToolId(base)) return '';
   const stripped = /^running\s+(.+)$/i.exec(base)?.[1]?.trim() || base;
   if (isOpaqueToolId(stripped)) return '';
-  if (friendlyToolNames.has(stripped)) return friendlyToolNames.get(stripped);
+  if (permissionToolNames.has(stripped)) return permissionToolNames.get(stripped);
   if (stripped.startsWith('pi-bridge_pi_')) return stripped.slice('pi-bridge_pi_'.length).replace(/_/g, ' ');
   if (stripped.startsWith('pi-bridge_')) return stripped.slice('pi-bridge_'.length).replace(/_/g, ' ');
   return base;
+}
+
+function extractShortFileName(text) {
+  if (typeof text !== 'string' || !text) return '';
+  const match = text.match(/(?:^|[\s"'`(/\\:])([A-Za-z0-9._-]+\.(?:c?js|m?js|tsx?|jsx?|css|html?|json|ya?ml|md|txt|py|rs|go|sh|ps1|sql|svg|png|jpe?g|webp|pdf))(?=$|[\s"'`),:;])/i);
+  if (!match) return '';
+  const name = match[1].replace(/^\.+/, '');
+  if (!name || name.length > 40) return '';
+  return name.length > 28 ? `${name.slice(0, 27)}…` : name;
+}
+
+function compactTerminalSummary(command) {
+  const resolver = toolOutputHelpers?.terminalCaption ?? globalThis.terminalCaption;
+  const caption = typeof resolver === 'function' ? resolver(command) : 'Führt einen Terminalbefehl aus';
+  const parts = caption.split(' · ').filter(Boolean);
+  if (parts.includes('Führt Tests aus')) return 'Führt Tests aus';
+  return parts[0] || 'Führt einen Terminalbefehl aus';
+}
+
+function looksLikeShellCommand(text) {
+  if (!text) return false;
+  if (/^\$[A-Za-z_]/.test(text)) return true;
+  if (/[;&|]/.test(text) && /(?:^|\s)(?:npm|pnpm|yarn|npx|node|git|rg|grep|find|pytest|python3?|cargo|go|dotnet|electron|if|for|curl|wget|docker|powershell|pwsh|mkdir|rm|mv|cp|ls|cat|\$[A-Za-z_])/i.test(text)) {
+    return true;
+  }
+  return /^(?:(?:npm|pnpm|yarn|npx|node|git|rg|grep|git grep|find|fd|pytest|python3?|cargo|go|dotnet|electron|electron-builder|curl|wget|docker|powershell|pwsh|bash|sh|mkdir|rm|mv|cp|ls|tree|dir|cat|head|tail)\b|\$[A-Za-z_])/i.test(text);
+}
+
+function describeActivityTool(rawLabel) {
+  const withoutJson = typeof rawLabel === 'string' ? rawLabel.replace(/\s*\{[\s\S]*$/, '').trim() : '';
+  const cleaned = withoutJson.replace(/[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/g, ' ').replace(/\s+/g, ' ').trim();
+  if (!cleaned || isOpaqueToolId(cleaned)) return '';
+
+  const unwrapped = /^(?:running|calling|executing|terminal|mcp)\s*:?\s+(.+)$/i.exec(cleaned)?.[1]?.trim() || cleaned;
+  if (isOpaqueToolId(unwrapped)) return '';
+
+  const lower = unwrapped.toLowerCase();
+  if (activityToolLabels.has(lower)) return activityToolLabels.get(lower);
+  if (activityToolLabels.has(cleaned.toLowerCase())) return activityToolLabels.get(cleaned.toLowerCase());
+
+  if (looksLikeShellCommand(unwrapped)) return compactTerminalSummary(unwrapped);
+
+  if (/\bsubagent/i.test(cleaned)) return 'Subagent arbeitet …';
+  if (/\b(?:web\s*search|searching the web|websuche)\b/i.test(cleaned)) return 'Sucht im Web';
+  if (/\b(?:read_url|web_fetch|webpage|webseite|fetching url|reading url)\b/i.test(cleaned)) return 'Lädt Webseite';
+  if (/\b(?:tests?|pytest|vitest|jest|smoke(?:-|\s+)?tests?)\b/i.test(cleaned)
+    && /\b(?:run(?:ning)?|exec(?:ut(?:e|ing))?|start(?:ing)?|test(?:ing)?|führt|ausführ)/i.test(cleaned)) {
+    return 'Führt Tests aus';
+  }
+  if (/\b(?:build|packaging|bundle|electron-builder|installer)\b/i.test(cleaned)
+    && /\b(?:run(?:ning)?|build(?:ing)?|creat(?:e|ing)|packag(?:e|ing)|erstellt)/i.test(cleaned)) {
+    return 'Erstellt den Build';
+  }
+  if (/\b(?:syntax|lint|typecheck|eslint|tsc)\b/i.test(cleaned)) return 'Prüft den Code';
+  if (/\bgit\b/i.test(cleaned)) {
+    if (/\bstatus\b/i.test(cleaned)) return 'Prüft den Git-Status';
+    if (/\bdiff\b/i.test(cleaned)) return 'Vergleicht Änderungen';
+    if (/\bcommit\b/i.test(cleaned)) return 'Erstellt einen Commit';
+    if (/\bpush\b/i.test(cleaned)) return 'Überträgt Änderungen';
+    return 'Arbeitet mit Git';
+  }
+  if (/\b(?:director(?:y|ies)|folder|ordner|list(?:ing)?\s+dir)\b/i.test(cleaned)) return 'Prüft Ordnerinhalt';
+  if (/^(?:search(?:ing)?|grep(?:ping)?|durchsucht)\b/i.test(cleaned)) return 'Durchsucht Dateien';
+  if (/^(?:find(?:ing)?|sucht)\b/i.test(cleaned)) return 'Sucht Dateien';
+
+  const file = extractShortFileName(cleaned);
+  if (/^(?:read(?:ing)?|view(?:ing)?|inspect(?:ing)?|liest)\b/i.test(cleaned)) {
+    return file ? `Liest ${file}` : 'Liest eine Datei';
+  }
+  if (/^(?:check(?:ing)?|analy[sz](?:e|ing)|verif(?:y|ying)|prüft)\b/i.test(cleaned)) {
+    return file ? `Prüft ${file}` : 'Prüft Dateien';
+  }
+  if (/^(?:writ(?:e|ing)|creat(?:e|ing)|add(?:ing)?\s+new|schreibt|erstellt|legt)\b/i.test(cleaned)) {
+    return file ? `Schreibt ${file}` : 'Schreibt eine Datei';
+  }
+  if (/^(?:edit(?:ed|ing)?|updat(?:e|ing)|modif(?:y|ying)|fix(?:ing)?|replac(?:e|ing)|patch(?:ing)?|refactor(?:ing)?|wir(?:e|ing)|hook(?:ing)?|declar(?:e|ing)|expos(?:e|ing)|register(?:ing)?|reorder(?:ing)?|switch(?:ing)?|extend(?:ing)?|adjust(?:ing)?|clean(?:ing)?|bearbeitet|ändert|passt)\b/i.test(cleaned)) {
+    return file ? `Bearbeitet ${file}` : 'Bearbeitet eine Datei';
+  }
+  if (/^(?:delet(?:e|ing)|remov(?:e|ing)|entfernt|löscht)\b/i.test(cleaned)) {
+    return file ? `Entfernt ${file}` : 'Entfernt eine Datei';
+  }
+  if (/^(?:run(?:ning)?|exec(?:ut(?:e|ing))?|start(?:ing)?|führt)\b/i.test(cleaned)) {
+    return 'Führt einen Terminalbefehl aus';
+  }
+  if (file) return `Arbeitet an ${file}`;
+
+  return '';
 }
 
 function parseAntigravityToolEntry(rawBody) {
@@ -85,23 +206,9 @@ function parseAntigravityToolEntry(rawBody) {
   const rawLabel = match ? match[1] : body;
   const statusKey = match ? match[2].toLowerCase() : '';
   return {
-    label: cleanToolLabel(rawLabel),
-    state: statusKey ? antigravityStatusLabels[statusKey] : undefined,
+    label: describeActivityTool(rawLabel),
+    statusKey,
   };
-}
-
-function extractAntigravityPlan(text, startIndex) {
-  const block = text.slice(startIndex).split(/\r?\n\s*\r?\n/)[0] || '';
-  const entries = [];
-  for (const line of block.split(/\r?\n/)) {
-    const match = /^\s*-\s+\[([^\]]+)\]\s+(.+)$/.exec(line);
-    if (!match) continue;
-    entries.push({ status: match[1].trim().toLowerCase(), content: sanitizeActivityText(match[2], 60) });
-  }
-  const active = entries.find(entry => entry.status === 'in_progress' || entry.status === 'running')
-    || entries.find(entry => entry.status === 'pending')
-    || entries.at(-1);
-  return active?.content ? `Antigravity (Plan): ${active.content}` : 'Antigravity aktualisiert Plan …';
 }
 
 function extractThinkingActivity(text) {
@@ -117,12 +224,13 @@ function extractThinkingActivity(text) {
     }
   }
   if (!last) return 'Pi denkt nach …';
-  if (last[1] === 'plan') return extractAntigravityPlan(text, last.index + last[0].length);
+  if (last[1] === 'plan') return 'Pi plant …';
   const parsed = parseAntigravityToolEntry(last[2]);
-  const label = parsed?.label || lastReadableTool;
-  const suffix = parsed?.state ? ` (${parsed.state})` : '';
-  if (!label) return parsed?.state ? `Antigravity (${parsed.state})` : 'Antigravity arbeitet …';
-  return `Antigravity: ${label}${suffix}`;
+  const statusKey = parsed?.statusKey || '';
+  if (statusKey === 'completed' || statusKey === 'done') return 'Pi verarbeitet Ergebnis …';
+  if (statusKey === 'failed' || statusKey === 'error') return 'Werkzeug fehlgeschlagen';
+  if (statusKey === 'cancelled' || statusKey === 'canceled') return 'Abgebrochen';
+  return parsed?.label || lastReadableTool || 'Pi arbeitet …';
 }
 
 function summarizePermissionInput(toolName, payload) {
@@ -160,7 +268,7 @@ function formatPermissionRequest(rawTitle) {
   try { payload = JSON.parse(match[2]); } catch { return null; }
   if (!payload || typeof payload !== 'object' || (!('rawInput' in payload) && !('kind' in payload))) return null;
   const rawTool = match[1];
-  const label = cleanToolLabel(rawTool) || sanitizeActivityText(rawTool, 48);
+  const label = cleanPermissionToolLabel(rawTool) || sanitizeActivityText(rawTool, 48);
   const detail = summarizePermissionInput(rawTool, payload);
   return {
     title: `Freigabe: ${label}`,
@@ -184,14 +292,21 @@ function formatLiveDuration(elapsedMs) {
   return `${minutes} min ${rest} s`;
 }
 
+function compactStatusLabel(label) {
+  const base = sanitizeActivityText(label, 56);
+  if (!base) return 'Pi arbeitet …';
+  return base;
+}
+
 function formatLiveStatus(label, elapsedMs) {
-  const base = sanitizeActivityText(label, 88) || 'Pi arbeitet …';
+  const base = compactStatusLabel(label);
   const duration = formatLiveDuration(elapsedMs);
   return duration ? `${base} · ${duration}` : base;
 }
 
 if (typeof module === 'object' && module.exports) {
   module.exports = {
+    describeActivityTool,
     extractThinkingActivity,
     formatLiveDuration,
     formatLiveStatus,

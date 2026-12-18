@@ -224,68 +224,88 @@ test('subagent-readonly-guard switches Antigravity runtime to default, activates
   }
 });
 
-test('extractThinkingActivity parses Antigravity tool and plan updates and formats live duration', () => {
+test('extractThinkingActivity translates Antigravity tool and plan updates into short German chat-style labels', () => {
   assert.equal(extractThinkingActivity(''), '');
   assert.equal(extractThinkingActivity('Kurz nachdenken über die Struktur'), 'Pi denkt nach …');
   assert.equal(
     extractThinkingActivity('Überlegung\n[Antigravity tool: Reading renderer.js — in_progress]\n'),
-    'Antigravity: Reading renderer.js (läuft)',
+    'Liest renderer.js',
   );
   assert.equal(
     extractThinkingActivity(
       '\n[Antigravity tool: Reading renderer.js — in_progress]\n[Antigravity tool update: Running tests — completed]\nDetails\n',
     ),
-    'Antigravity: Running tests (fertig)',
+    'Pi verarbeitet Ergebnis …',
+  );
+  assert.equal(
+    extractThinkingActivity('\n[Antigravity tool: Running tests — in_progress]\n'),
+    'Führt Tests aus',
   );
   assert.equal(
     extractThinkingActivity('\n[Antigravity plan]\n- [completed] Analyse\n- [in_progress] Statuszeile anpassen\n- [pending] Tests\n'),
-    'Antigravity (Plan): Statuszeile anpassen',
+    'Pi plant …',
   );
   assert.equal(formatLiveDuration(2500), '');
   assert.equal(formatLiveDuration(12_400), '12 s');
   assert.equal(formatLiveDuration(74_000), '1 min 14 s');
-  assert.equal(formatLiveStatus('Antigravity: Reading renderer.js (läuft)', 12_000), 'Antigravity: Reading renderer.js (läuft) · 12 s');
+  assert.equal(formatLiveStatus('Liest renderer.js', 12_000), 'Liest renderer.js · 12 s');
 
-  // Opaque numeric/UUID toolCallIds in tool_call_update must not replace the last readable tool label.
+  // Opaque numeric/UUID toolCallIds in tool_call_update keep the previous readable label while running.
   assert.equal(
     extractThinkingActivity(
-      '\n[Antigravity tool: pi-bridge_pi_desktop_subagent — in_progress]\n[Antigravity tool update: 1766060521234567890 — completed]\n',
+      '\n[Antigravity tool: pi-bridge_pi_desktop_subagent — in_progress]\n[Antigravity tool update: 1766060521234567890 — in_progress]\n',
     ),
-    'Antigravity: Subagent (fertig)',
+    'Subagent arbeitet …',
   );
   assert.equal(
     extractThinkingActivity(
       '\n[Antigravity tool: Reading renderer.js — in_progress]\n[Antigravity tool update: 4674d99e-7f9f-4899-a7a7-36b6a1141e4f — completed]\n',
     ),
-    'Antigravity: Reading renderer.js (fertig)',
+    'Pi verarbeitet Ergebnis …',
   );
   assert.equal(
-    extractThinkingActivity('\n[Antigravity tool update: 987654321012345678 — completed]\n'),
-    'Antigravity (fertig)',
+    extractThinkingActivity('\n[Antigravity tool update: 987654321012345678 — failed]\n'),
+    'Werkzeug fehlgeschlagen',
   );
   // Antigravity ACP emits conversation-uuid:step and 32-char hex toolCallIds on updates.
   assert.equal(
     extractThinkingActivity(
-      '\n[Antigravity tool: Running view_file — in_progress]\n[Antigravity tool update: ca24441b-2e7f-4098-9878-809924a8a865:198 — completed]\n',
+      '\n[Antigravity tool: Running view_file — in_progress]\n[Antigravity tool update: ca24441b-2e7f-4098-9878-809924a8a865:198 — in_progress]\n',
     ),
-    'Antigravity: Datei lesen (fertig)',
+    'Liest eine Datei',
   );
   assert.equal(
     extractThinkingActivity(
-      '\n[Antigravity tool: Running edit_file — in_progress]\n[Antigravity tool update: 4eb639188f26427e9b10c1a4eac2c3e5 — completed]\n',
+      '\n[Antigravity tool: Running edit_file — in_progress]\n[Antigravity tool update: 4eb639188f26427e9b10c1a4eac2c3e5 — in_progress]\n',
     ),
-    'Antigravity: Datei bearbeiten (fertig)',
+    'Bearbeitet eine Datei',
   );
   assert.equal(
-    extractThinkingActivity('\n[Antigravity tool update: ca24441b-2e7f-4098-9878-809924a8a865:42 — completed]\n'),
-    'Antigravity (fertig)',
+    extractThinkingActivity('\n[Antigravity tool update: ca24441b-2e7f-4098-9878-809924a8a865:42 — cancelled]\n'),
+    'Abgebrochen',
   );
-  // Long command titles containing brackets still preserve their trailing status.
+  // Raw PowerShell chains, long commands, Windows paths and cryptic names never leak into the status line.
+  assert.equal(
+    extractThinkingActivity(
+      `\n[Antigravity tool: $ErrorActionPreference = 'Stop'; npm run test:streaming; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE } — in_progress]\n`,
+    ),
+    'Führt Tests aus',
+  );
   assert.equal(
     extractThinkingActivity(
       `\n[Antigravity tool: $arr[0]; ${'x'.repeat(130)} — in_progress]\n`,
     ),
-    `Antigravity: $arr[0]; ${'x'.repeat(50)}… (läuft)`,
+    'Führt einen Terminalbefehl aus',
+  );
+  assert.equal(
+    extractThinkingActivity(
+      '\n[Antigravity tool: Editing C:\\Users\\jonas\\.pi\\agent\\desktop\\renderer\\answer-blocks.js — in_progress]\n',
+    ),
+    'Bearbeitet answer-blocks.js',
+  );
+  assert.equal(
+    extractThinkingActivity('\n[Antigravity tool: opaque_unmapped_tool_xyz — in_progress]\n'),
+    'Pi arbeitet …',
   );
 });
 

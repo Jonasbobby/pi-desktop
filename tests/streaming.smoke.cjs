@@ -334,7 +334,7 @@ app.whenReady().then(async () => {
     const active = [$('status').textContent, $('status').dataset.state];
     emitTestEvent({ type: 'agent_settled', aborted: false });
     return [...active, $('status').textContent, $('status').dataset.state];
-  `), ['Antigravity: Reading renderer.js (läuft)', 'running', 'Bereit', 'ready'], 'Antigravity thinking updates appear live in status and clear when settled');
+  `), ['Liest renderer.js', 'running', 'Bereit', 'ready'], 'Antigravity thinking updates appear as simple German captions in status and clear when settled');
   assert.deepEqual(await run(`
     emitTestEvent({ type: 'agent_start' });
     emitTestEvent({ type: 'tool_execution_start', toolCallId: 'prog-tests', toolName: 'bash', args: { command: 'npm test' } });
@@ -367,7 +367,158 @@ app.whenReady().then(async () => {
     beforeAbort: ['Läuft · Paketierung', true],
     aborted: ['aborted', 'Abgebrochen · Paketierung', 'Gestoppt', 'aborted'],
   }, 'tool cards and footer status report real counters, determinate meters only when backed by ratios, and distinct abort/done states');
+
+  const checklistReply = [
+    'Einleitung vor den Listen.',
+    '',
+    '- [x] Erledigter Punkt',
+    '- [ ] Offener Punkt mit **Fett** und `Code`',
+    '- [ ] Dritter Punkt',
+    '',
+    '```pi-checklist',
+    JSON.stringify({
+      version: 1,
+      title: 'Release-Aufgaben',
+      items: [
+        { id: 'unit', text: 'Unit-Tests starten', checked: false, note: 'offline' },
+        { id: 'smoke', text: 'Smoke-Tests prüfen', checked: true },
+      ],
+    }, null, 2),
+    '```',
+    '',
+    '```pi-block',
+    '{ "version": 99, "type": "checklist" }',
+    '```',
+    '',
+    'Schlussabsatz bleibt sichtbar.',
+  ].join('\n');
+
+  await run(`
+    emitTestEvent({ type: 'snapshot', state: {
+      cwd: 'C:/layout-fixture/main', projects: ['C:/layout-fixture/main'],
+      projectId: 'fixture-main', legacyProjectPath: 'C:/layout-fixture/main',
+      sessionId: 'checklist-chat', sessionSaved: true, chatGeneration: 901,
+      models: [{ provider: 'offline', id: 'test', name: 'Testmodell' }],
+      model: { provider: 'offline', id: 'test', name: 'Testmodell' },
+      thinking: { level: 'low', levels: ['off', 'low'] }, commands: [], busy: false,
+      messages: [{ role: 'assistant', timestamp: 1700200000000, provider: 'offline', model: 'test', content: 'Normale kurze Textantwort ohne Listen.' }],
+    } });
+  `);
+  assert.equal(await run("return transcript.querySelectorAll('.answer-block, .answer-checklist').length;"), 0,
+    'ordinary plain-text answers receive no extra interactive chrome');
+
+  await run(`
+    emitTestEvent({ type: 'agent_start' });
+    emitTestEvent({ type: 'message_update', message: { role: 'assistant', provider: 'offline', model: 'test' },
+      assistantMessageEvent: { type: 'text_delta', contentIndex: 0, delta: ${JSON.stringify(checklistReply.slice(0, 120))} } });
+  `);
+  await new Promise(resolve => setTimeout(resolve, 40));
+  assert.equal(await run("return transcript.querySelectorAll('input.answer-checklist-box').length;"), 0,
+    'streaming task lists stay read-only until message_end');
+
+  await run(`
+    emitTestEvent({ type: 'message_end', message: { role: 'assistant', timestamp: 1700200001000, provider: 'offline', model: 'test',
+      content: [{ type: 'text', text: ${JSON.stringify(checklistReply)} }] } });
+    emitTestEvent({ type: 'agent_settled', aborted: false });
+  `);
+  const renderedBlocks = await run(`
+    const article = transcript.lastElementChild;
+    const lists = [...article.querySelectorAll('.answer-checklist')];
+    const fallback = article.querySelector('.answer-block-fallback');
+    return {
+      listCount: lists.length,
+      counts: lists.map(el => el.querySelector('.answer-checklist-count').textContent),
+      title: lists[1]?.querySelector('.answer-checklist-title')?.textContent,
+      note: lists[1]?.querySelector('.answer-checklist-note')?.textContent,
+      hasFallbackNote: Boolean(fallback?.querySelector('.usage-note')?.textContent.includes('Version')),
+      hasFallbackSource: Boolean(fallback?.querySelector('details.artifact-source')),
+      keepsIntroAndOutro: article.textContent.includes('Einleitung vor den Listen.') && article.textContent.includes('Schlussabsatz bleibt sichtbar.'),
+      preservesInlineFormatting: Boolean(lists[0]?.querySelector('strong') && lists[0]?.querySelector('code')),
+    };
+  `);
+  assert.deepEqual(renderedBlocks, {
+    listCount: 2,
+    counts: ['1/3 erledigt', '1/2 erledigt'],
+    title: 'Release-Aufgaben',
+    note: 'offline',
+    hasFallbackNote: true,
+    hasFallbackSource: true,
+    keepsIntroAndOutro: true,
+    preservesInlineFormatting: true,
+  }, 'Markdown checklists, versioned pi-checklist blocks and malformed block fallbacks render safely together');
+
+  const promptsBeforeCheck = await run('return testPromptCalls().length;');
+  const writesBeforeCheck = await run('return testChecklistWrites().length;');
+  await run("transcript.lastElementChild.querySelectorAll('input.answer-checklist-box')[1].click();");
+  window.show();
+  window.focus();
+  await until('return document.hasFocus();', 'test window did not keep focus for keyboard checkbox toggle');
+  await run("transcript.lastElementChild.querySelectorAll('.answer-checklist')[1].querySelector('input.answer-checklist-box').focus();");
+  webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Space' });
+  webContents.sendInputEvent({ type: 'keyUp', keyCode: 'Space' });
+  await until("return transcript.lastElementChild.querySelectorAll('.answer-checklist')[1].querySelector('.answer-checklist-count').textContent === 'Alle 2 erledigt';",
+    'Space key did not toggle the focused checklist item');
+
+  assert.deepEqual(await run(`
+    const article = transcript.lastElementChild;
+    return [
+      [...article.querySelectorAll('.answer-checklist-count')].map(el => el.textContent),
+      testPromptCalls().length === ${promptsBeforeCheck},
+      testChecklistWrites().length - ${writesBeforeCheck},
+    ];
+  `), [['2/3 erledigt', 'Alle 2 erledigt'], true, 2], 'mouse and keyboard toggles update counters and persist locally without triggering prompts');
+
+  const copiedBefore = await run('return testCopiedAnswers().length;');
+  await run("transcript.lastElementChild.querySelector('.answer-head').focus(); transcript.lastElementChild.querySelector('.answer-copy').click();");
+  await until(`return testCopiedAnswers().length === ${copiedBefore + 1};`, 'checklist reply was not copied');
+  const copiedChecklist = await run('return testCopiedAnswers().at(-1);');
+  assert.ok(copiedChecklist.includes('- [x] Offener Punkt mit Fett und Code'), 'copied plain text reflects toggled Markdown checklist state');
+  assert.ok(copiedChecklist.includes('Release-Aufgaben\n- [x] Unit-Tests starten — offline\n- [x] Smoke-Tests prüfen'),
+    'copied plain text formats versioned checklist blocks readably with toggled state');
+  assert.ok(!copiedChecklist.includes('"version": 1'), 'valid pi-checklist block is copied as plain text instead of raw JSON');
+
+  // Switch away and reopen the same chat: persisted states must return.
+  await run("testDraftState('main', 'other-chat');");
+  await run(`
+    emitTestEvent({ type: 'snapshot', state: {
+      cwd: 'C:/layout-fixture/main', projects: ['C:/layout-fixture/main'],
+      projectId: 'fixture-main', legacyProjectPath: 'C:/layout-fixture/main',
+      sessionId: 'checklist-chat', sessionSaved: true, chatGeneration: 902,
+      models: [{ provider: 'offline', id: 'test', name: 'Testmodell' }],
+      model: { provider: 'offline', id: 'test', name: 'Testmodell' },
+      thinking: { level: 'low', levels: ['off', 'low'] }, commands: [], busy: false,
+      messages: [{ role: 'assistant', timestamp: 1700200001000, provider: 'offline', model: 'test', content: ${JSON.stringify(checklistReply)} }],
+    } });
+  `);
+  await until("return [...transcript.querySelectorAll('.answer-checklist-count')].map(el => el.textContent).join('|') === '2/3 erledigt|Alle 2 erledigt';",
+    'persisted checklist states did not restore after reopening the chat');
+
+  // Modified item text must not inherit old checkmarks.
+  const modifiedReply = checklistReply.replace('Offener Punkt mit **Fett** und `Code`', 'Geänderter Punkt');
+  await run(`
+    emitTestEvent({ type: 'snapshot', state: {
+      cwd: 'C:/layout-fixture/main', projects: ['C:/layout-fixture/main'],
+      projectId: 'fixture-main', legacyProjectPath: 'C:/layout-fixture/main',
+      sessionId: 'checklist-chat', sessionSaved: true, chatGeneration: 903,
+      models: [{ provider: 'offline', id: 'test', name: 'Testmodell' }],
+      model: { provider: 'offline', id: 'test', name: 'Testmodell' },
+      thinking: { level: 'low', levels: ['off', 'low'] }, commands: [], busy: false,
+      messages: [{ role: 'assistant', timestamp: 1700200001000, provider: 'offline', model: 'test', content: ${JSON.stringify(modifiedReply)} }],
+    } });
+  `);
+  await new Promise(resolve => setTimeout(resolve, 60));
+  assert.deepEqual(await run("return [...transcript.querySelectorAll('.answer-checklist-count')].map(el => el.textContent);"),
+    ['1/3 erledigt', '1/2 erledigt'], 'changed message content never inherits stale checkmarks');
+
+  // Small window layout check (650 x 500) with interactive checklists.
+  window.setSize(650, 500);
+  await new Promise(resolve => setTimeout(resolve, 80));
+  assert.equal(await run(`
+    const items = [...transcript.querySelectorAll('.answer-checklist')];
+    return items.length === 2 && items.every(el => el.scrollWidth <= el.clientWidth + 1) && document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1;
+  `), true, 'interactive checklists fit cleanly inside a 650x500 window without horizontal overflow');
+
   assert.deepEqual(pageErrors, []);
-  console.log('Streaming smoke test passed: stable Markdown, coalesced updates, code, selection and deferred tool output');
+  console.log('Streaming smoke test passed: stable Markdown, coalesced updates, code, selection, interactive blocks and checklists');
   app.exit(0);
 }).catch(error => { console.error(error); app.exit(1); }).finally(() => clearTimeout(deadline));

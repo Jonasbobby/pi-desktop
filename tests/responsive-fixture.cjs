@@ -22,6 +22,7 @@ let favorites = [{ projectId: 'fixture-main', chatId: 'chat-0', entryId: 'fixtur
   preview: 'Testantwort 0 als gespeicherter Ausschnitt', projectLabel: 'main', chatName: 'Testchat 0',
   model: 'test', provider: 'offline', timestamp: 1700000000000, createdAt: 1700000000000, status: 'ready', ordinal: 0 }];
 let chatOrg = { chats: {}, groups: [] };
+const chatChecklists = new Map(), checklistWrites = [];
 const availableModels = [model, { ...model, provider: 'alternative' }, { ...model, id: 'second-test' },
   { id: 'unique', provider: 'third-provider', name: 'Eindeutiger Modellname' }];
 contextBridge.exposeInMainWorld('pi', {
@@ -100,6 +101,16 @@ contextBridge.exposeInMainWorld('pi', {
     if (Object.keys(entry).length) chatOrg.chats[chatId] = entry; else delete chatOrg.chats[chatId];
     return chatOrg;
   },
+  'chat-checklists-get': async (projectId, chatId) => ({ ...(chatChecklists.get(`${projectId}:${chatId}`) || {}) }),
+  'chat-checklist-set': async (projectId, chatId, itemKey, checked) => {
+    checklistWrites.push({ projectId, chatId, itemKey, checked });
+    const scope = `${projectId}:${chatId}`;
+    const entry = { ...(chatChecklists.get(scope) || {}) };
+    if (checked === null) delete entry[itemKey];
+    else entry[itemKey] = checked;
+    chatChecklists.set(scope, entry);
+    return { ...entry };
+  },
   'favorites-for-chat': async () => [],
   'favorites-list': async () => favorites,
   'favorite-toggle': async request => {
@@ -155,6 +166,7 @@ contextBridge.exposeInMainWorld('testPrompts', () => prompts.slice());
 contextBridge.exposeInMainWorld('testReplies', () => replies.slice());
 contextBridge.exposeInMainWorld('testCopiedCode', () => copiedCode.slice());
 contextBridge.exposeInMainWorld('testCopiedAnswers', () => copiedAnswers.slice());
+contextBridge.exposeInMainWorld('testChecklistWrites', () => checklistWrites.slice());
 let windowAccent;
 contextBridge.exposeInMainWorld('testWindowAccent', () => windowAccent);
 contextBridge.exposeInMainWorld('testPromptCalls', () => promptCalls.slice());

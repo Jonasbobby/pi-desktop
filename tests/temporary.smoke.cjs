@@ -77,7 +77,7 @@ if (!process.versions.electron) {
         const result = (delta, cause = null) => `data: ${JSON.stringify({ id: 'fixture', object: 'chat.completion.chunk', created: 1,
           model: 'local-test', choices: [{ index: 0, delta, finish_reason: cause }] })}\n\n`;
         res.writeHead(200, { 'Content-Type': 'text/event-stream' });
-        res.end(result({ role: 'assistant', content: `Fixture reply ${input}` }) + result({}, 'stop') + 'data: [DONE]\n\n');
+        res.end(result({ role: 'assistant', content: `Fixture reply ${input}\n\n- [ ] Aufgabe eins\n- [x] Aufgabe zwei` }) + result({}, 'stop') + 'data: [DONE]\n\n');
       } catch (error) {
         console.error(error);
         res.writeHead(500).end();
@@ -186,9 +186,16 @@ if (!process.versions.electron) {
       await chooseModel('local-test');
     }
     const recent = path.join(profile, 'projects.json');
+    const checklistsFile = path.join(profile, 'chat-checklists.json');
     const recentBefore = fs.readFileSync(recent, 'utf8');
     if (phase === 'write') {
       await send(normalText);
+      const beforeChecklistToggle = requests;
+      await run("document.querySelector('.answer-checklist-box').click();");
+      await until('Normal checklist did not toggle and persist', () =>
+        run("return document.querySelector('.answer-checklist-count')?.textContent === 'Alle 2 erledigt';")
+        .then(ok => ok && fs.existsSync(checklistsFile)));
+      assert.equal(requests, beforeChecklistToggle, 'toggling a checklist never sends a model request');
       await run(`input('${normalDraft}');`);
       await openTemporary(true);
       assert.deepEqual(await clean(), [0, '', 0]);
@@ -196,8 +203,16 @@ if (!process.versions.electron) {
       const submittedBefore = requests;
       const rejectExport = await run("return window.pi.prompt('/export').then(() => '', error => error.message);");
       assert.match(rejectExport, /temporären Chat nicht verfügbar/);
+      const rejectTempChecklist = await run("return window.pi['chat-checklist-set']('pi-desktop:temporary', 'temp', 'c1:01234567:1:m:01234567:0', true).then(() => '', error => error.message);");
+      assert.match(rejectTempChecklist, /Temporäre Chats werden nicht gespeichert/);
       assert.equal(requests, submittedBefore);
       await send(tempText);
+      const checklistsBeforeTempToggle = fs.readFileSync(checklistsFile, 'utf8');
+      await run("document.querySelector('.answer-checklist-box').click();");
+      assert.equal(await run("return document.querySelector('.answer-checklist-count')?.textContent;"), 'Alle 2 erledigt',
+        'temporary chat checklists still toggle in memory');
+      assert.equal(fs.readFileSync(checklistsFile, 'utf8'), checklistsBeforeTempToggle,
+        'temporary chat checklist toggle never writes to disk');
       await run(`
         input('${tempDraft}');
         const canvas = document.createElement('canvas'); canvas.width = canvas.height = 1;
@@ -211,6 +226,8 @@ if (!process.versions.electron) {
       await workspace('Allgemein');
       assert.equal(await run("return $('draft').value;"), normalDraft);
       assert.match(await run("return $('chat').textContent;"), new RegExp(normalText));
+      await until('Persisted normal checklist did not restore after returning from temporary chat', () =>
+        run("return document.querySelector('.answer-checklist-count')?.textContent === 'Alle 2 erledigt';"));
       await openTemporary();
       assert.deepEqual(await clean(), [0, '', 0]);
       await send(tempText);
@@ -259,6 +276,8 @@ if (!process.versions.electron) {
     } else {
       assert.match(await run("return $('chat').textContent;"), new RegExp(normalText));
       assert.equal(await run("return $('draft').value;"), normalDraft);
+      await until('Persisted checklist state did not survive Electron restart', () =>
+        run("return document.querySelector('.answer-checklist-count')?.textContent === 'Alle 2 erledigt';"));
       await openTemporary();
       assert.deepEqual(await clean(), [0, '', 0]);
       assert.equal(requests, 0);
@@ -269,6 +288,8 @@ if (!process.versions.electron) {
     const journals = journalContents();
     assert.equal(journals.length, 1);
     assert.match(journals[0], new RegExp(normalText));
+    assert.ok(journals[0].includes('- [ ] Aufgabe eins'), 'toggling a checklist never mutates the Pi session JSONL');
+    assert.ok(!fs.readFileSync(checklistsFile, 'utf8').includes('pi-desktop:temporary'), 'temporary checklist states never reach disk');
     assert.ok(!journals[0].includes(tempText) && !journals[0].includes(tempDraft) && !journals[0].includes('Hallo Datei') && !journals[0].includes('TEMP-ZWISCHENABLAGE') && !journals[0].includes('PDF-Beispiel'));
     const storage = await run('return Object.entries(localStorage);');
     assert.ok(!JSON.stringify(storage).includes(tempDraft));
