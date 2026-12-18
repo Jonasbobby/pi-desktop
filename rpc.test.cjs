@@ -63,7 +63,8 @@ test('rejects models that cannot fit or perform the text task', () => {
   const text = routingModel('good-text', { cost: { input: 1, output: 2 } });
   const incomplete = [routingModel('no-window', { contextWindow: undefined }), routingModel('tiny', { contextWindow: 2048 }),
     routingModel('tiny-reply', { maxTokens: 512 }), routingModel('image-input', { input: ['image'] }),
-    routingModel('virtual', { api: 'pi-virtual' }), routingModel('generator', { type: 'image' })];
+    routingModel('virtual', { api: 'pi-virtual' }), routingModel('virtual-flag', { virtual: true }),
+    routingModel('no-tools', { supportsTools: false }), routingModel('generator', { type: 'image' })];
   assert.equal(routeSubagent([...incomplete, text], mainModel, allModels, simpleTask), text);
   assert.equal(routeSubagent(incomplete, mainModel, allModels, simpleTask), undefined);
   const narrow = routingModel('narrow', { contextWindow: 4096, cost: { input: 0.1, output: 0.1 } });
@@ -130,6 +131,44 @@ test('freezes legacy subagent pools once and rejects later catalog additions, ev
   }
   const empty = fixedPolicy(allModels, [], mainModel.provider);
   assert.deepEqual(fixedPolicy(empty, catalog, mainModel.provider).allowed, []);
+});
+
+test('never opts Ollama into subagents through default or legacy rules', () => {
+  const local = routingModel(mainModel.id, { provider: 'ollama', supportsTools: true });
+  const mixedCase = routingModel('local', { provider: 'Ollama', supportsTools: true });
+  const models = [local, mixedCase, mainModel];
+  const uses = [[modelKey(local), 'simple']];
+  for (const [policy, parent, expected] of [
+    [defaultPolicy, local, undefined],
+    [parsePolicy({ mode: 'provider', allowed: [], uses }), local, undefined],
+    [parsePolicy({ ...allModels, uses }), local, mainModel],
+  ]) {
+    const frozen = fixedPolicy(policy, models, parent.provider);
+    assert.deepEqual(frozen.allowed, expected ? [modelKey(expected)] : []);
+    assert.deepEqual(frozen.uses, policy.uses);
+    for (const rules of [policy, frozen]) assert.equal(routeSubagent(models, parent, rules, simpleTask), expected);
+  }
+});
+
+test('keeps explicit Ollama subagent approvals but requires tool support and both token limits', () => {
+  const task = { ...simpleTask, prompt: 'abc' };
+  const local = routingModel('local', { provider: 'ollama', supportsTools: true, contextWindow: 3841, maxTokens: 768 });
+  const sameId = { ...local, provider: mainModel.provider };
+  const policy = parsePolicy({ mode: 'selected', allowed: [modelKey(local)], uses: [[modelKey(local), 'simple']] });
+  assert.deepEqual(fixedPolicy(policy, [], mainModel.provider), policy);
+  assert.deepEqual(decideSubagent([local, sameId], mainModel, policy, task), {
+    model: local, reason: 'single-fit', tierMatch: 'assigned',
+  });
+  assert.equal(routeSubagent([sameId], mainModel, policy, task), undefined);
+  for (const invalid of [{ supportsTools: false }, { supportsTools: undefined }, { contextWindow: 3840 },
+    { contextWindow: Infinity }, { contextWindow: undefined }, { maxTokens: 767 }, { maxTokens: undefined }]) {
+    const models = [{ ...local, ...invalid }, sameId, mainModel];
+    assert.equal(routeSubagent(models, mainModel, policy, task), undefined);
+    const withFallback = { ...policy, allowed: [...policy.allowed, modelKey(mainModel)] };
+    assert.deepEqual(decideSubagent(models, mainModel, withFallback, task), {
+      model: mainModel, reason: 'single-fit', tierMatch: 'automatic',
+    });
+  }
 });
 
 test('prefers the exact model tier for all five task levels rather than a cheaper automatic model', () => {
@@ -651,8 +690,8 @@ test('installed Pi starts in the selected directory with a fresh desktop session
   const project = fs.mkdtempSync(path.join(os.tmpdir(), 'pi-desktop-test-'));
   const sessions = path.join(project, 'sessions');
   const { cli, root } = managedPi(path.resolve(__dirname, '..'));
-  const client = new Rpc(process.execPath, [cli, '--mode', 'rpc', '--no-approve', '--session-dir', sessions, '--continue'], {
-    cwd: project, env: { ...process.env, PI_MANAGED_INSTALL_ROOT: root },
+  const client = new Rpc(process.execPath, [cli, '--mode', 'rpc', '--no-approve', '--extension', path.join(__dirname, 'pi-desktop.ts'), '--session-dir', sessions, '--continue'], {
+    cwd: project, env: { ...process.env, PI_MANAGED_INSTALL_ROOT: root, PI_CODING_AGENT_DIR: project, PI_OFFLINE: '1', PI_SKIP_VERSION_CHECK: '1' },
   }, () => {}, () => {});
   try {
     const state = await client.request('get_state');

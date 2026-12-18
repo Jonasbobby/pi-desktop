@@ -65,6 +65,13 @@ export default function (pi: ExtensionAPI) {
       ctx.ui.notify(`pi-desktop:template-models:${nonce}:${JSON.stringify(models)}`);
     },
   });
+  pi.registerCommand('desktop-internal-ollama-refresh', {
+    handler: async (_args, ctx) => {
+      if (ctx.mode !== 'rpc') return;
+      await ctx.modelRegistry.refresh({ allowNetwork: false });
+      await ctx.reload();
+    },
+  });
   pi.registerCommand('desktop-internal-reload', {
     handler: async (_args, ctx) => { if (ctx.mode === 'rpc') await ctx.reload(); },
   });

@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import type { ExtensionAPI } from '@earendil-works/pi-coding-agent';
 import type { AssistantMessage } from '@earendil-works/pi-ai';
 import { StringEnum, Type } from '@earendil-works/pi-ai';
+import { subagentModels, verifyModel } from './main/ollama.cjs';
 import { Rpc } from './rpc.cjs';
 import { parsePolicy, routeSubagent, subagentThinkingLevel, taskLevels } from './subagent-routing.cjs';
 
@@ -63,7 +64,8 @@ export function registerDesktopSubagent(pi: ExtensionAPI) {
       });
       if (ctx.mode !== 'rpc') return answer('Subagent-Routing ist nur in Pi Desktop verfügbar.', true);
       if (signal?.aborted) return answer('Subagent abgebrochen.', true);
-      if (running >= maxAgents) return answer('Vier Subagenten laufen bereits. Führe diese Aufgabe nach den laufenden Aufträgen aus.', true);
+      const atCapacity = () => answer('Vier Subagenten laufen bereits. Führe diese Aufgabe nach den laufenden Aufträgen aus.', true);
+      if (running >= maxAgents) return atCapacity();
       let policy;
       try {
         policy = parsePolicy(JSON.parse(readFileSync(policyFile, 'utf8')));
@@ -72,7 +74,11 @@ export function registerDesktopSubagent(pi: ExtensionAPI) {
       }
       if (policy.mode !== 'selected') return answer('Bitte zuerst die Modelle unter Einstellungen → Subagenten freigeben.', true);
       const prompt = `${roles[args.role]}\nKeep the result concise. Do not start further subagents.\n\nTask: ${args.task}`;
-      const decision = routeSubagent(ctx.modelRegistry.getAvailable(), ctx.model, policy, {
+      const models = await subagentModels(ctx.modelRegistry.getAvailable(), policy);
+      if (signal?.aborted) return answer('Subagent abgebrochen.', true);
+      // Parallel calls may have filled the remaining slots while probing Ollama.
+      if (running >= maxAgents) return atCapacity();
+      const decision = routeSubagent(models, ctx.model, policy, {
         complexity: args.complexity, prompt, systemPrompt: ctx.getSystemPrompt(),
       });
       if (!decision) return answer('Kein verfügbares, freigegebenes Subagent-Modell passt zu Einsatzstufe, Texteingabe und Kontextgröße. Prüfe Einstellungen → Subagenten. Es wurde keine Anfrage gestartet.', true);
@@ -102,13 +108,18 @@ export function registerDesktopSubagent(pi: ExtensionAPI) {
         onUpdate?.(answer(`${taskTitle}\nStartet …`, false, 'starting'));
         // Use the exact provider + id and fail rather than let the child pick a fallback.
         const selected = await child.request('set_model', { provider: model.provider, modelId: model.id });
+        if (signal?.aborted) return answer('Subagent abgebrochen.', true);
         if (selected?.provider !== model.provider || selected?.id !== model.id || selected?.api === 'pi-virtual') {
           return answer(`${taskTitle}\nDas freigegebene Modell wurde nicht bestätigt. Es wurde keine Anfrage gestartet.`, true);
         }
+        const verificationFailure = await Promise.race([verifyModel(selected, { project: true }).then(() => undefined), settled]);
+        if (signal?.aborted) return answer('Subagent abgebrochen.', true);
+        if (verificationFailure) return answer(`${taskTitle}\n${verificationFailure}`, true);
         const { levels } = await child.request('get_available_thinking_levels');
         const level = subagentThinkingLevel(levels, ctx.thinkingLevel, args.complexity);
         if (level) await child.request('set_thinking_level', { level });
         onUpdate?.(answer(`${taskTitle}\nLäuft …`, false, 'running'));
+        if (signal?.aborted) return answer('Subagent abgebrochen.', true);
         const response = await child.request('prompt', { message: prompt });
         if (response?.disposition === 'handled') return answer(`${taskTitle}\nDie Eingabe wurde vom Subagenten nicht ausgeführt.`, true);
         const failure = await settled;
@@ -119,6 +130,7 @@ export function registerDesktopSubagent(pi: ExtensionAPI) {
         const summary = typeof text === 'string' ? text.trim().slice(0, maxAnswer) : '';
         return answer(`${taskTitle}\n\n${summary || 'Keine Textantwort erhalten.'}`, !summary);
       } catch {
+        if (signal?.aborted) return answer('Subagent abgebrochen.', true);
         return answer(`${taskTitle}\nSubagent konnte nicht ausgeführt werden. Es wurde kein Ersatzmodell verwendet.`, true);
       } finally {
         signal?.removeEventListener('abort', abort);

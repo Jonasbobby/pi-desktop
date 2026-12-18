@@ -9,12 +9,14 @@ const extensionDir = app.isPackaged ? path.join(process.resourcesPath, 'pi-exten
 const unpackedApp = app.isPackaged ? path.join(process.resourcesPath, 'app.asar.unpacked') : __dirname;
 const { Rpc, managedPi } = require(path.join(extensionDir, 'rpc.cjs'));
 const { createRuntimeUpdates } = require('./main/updates.cjs');
+const ollama = require(path.join(extensionDir, 'main', 'ollama.cjs'));
+const { registration, saveRegistrations } = require(path.join(extensionDir, 'main', 'ollama-config.cjs'));
 const { loadAgentTemplates, saveAgentTemplate, saveAgentTemplateInstructions, deleteAgentTemplate, agentTemplateRevision, editableAgentTemplate, assertAgentTemplateRevision } = require(path.join(extensionDir, 'main', 'agent-templates.cjs'));
 const { getChatOrganization, loadChatOrganization, removeChatOrganization, setChatOrganization } = require('./main/chat-organization.cjs');
 const { getMessageFavorites, findMessageFavorite, removeMessageFavorite, removeMessageFavoritesForChat, saveMessageFavorite } = require('./main/message-favorites.cjs');
 const { assertProjectLocation, listedProjectIdentities, manualMoveFor, projectIdentities, projectIdentityById, prepareProjectMove, projectIdentityFor, ProjectMovedError, ProjectMoveOldPathBlockedError, ProjectUnavailableError, recentProjectPaths, startupProject, verifiedMove } = require('./main/project-identity.cjs');
 const { relocateProject, copyChat } = require('./main/project-relocation.cjs');
-const { builtins, commandList, parseCommand, modelInfo, modelUsageInfo, findModel } = require('./commands.cjs');
+const { builtins, commandList, parseCommand, modelInfo: basicModelInfo, modelUsageInfo, findModel } = require('./commands.cjs');
 const { contextFiles, readContext, saveContext, projectContextDraft, createProjectContext, createGlobalContext } = require(path.join(extensionDir, 'context-files.cjs'));
 const { promptImages } = require('./images.cjs');
 const { loadChatImage } = require('./main/chat-image.cjs');
@@ -207,6 +209,14 @@ function eventFrom(client, event) {
   }
   send(event);
 }
+function modelInfo(model) {
+  const info = basicModelInfo(model);
+  if (info?.provider === 'ollama') {
+    const kind = ollama.isCloud(info.id) ? 'Cloud' : ollama.isLocalRegistration(model) ? 'Lokal' : 'Nicht geprüft';
+    info.name = `${info.name} · ${kind}`;
+  }
+  return info;
+}
 async function availableModels(client) {
   return (await client.request('get_available_models')).models.map(modelInfo).filter(Boolean);
 }
@@ -221,10 +231,81 @@ async function changeThinking(client, level) {
   await clearActiveTemplate(client);
   return { level: (await client.request('get_state')).thinkingLevel, levels };
 }
+const piDirectory = () => process.env.PI_CODING_AGENT_DIR || agentDir;
+async function ollamaStatus() {
+  const result = await ollama.status();
+  const catalog = backend && !changing ? (await backend.request('get_available_models')).models : [];
+  for (const local of result.models) {
+    const model = catalog.find(item => item.provider === 'ollama' && item.id === local.id);
+    local.enabled = ollama.isLocalRegistration(model) && (!local.context || ollama.compatible(model, local));
+    if (local.enabled) local.configuredContext = model.contextWindow;
+  }
+  return result;
+}
+async function preflightSelection(client, provider, id) {
+  if (provider !== 'ollama' || ollama.isCloud(id)) return;
+  const { models } = await client.request('get_available_models');
+  const model = models.find(item => item.provider === provider && item.id === id);
+  if (!model) throw new Error('Das lokale Modell ist nicht mehr in Pi verfügbar.');
+  await ollama.verifyModel(model, { project: !general, load: true });
+}
 async function switchModelAndReadThinking(client, provider, id) {
-  const model = modelInfo(await client.request('set_model', { provider, modelId: id }, 900000));
+  await preflightSelection(client, provider, id);
+  const selected = await client.request('set_model', { provider, modelId: id }, 900000);
+  const state = await client.request('get_state');
+  if ([selected, state.model].some(item => item?.provider !== provider || item.id !== id)) {
+    client.modelBlocked = true;
+    throw new Error('Pi hat den Modellwechsel nicht bestätigt. Bitte ein Modell erneut auswählen.');
+  }
+  client.modelBlocked = false;
   await clearActiveTemplate(client);
-  return { model, thinking: await thinkingProfile(client), activeTemplate: null };
+  return { model: modelInfo(state.model), thinking: await thinkingProfile(client, state), activeTemplate: null };
+}
+async function activateOllama(id) {
+  const client = idleChatClient();
+  changing = true;
+  try {
+    const command = 'desktop-internal-ollama-refresh';
+    if (!client.extensionCommands?.has(command)) throw new Error('Bitte die Desktop-Erweiterung neu laden.');
+    const local = await ollama.inspect(id, { project: !general, load: true });
+    const { model, compaction } = registration(local);
+    const { response } = await dialog.showMessageBox(window, {
+      type: 'question', buttons: ['Abbrechen', 'Aktivieren und auswählen'], defaultId: 0, cancelId: 0,
+      message: `${id} in Pi einrichten?`,
+      detail: `Pi Desktop sichert und ergänzt models.json und settings.json im Pi-Profil. Der lokale Eintrag wird künftig nicht mehr von „ollama launch pi“ verwaltet.\n\nKontext: ${model.contextWindow} · Ausgabe: ${model.maxTokens} · Reserve: ${compaction.reserveTokens} · Letzte Tokens: ${compaction.keepRecentTokens}\n\nDer Standard und die Subagentenfreigaben bleiben unverändert.`,
+    });
+    if (response !== 1 || quitting || client !== backend) return null;
+    checkActiveProject();
+    saveRegistrations(piDirectory(), [local]);
+    const result = await client.request('prompt', { message: `/${command}` });
+    if (result?.disposition !== 'handled') throw new Error('Das Modell wurde eingerichtet. Bitte Pi Desktop neu starten.');
+    return { ...await switchModelAndReadThinking(client, 'ollama', id), models: await availableModels(client) };
+  } finally { changing = false; }
+}
+async function checkChatModel(client, images = []) {
+  if (client.modelBlocked) throw new Error('Bitte zuerst ausdrücklich ein verfügbares Modell auswählen.');
+  const { model } = await client.request('get_state');
+  const local = await ollama.verifyModel(model, { project: !general, load: true });
+  if (local && images.length && !local.images) throw new Error('Das lokale Modell unterstützt keine Bilder.');
+}
+// Pi can pick an authenticated provider when the saved model has disappeared from its catalog.
+async function checkRestoredModel(client, state, messages) {
+  if (client.checkedSession === state.sessionId) return;
+  client.checkedSession = state.sessionId;
+  client.modelBlocked = false;
+  if (state.model?.provider === 'ollama' && !ollama.isCloud(state.model.id)) return;
+  const previous = messages.findLast(message => message.role === 'assistant');
+  const settings = json(path.join(piDirectory(), 'settings.json'), {});
+  let expected = previous ? { provider: previous.provider, id: previous.model } : { provider: settings.defaultProvider, id: settings.defaultModel };
+  if (messages.length) {
+    const { entries, leafId } = await client.request('get_entries');
+    const branch = new Map(entries.map(entry => [entry.id, entry]));
+    for (let entry = branch.get(leafId); entry; entry = branch.get(entry.parentId)) {
+      if (entry.type === 'model_change') { expected = { provider: entry.provider, id: entry.modelId }; break; }
+      if (entry.message?.role === 'assistant') break;
+    }
+  }
+  client.modelBlocked = expected.provider === 'ollama' && !ollama.isCloud(expected.id);
 }
 function projectReference(identity) {
   const { projectId, legacyProjectPath } = identity;
@@ -254,6 +335,8 @@ async function snapshot(client = backend, project = cwd, isGeneral = general, id
   const [state, { messages }, models, { commands }, thinking] = await Promise.all([
     stateRequest, client.request('get_messages'), availableModels(client), client.request('get_commands'), thinkingProfile(client, stateRequest),
   ]);
+  await checkRestoredModel(client, state, messages);
+  if (client.modelBlocked) state.model = undefined;
   try {
     const policy = readSubagentPolicy();
     if (policy.mode !== 'selected') saveSubagentPolicy(fixedPolicy(policy, models, state.model?.provider));
@@ -264,7 +347,7 @@ async function snapshot(client = backend, project = cwd, isGeneral = general, id
   const sessionSaved = Boolean(state.sessionFile && fs.existsSync(state.sessionFile));
   const availableCommands = commandList(commands.filter(command => !internal(command.name)));
   const searchJump = search && await locateSearchHit(client, messages, search);
-  return { cwd: project, general: isGeneral, ...projectReference(identity), messages, ...(searchJump && { searchJump }), projects: projects.filter(item => item !== generalProject), sessionId: state.sessionId, sessionName: state.sessionName, sessionSaved, activeTemplate: publicActiveTemplate(client, state.sessionId), chatGeneration: client.chatGeneration, model: modelInfo(state.model), thinking, models, commands: temporary ? availableCommands.filter(command => !temporaryUnavailableCommands.has(command.name)) : availableCommands, busy };
+  return { cwd: project, general: isGeneral, ...projectReference(identity), messages, ...(searchJump && { searchJump }), projects: projects.filter(item => item !== generalProject), sessionId: state.sessionId, sessionName: state.sessionName, sessionSaved, activeTemplate: publicActiveTemplate(client, state.sessionId), chatGeneration: client.chatGeneration, model: modelInfo(state.model), ...(client.modelBlocked && { startupError: 'Lokales Modell nicht verfügbar. Bitte ein Modell auswählen. Es wird kein Ersatzmodell verwendet.' }), thinking, models, commands: temporary ? availableCommands.filter(command => !temporaryUnavailableCommands.has(command.name)) : availableCommands, busy };
 }
 function sessionDir(identity = projectIdentity) {
   if (isTemporary(identity)) throw new Error('Temporäre Chats haben keinen Sitzungsordner.');
@@ -737,6 +820,7 @@ async function runBuiltin(client, name, args) {
         return state ? { state, text: 'Chat wurde dupliziert.' } : {};
       }
       case 'compact': {
+        await checkChatModel(client);
         const result = await request('compact', args ? { customInstructions: args } : {});
         return { state: await snapshot(), text: `Chatkontext zusammengefasst (${result.tokensBefore} Tokens vorher).` };
       }
@@ -840,7 +924,8 @@ async function applyAgentTemplate(id) {
   try {
     const before = await client.request('get_state');
     if (!modelInfo(before.model)) return { error: 'Wähle zuerst ein Modell direkt aus, bevor du eine Vorlage anwendest.' };
-    if (before.model.provider !== template.provider) {
+    await preflightSelection(client, template.provider, template.modelId);
+    if (before.model.provider !== template.provider || (template.provider === 'ollama' && ollama.isCloud(template.modelId) && !ollama.isCloud(before.model.id))) {
       const confirmed = await askDesktop({ method: 'confirm', title: 'Modellanbieter wechseln?',
         message: `Die Vorlage „${template.name}“ verwendet ${template.provider} statt ${before.model.provider}. Neue Nachrichten gehen an den gewählten Anbieter.`,
         confirmLabel: 'Vorlage anwenden', cancelLabel: 'Abbrechen' });
@@ -857,6 +942,7 @@ async function applyAgentTemplate(id) {
           after.thinkingLevel !== template.thinkingLevel) throw new Error('Pi hat den Modellwechsel nicht bestätigt.');
       const thinking = await thinkingProfile(client, after);
       if (client !== backend || quitting) return null;
+      client.modelBlocked = false;
       client.activeTemplate = { ...summarizeTemplate(template), sessionId: after.sessionId };
       return { model: modelInfo(after.model), thinking, activeTemplate: publicActiveTemplate(client) };
     } catch (error) {
@@ -1236,6 +1322,8 @@ function handlers() {
     const wasBusy = busy;
     promptPending = busy = true;
     try {
+      await checkChatModel(client, images);
+      if (client !== backend || stopping || quitting) throw new Error('Die Anfrage wurde abgebrochen.');
       const finalMessage = [message.trim() ? message : '', ...sections].filter(Boolean).join('\n\n');
       const result = await client.request('prompt', { message: finalMessage, streamingBehavior: queueMode, ...(images.length && { images }) }, 900000);
       if (result?.disposition === 'handled') {
@@ -1248,6 +1336,8 @@ function handlers() {
     } catch (error) { if (!wasBusy) busy = false; throw error; }
     finally { promptPending = false; }
   });
+  handle('ollama-status', ollamaStatus);
+  handle('ollama-activate', activateOllama);
   handle('set-model', async (provider, id) => {
     const client = idleChatClient();
     if (![provider, id].every(value => typeof value === 'string' && value.length > 0 && value.length <= 2048)) throw new Error('Ungültiges Modell.');

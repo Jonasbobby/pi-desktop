@@ -28,6 +28,7 @@
   <script defer src="renderer/tool-output.js"></script>
   <script defer src="folded-logo.js"></script>
   <script defer src="renderer/theme-selection.js"></script>
+  <script defer src="renderer/local-models.js"></script>
   <script defer src="renderer/search-jump.js"></script>
   <script defer src="renderer/answer-actions.js"></script>
   <script defer src="renderer/git-commit-preview.js"></script>
@@ -285,6 +286,7 @@
           <button id="theme-open" class="secondary settings-nav-button" type="button" data-settings-panel="appearance" aria-controls="appearance-panel" aria-current="true"><span>Darstellung</span><span id="theme-current">Lila</span></button>
           <button id="provider-open" class="secondary settings-nav-button" type="button" data-settings-panel="providers" aria-controls="provider-panel"><span>Modellanbieter</span></button>
           <button id="models-open" class="secondary settings-nav-button" type="button" data-settings-panel="models" aria-controls="models-panel"><span>Modelle im Chat</span></button>
+          <button id="local-open" class="secondary settings-nav-button" type="button" data-settings-panel="local" aria-controls="local-panel"><span>Lokale KI</span></button>
           <button id="favorites-open" class="secondary settings-nav-button" type="button" data-settings-panel="favorites" aria-controls="favorites-panel"><span>Favoriten</span></button>
           <button id="templates-open" class="secondary settings-nav-button" type="button" data-settings-panel="templates" aria-controls="templates-panel"><span>Agentenvorlagen</span></button>
           <button id="subagents-open" class="secondary settings-nav-button" type="button" data-settings-panel="subagents" aria-controls="subagents-panel"><span>Subagenten</span></button>
@@ -352,6 +354,15 @@
               <button id="models-cancel" class="secondary" type="button">Abbrechen</button>
               <button id="models-save" class="primary" type="button">Speichern</button>
             </div>
+          </section>
+          <section id="local-panel" class="settings-panel local-models-panel" data-settings-panel="local" aria-labelledby="local-title" tabindex="-1" hidden>
+            <h3 id="local-title" class="settings-panel-title">Lokale KI</h3>
+            <p class="usage-note">Ollama führt diese Chatmodelle auf diesem PC aus. Werkzeuge und separat freigegebene Subagenten können weiterhin externe Dienste nutzen.</p>
+            <button type="button" class="secondary" id="local-refresh">Aktualisieren</button>
+            <p id="local-models-version" class="usage-note" hidden></p>
+            <p id="local-models-status" role="status" aria-live="polite">Modelle werden geladen …</p>
+            <div id="local-models-list" class="local-models-list" role="list" aria-label="Installierte lokale Modelle"></div>
+            <p class="usage-note">Bei unbekanntem Kontext lädt die Auswahl das Modell zur Prüfung in den Arbeitsspeicher. Modelle installierst du in Ollama.</p>
           </section>
           <section id="favorites-panel" class="settings-panel" data-settings-panel="favorites" aria-labelledby="favorites-title" tabindex="-1" hidden>
             <h3 id="favorites-title" class="settings-panel-title">Favoriten</h3>

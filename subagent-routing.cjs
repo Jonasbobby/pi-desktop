@@ -37,9 +37,15 @@ function normalizePolicy(value) {
   if (!modes.includes(value?.mode) || !Array.isArray(value?.allowed)) return { mode: 'provider', allowed: [], uses: [] };
   return { mode: value.mode, allowed: [...new Set(value.allowed.filter(isModelKey))], uses: validModelUses(value.uses) ? value.uses : [] };
 }
+const isOllama = model => model.provider?.toLowerCase() === 'ollama';
+const isConcreteModel = model => !model.virtual && model.api !== 'pi-virtual';
+function legacyAllows(mode, model, provider) {
+  // Neither the new-profile default nor a legacy provider rule is an Ollama opt-in.
+  return !isOllama(model) && (mode === 'all' || (mode === 'provider' && model.provider === provider));
+}
 function fixedPolicy(policy, models, provider) {
   if (policy.mode === 'selected') return policy;
-  const allowed = models.filter(model => !model.virtual && (policy.mode === 'all' || model.provider === provider)).map(modelKey);
+  const allowed = models.filter(model => isConcreteModel(model) && legacyAllows(policy.mode, model, provider)).map(modelKey);
   return { mode: 'selected', allowed: [...new Set(allowed)], uses: policy.uses };
 }
 function parsePolicy(value) {
@@ -67,18 +73,20 @@ function estimatedPrice(model, work) {
   return Number.isFinite(price) ? price : undefined;
 }
 function fitsTask(model, { input, output }) {
-  return model.api !== 'pi-virtual' && (model.type === undefined || model.type === 'chat') &&
+  // Ollama needs verified tool metadata from Desktop; the Pi chat model schema has no such flag.
+  const toolCapable = isOllama(model) ? model.supportsTools === true : model.supportsTools !== false;
+  return isConcreteModel(model) && toolCapable && (model.type === undefined || model.type === 'chat') &&
     Array.isArray(model.input) && model.input.includes('text') &&
-    Number.isFinite(model.contextWindow) && model.contextWindow >= input + output &&
-    Number.isFinite(model.maxTokens) && model.maxTokens >= output;
+    Number.isSafeInteger(model.contextWindow) && model.contextWindow >= input + output &&
+    Number.isSafeInteger(model.maxTokens) && model.maxTokens >= output;
 }
 
 function routeSubagent(models, current, policy, task) {
   if (!current || !taskLevels.includes(task.complexity)) return undefined;
   const work = estimateWork(task);
   const allowed = new Set(policy.allowed), uses = groupModelUses(policy.uses || []);
-  const eligible = models.filter(model => (policy.mode === 'all' || (policy.mode === 'selected'
-    ? allowed.has(modelKey(model)) : model.provider === current.provider)) && fitsTask(model, work));
+  const eligible = models.filter(model => (policy.mode === 'selected'
+    ? allowed.has(modelKey(model)) : legacyAllows(policy.mode, model, current.provider)) && fitsTask(model, work));
   const matched = eligible.filter(model => uses.get(modelKey(model))?.has(task.complexity));
   const candidates = matched.length ? matched : eligible.filter(model => !uses.has(modelKey(model)));
   if (!candidates.length) return undefined;

@@ -56,7 +56,7 @@ const queueChoice = $('queue-choice'), sendButton = $('send'), stopChoice = $('s
 const footerPanels = [[activityPanel, activityToggle], [queueChoice, sendButton], [stopChoice, stopButton]];
 const settingsDialog = $('settings-dialog');
 const settingsPanels = {
-  appearance: $('appearance-panel'), providers: $('provider-panel'), models: $('models-panel'),
+  appearance: $('appearance-panel'), providers: $('provider-panel'), models: $('models-panel'), local: $('local-panel'),
   favorites: $('favorites-panel'), templates: $('templates-panel'), subagents: $('subagents-panel'), runtime: $('runtime-panel'),
 };
 let activeSettingsPanel = 'appearance', panelBeforeProvider = 'appearance', providerOpenedWithinSettings = false;
@@ -73,6 +73,12 @@ const mk = (tag, cls, text) => {
   if (text !== undefined) node.textContent = text;
   return node;
 };
+const localModels = createLocalModels({
+  api, current: () => currentModel?.provider === 'ollama' ? currentModel.id : null,
+  select: model => changeChatModel({ provider: 'ollama', id: model.id }, !model.enabled),
+  blocked: () => !ready || locked || Boolean(historyLoad) || busy || sending || stopping,
+  project: () => !general,
+});
 const modelPicker = createPicker($('model'), {
   label: 'KI-Modell', placeholder: 'Alle Modelle durchsuchen …',
   emptyBrowse: 'Keine Modelle eingeblendet. Über die Suche findest du alle verfügbaren Modelle.',
@@ -751,6 +757,7 @@ function sync() {
   $('model-connect').disabled = unavailable;
   $('thinking').hidden = ready && !currentModel;
   modelPicker.disable(!ready || unavailable || !models.length);
+  if (settingsPanelActive('local')) localModels.sync();
   thinkingPicker.disable(!ready || unavailable || !currentModel || (activeThinking?.levels.length ?? 0) <= 1);
   draft.readOnly = sending;
   $('attach').disabled = !canReadAttachments() || attachments.length >= 4;
@@ -2737,12 +2744,14 @@ function selectSettingsPanel(panel, { focus = false } = {}) {
   }
   if (panel === 'templates') templateView.open();
   if (panel === 'favorites') void refreshFavorites();
+  if (panel === 'local') void localModels.refresh();
   if (focus) settingsPanels[panel].focus({ preventScroll: true });
   return true;
 }
 function openSettings(panel = activeSettingsPanel) {
   if (!settingsDialog.open) settingsDialog.showModal();
   if (panel === 'templates' && panel === activeSettingsPanel) templateView.open();
+  if (panel === 'local' && panel === activeSettingsPanel) void localModels.refresh();
   selectSettingsPanel(panel, { focus: true });
 }
 let pendingVisibleModels;
@@ -2846,6 +2855,7 @@ function renderModelVisibility() {
   if (models.length && !list.childElementCount) list.append(mk('p', 'usage-note', 'Keine Treffer.'));
   updateModelVisibilityStatus();
 }
+$('local-open').onclick = () => openSettings('local');
 $('models-open').onclick = () => {
   if (settingsSwitchBlocked('models')) return;
   pendingVisibleModels = new Set(visibleModels);
@@ -3169,16 +3179,21 @@ async function chooseChatTemplate(choice) {
   }
 }
 async function switchModel(index) {
-  const model = models[index];
-  if (!model || locked || busy || sending || stopping || !ready) return;
+  try { await changeChatModel(models[index]); }
+  catch (error) { notice(error.message, true); }
+}
+async function changeChatModel(model, activate = false) {
+  if (!model || locked || historyLoad || busy || sending || stopping || !ready) return;
   locked = true;
   sync();
   try {
-    ({ model: currentModel, thinking: activeThinking } = await api['set-model'](model.provider, model.id));
+    const result = activate ? await api['ollama-activate'](model.id) : await api['set-model'](model.provider, model.id);
+    if (!result) return false;
+    if (result.models) models = result.models;
+    ({ model: currentModel, thinking: activeThinking } = result);
     activeTemplate = null;
-  }
-  catch (error) { notice(error.message, true); }
-  finally { locked = false; renderModels(); sync(); }
+    return true;
+  } finally { locked = false; renderModels(); sync(); }
 }
 async function switchThinking(level) {
   if (!ready || locked || busy || sending || stopping || !activeThinking?.levels.includes(level) || activeThinking.level === level) return;

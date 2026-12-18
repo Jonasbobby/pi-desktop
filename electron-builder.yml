@@ -13,6 +13,10 @@ extraResources:
     to: pi-extension/desktop-subagent.ts
   - from: desktop-template-session.ts
     to: pi-extension/desktop-template-session.ts
+  - from: main/ollama.cjs
+    to: pi-extension/main/ollama.cjs
+  - from: main/ollama-config.cjs
+    to: pi-extension/main/ollama-config.cjs
   - from: main/agent-templates.cjs
     to: pi-extension/main/agent-templates.cjs
   - from: subagent-routing.cjs
@@ -52,6 +56,7 @@ files:
   - preload.cjs
   - renderer.js
   - renderer/updates.js
+  - renderer/local-models.js
   - renderer/chat-reference.js
   - renderer/chat-media.js
   - renderer/agent-templates.js
