@@ -26,7 +26,7 @@ const { createPdfReader } = require('./main/pdf-text.cjs');
 const { readGitStatus, readGitDiff, readGitCommitPreview } = require('./main/git-changes.cjs');
 const { prepareGitCommit, commitGitSelection } = require('./main/git-project-commit.cjs');
 const projectPush = require('./main/git-project-push.cjs').createGitPush();
-const { providerRuntime, providerList, AuthFlow } = require('./provider-auth.cjs');
+const { providerRuntime, providerList, clearAntigravityProfileAuth, AuthFlow } = require('./provider-auth.cjs');
 const { chatManager, normalizedChatName } = require('./chat-sessions.cjs');
 const { createChatIndex } = require('./chat-index.cjs');
 const { createChatSearch } = require('./chat-search-worker.cjs');
@@ -185,10 +185,11 @@ function eventFrom(client, event) {
         client.reportedLimits ??= new Map();
         const timestamp = Date.now();
         const previous = client.reportedLimits.get(provider);
-        const windows = new Map((previous?.windows || []).map(window => [window.label, window]));
+        const windows = new Map(limits.replaceWindows ? [] : (previous?.windows || []).map(window => [window.label, window]));
         for (const window of limits.windows || []) windows.set(window.label, { ...window, observedAt: timestamp });
         const counters = limits.counters?.map(item => ({ ...item, observedAt: timestamp })) ?? previous?.counters ?? [];
-        const report = { ...previous, ...limits, timestamp, counters, windows: [...windows.values()].sort((a, b) => a.label.localeCompare(b.label)) };
+        const { replaceWindows: _replaceWindows, ...rest } = limits;
+        const report = { ...previous, ...rest, timestamp, counters, windows: [...windows.values()].sort((a, b) => a.label.localeCompare(b.label)) };
         client.reportedLimits.set(provider, report);
         send({ type: 'limits_updated', provider, report });
       }
@@ -1010,9 +1011,26 @@ async function doProviderAction(mode, providerId, method) {
       }
       if (flow.controller.signal.aborted) return { cancelled: true };
       const settings = SettingsManager.create(cwd || getAgentDir(), getAgentDir());
+      const hadNodeEnv = Object.prototype.hasOwnProperty.call(process.env, 'NODE');
+      const previousNodeEnv = process.env.NODE;
+      if (!process.env.NODE) {
+        const nodeBin = nodeExecutable();
+        if (nodeBin) process.env.NODE = nodeBin;
+      }
       try { await runtime.login(providerId, method, flow.interaction, { getDeviceId: () => settings.getOrCreateDeviceId() }); }
-      finally { await settings.flush(); }
-    } else await runtime.logout(providerId);
+      finally {
+        if (!hadNodeEnv) delete process.env.NODE;
+        else process.env.NODE = previousNodeEnv;
+        await settings.flush();
+      }
+    } else {
+      if (providerId === 'antigravity-acp' && backend && !backend.ended && backend.extensionCommands?.has('antigravity-acp')) {
+        await backend.request('prompt', { message: '/antigravity-acp logout' }, 30000).catch(() => undefined);
+      }
+      await runtime.logout(providerId);
+      if (providerId === 'antigravity-acp') clearAntigravityProfileAuth(getAgentDir());
+      backend?.reportedLimits?.delete(providerId);
+    }
     await runtime.settleCredentialWrites();
     completed = true;
   } catch (error) {
@@ -1239,6 +1257,13 @@ function handlers() {
     ]);
     if (client !== backend || generation !== client.chatGeneration || client.switchingTranscript) return null;
     const model = modelUsageInfo(state.model, thinking);
+    if (model?.provider === 'antigravity-acp' && !busy && !changing && !promptPending && client.extensionCommands?.has('desktop-internal-quota')) {
+      const cached = client.reportedLimits?.get('antigravity-acp');
+      if (!cached || Date.now() - cached.timestamp > 60000) {
+        await client.request('prompt', { message: '/desktop-internal-quota' }, 15000).catch(() => undefined);
+        if (client !== backend || generation !== client.chatGeneration || client.switchingTranscript) return null;
+      }
+    }
     return {
       model, statistics: stats && { context: stats.contextUsage, tokens: stats.tokens, cost: stats.cost?.total },
       limits: model && client.reportedLimits?.get(model.provider),

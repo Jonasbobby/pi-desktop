@@ -46,4 +46,68 @@ function codexUsageEvent(data) {
   });
   return windows.length ? { windows } : null;
 }
-module.exports = { usageHeaders, codexUsageEvent };
+function antigravityWindowMinutes(windowName) {
+  if (typeof windowName !== 'string') return undefined;
+  const normalized = windowName.trim().toLowerCase();
+  if (normalized === 'weekly') return 10080;
+  const match = /^(\d+)(m|h|d)$/.exec(normalized);
+  if (!match) return undefined;
+  const count = Number(match[1]);
+  if (!Number.isFinite(count) || count <= 0) return undefined;
+  const scale = { m: 1, h: 60, d: 1440 }[match[2]];
+  const minutes = count * scale;
+  return minutes <= 100000 ? minutes : undefined;
+}
+function antigravityTokens(value) {
+  const ignored = new Set(['antigravity', 'acp', 'preview', 'latest', 'model', 'models']);
+  return [...new Set(String(value || '').toLowerCase().split(/[^a-z0-9.]+/).filter(token => token.length >= 2 && !ignored.has(token)))];
+}
+function selectAntigravityGroups(groups, model) {
+  const valid = groups.filter(group => Array.isArray(group?.buckets) && group.buckets.length);
+  if (valid.length <= 1 || !model) return valid;
+  const normalize = value => String(value || '').toLowerCase().replace(/[^a-z0-9.]+/g, ' ').trim();
+  const modelNames = [normalize(model.name), normalize(model.id)].filter(Boolean);
+  const direct = valid.filter(group => {
+    const label = normalize(group.displayName);
+    return label && modelNames.some(name => label.includes(name) || name.includes(label));
+  });
+  if (direct.length) return direct;
+  const modelTokens = new Set([...antigravityTokens(model.name), ...antigravityTokens(model.id)]);
+  if (!modelTokens.size) return valid;
+  let bestScore = 0;
+  let matched = [];
+  for (const group of valid) {
+    const tokens = antigravityTokens(group.displayName);
+    const hits = tokens.filter(token => modelTokens.has(token)).length;
+    if (!hits) continue;
+    const score = hits * 100 - tokens.length;
+    if (score > bestScore) { bestScore = score; matched = [group]; }
+    else if (score === bestScore) matched.push(group);
+  }
+  return matched.length ? matched : valid;
+}
+function antigravityQuotaEvent(quota, model) {
+  if (!quota || !Array.isArray(quota.groups) || !quota.groups.length) return null;
+  const groups = selectAntigravityGroups(quota.groups, model);
+  const windows = [];
+  for (const group of groups) {
+    const groupName = typeof group.displayName === 'string' && group.displayName.trim() ? group.displayName.trim() : 'Antigravity';
+    const parsed = [];
+    for (const bucket of group.buckets) {
+      if (!bucket || typeof bucket.remainingFraction !== 'number' || !Number.isFinite(bucket.remainingFraction)) continue;
+      const clamped = Math.min(1, Math.max(0, bucket.remainingFraction));
+      const used = Math.round((1 - clamped) * 10000) / 100;
+      const minutes = antigravityWindowMinutes(bucket.window);
+      const parsedReset = typeof bucket.resetTime === 'string' ? Date.parse(bucket.resetTime) : NaN;
+      const resetsAt = Number.isFinite(parsedReset) && parsedReset > 0 ? Math.floor(parsedReset / 1000) : undefined;
+      parsed.push({ used, minutes, resetsAt });
+    }
+    parsed.sort((a, b) => (a.minutes ?? Infinity) - (b.minutes ?? Infinity));
+    for (const [index, entry] of parsed.entries()) {
+      const label = parsed.length === 1 ? groupName : `${groupName} · Kontingent ${index + 1}`;
+      windows.push({ label, used: entry.used, minutes: entry.minutes, resetsAt: entry.resetsAt });
+    }
+  }
+  return windows.length ? { windows, replaceWindows: true } : null;
+}
+module.exports = { usageHeaders, codexUsageEvent, antigravityQuotaEvent };

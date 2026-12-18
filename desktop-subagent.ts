@@ -79,7 +79,7 @@ export function registerDesktopSubagent(pi: ExtensionAPI) {
       // Parallel calls may have filled the remaining slots while probing Ollama.
       if (running >= maxAgents) return atCapacity();
       const decision = routeSubagent(models, ctx.model, policy, {
-        complexity: args.complexity, prompt, systemPrompt: ctx.getSystemPrompt(),
+        complexity: args.complexity, prompt, systemPrompt: ctx.getSystemPrompt(), readOnly: args.role !== 'worker',
       });
       if (!decision) return answer('Kein verfügbares, freigegebenes Subagent-Modell passt zu Einsatzstufe, Texteingabe und Kontextgröße. Prüfe Einstellungen → Subagenten. Es wurde keine Anfrage gestartet.', true);
       const cli = process.argv[1];

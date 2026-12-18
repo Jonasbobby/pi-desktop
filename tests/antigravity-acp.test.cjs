@@ -1,0 +1,156 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { providerRuntime, providerList, clearAntigravityProfileAuth } = require('../provider-auth.cjs');
+const { antigravityQuotaEvent } = require('../usage-headers.cjs');
+const { fixedPolicy, modelKey, routeSubagent } = require('../subagent-routing.cjs');
+const { managedPi } = require('../rpc.cjs');
+
+test('providerRuntime loads extension-registered native providers and clearAntigravityProfileAuth cleans profile tokens', async () => {
+  const previousAgentDir = process.env.PI_CODING_AGENT_DIR;
+  const previousOffline = process.env.PI_OFFLINE;
+  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pi-desktop-antigravity-auth-'));
+  try {
+    const extDir = path.join(tempDir, 'extensions');
+    fs.mkdirSync(extDir, { recursive: true });
+    fs.writeFileSync(path.join(extDir, 'mock-native-provider.js'), `
+export default function (pi) {
+  pi.registerProvider({
+    id: 'mock-antigravity-acp',
+    name: 'Mock Antigravity ACP',
+    auth: {
+      oauth: {
+        name: 'Google',
+        loginLabel: 'Sign in with Google',
+        login: async () => ({ type: 'oauth', access: 'mock', refresh: 'mock', expires: Date.now() + 60000 }),
+      },
+      apiKey: {
+        name: 'API-Schlüssel',
+        login: async () => ({ type: 'api_key', key: 'mock' }),
+      },
+    },
+    listModels: () => [],
+  });
+}
+`, 'utf8');
+
+    const tokenDir = path.join(tempDir, 'antigravity-acp-provider', 'gemini', 'antigravity-acp');
+    fs.mkdirSync(tokenDir, { recursive: true });
+    const tokenFile = path.join(tokenDir, 'acp_token.json');
+    const sessionsFile = path.join(tempDir, 'antigravity-acp-provider', 'sessions.json');
+    const keepFile = path.join(tempDir, 'antigravity-acp-provider', 'keep.txt');
+    fs.writeFileSync(tokenFile, '{"token":"test"}', 'utf8');
+    fs.writeFileSync(sessionsFile, '{}', 'utf8');
+    fs.writeFileSync(keepFile, 'keep', 'utf8');
+
+    process.env.PI_CODING_AGENT_DIR = tempDir;
+    process.env.PI_OFFLINE = '1';
+    const pi = managedPi(path.join(os.homedir(), '.pi', 'agent'));
+    const { runtime } = await providerRuntime(pi.packageDir);
+    const list = await providerList(runtime);
+    const mock = list.find(item => item.id === 'mock-antigravity-acp');
+    assert.ok(mock, 'extension-registered native provider should be listed');
+    assert.equal(mock.name, 'Mock Antigravity ACP');
+    assert.deepEqual(mock.methods, [
+      { id: 'oauth', label: 'Sign in with Google' },
+      { id: 'api_key', label: 'API-Schlüssel' },
+    ]);
+
+    clearAntigravityProfileAuth(tempDir);
+    assert.equal(fs.existsSync(tokenFile), false);
+    assert.equal(fs.existsSync(sessionsFile), false);
+    assert.equal(fs.existsSync(keepFile), true);
+  } finally {
+    if (previousAgentDir === undefined) delete process.env.PI_CODING_AGENT_DIR;
+    else process.env.PI_CODING_AGENT_DIR = previousAgentDir;
+    if (previousOffline === undefined) delete process.env.PI_OFFLINE;
+    else process.env.PI_OFFLINE = previousOffline;
+    fs.rmSync(tempDir, { recursive: true, force: true });
+  }
+});
+
+test('antigravityQuotaEvent selects matching model group and converts buckets to Pi Desktop windows', () => {
+  const snapshot = {
+    at: Date.now(),
+    groups: [
+      {
+        displayName: 'Claude Sonnet / Opus',
+        buckets: [
+          { window: 'weekly', remainingFraction: 0.9, resetTime: '2026-12-25T00:00:00Z' },
+          { window: '5h', remainingFraction: 0.75, resetTime: '2026-12-18T17:00:00Z' },
+        ],
+      },
+      {
+        displayName: 'Gemini 4 Neon',
+        buckets: [
+          { window: 'weekly', remainingFraction: 0.8, resetTime: '2026-12-25T00:00:00Z' },
+          { window: '5h', remainingFraction: 0.625, resetTime: '2026-12-18T16:30:00Z' },
+        ],
+      },
+    ],
+  };
+
+  const result = antigravityQuotaEvent(snapshot, { provider: 'antigravity-acp', id: 'gemini-4-neon', name: 'Gemini 4 Neon' });
+  assert.ok(result);
+  assert.equal(result.replaceWindows, true);
+  assert.deepEqual(result.windows, [
+    {
+      label: 'Gemini 4 Neon · Kontingent 1',
+      used: 37.5,
+      minutes: 300,
+      resetsAt: Math.floor(Date.parse('2026-12-18T16:30:00Z') / 1000),
+    },
+    {
+      label: 'Gemini 4 Neon · Kontingent 2',
+      used: 20,
+      minutes: 10080,
+      resetsAt: Math.floor(Date.parse('2026-12-25T00:00:00Z') / 1000),
+    },
+  ]);
+
+  const fallback = antigravityQuotaEvent(snapshot, { provider: 'antigravity-acp', id: 'unknown-model', name: 'Unknown' });
+  assert.equal(fallback.windows.length, 4);
+  assert.equal(antigravityQuotaEvent({ at: Date.now(), groups: [] }, null), null);
+});
+
+test('subagent routing excludes Antigravity ACP from implicit allowlists and blocks read-only roles', () => {
+  const antigravity = {
+    provider: 'antigravity-acp',
+    id: 'gemini-4-neon',
+    name: 'Gemini 4 Neon',
+    type: 'chat',
+    input: ['text'],
+    contextWindow: 1000000,
+    maxTokens: 65536,
+    reasoning: true,
+  };
+  const antigravityCli = { ...antigravity, provider: 'antigravity-acp-cli', id: 'gemini-3-flash' };
+  const codex = {
+    provider: 'openai-codex',
+    id: 'gpt-5.4-mini',
+    name: 'GPT-5.4 Mini',
+    type: 'chat',
+    input: ['text'],
+    contextWindow: 400000,
+    maxTokens: 32000,
+    reasoning: true,
+  };
+  const models = [antigravity, antigravityCli, codex];
+
+  assert.deepEqual(fixedPolicy({ mode: 'provider', allowed: [], uses: [] }, models, 'antigravity-acp').allowed, []);
+  assert.deepEqual(fixedPolicy({ mode: 'all', allowed: [], uses: [] }, models, 'antigravity-acp').allowed, [modelKey(codex)]);
+
+  const onlyAntigravityPolicy = { mode: 'selected', allowed: [modelKey(antigravity)], uses: [] };
+  assert.equal(
+    routeSubagent(models, antigravity, onlyAntigravityPolicy, { complexity: 'simple', prompt: 'Inspect files', readOnly: true }),
+    undefined,
+  );
+  const workerPick = routeSubagent(models, antigravity, onlyAntigravityPolicy, { complexity: 'simple', prompt: 'Edit file', readOnly: false });
+  assert.equal(workerPick?.model.id, 'gemini-4-neon');
+
+  const bothAllowedPolicy = { mode: 'selected', allowed: [modelKey(antigravity), modelKey(codex)], uses: [] };
+  const readOnlyPick = routeSubagent(models, antigravity, bothAllowedPolicy, { complexity: 'complex', prompt: 'Review code', readOnly: true });
+  assert.equal(readOnlyPick?.model.provider, 'openai-codex');
+});

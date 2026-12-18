@@ -38,10 +38,11 @@ function normalizePolicy(value) {
   return { mode: value.mode, allowed: [...new Set(value.allowed.filter(isModelKey))], uses: validModelUses(value.uses) ? value.uses : [] };
 }
 const isOllama = model => model.provider?.toLowerCase() === 'ollama';
+const isAntigravityAcp = model => ['antigravity-acp', 'antigravity-acp-cli'].includes(model.provider?.toLowerCase());
 const isConcreteModel = model => !model.virtual && model.api !== 'pi-virtual';
 function legacyAllows(mode, model, provider) {
-  // Neither the new-profile default nor a legacy provider rule is an Ollama opt-in.
-  return !isOllama(model) && (mode === 'all' || (mode === 'provider' && model.provider === provider));
+  // Neither the new-profile default nor a legacy provider rule is an Ollama or Antigravity ACP opt-in.
+  return !isOllama(model) && !isAntigravityAcp(model) && (mode === 'all' || (mode === 'provider' && model.provider === provider));
 }
 function fixedPolicy(policy, models, provider) {
   if (policy.mode === 'selected') return policy;
@@ -72,7 +73,10 @@ function estimatedPrice(model, work) {
   const price = (input * work.input + output * work.output) / 1_000_000;
   return Number.isFinite(price) ? price : undefined;
 }
-function fitsTask(model, { input, output }) {
+function fitsTask(model, { input, output }, task) {
+  // Antigravity ACP exposes its own workspace/shell tools inside the ACP server,
+  // so Pi's --tools read,grep,find,ls flag cannot enforce read-only isolation.
+  if (task?.readOnly && isAntigravityAcp(model)) return false;
   // Ollama needs verified tool metadata from Desktop; the Pi chat model schema has no such flag.
   const toolCapable = isOllama(model) ? model.supportsTools === true : model.supportsTools !== false;
   return isConcreteModel(model) && toolCapable && (model.type === undefined || model.type === 'chat') &&
@@ -86,7 +90,7 @@ function routeSubagent(models, current, policy, task) {
   const work = estimateWork(task);
   const allowed = new Set(policy.allowed), uses = groupModelUses(policy.uses || []);
   const eligible = models.filter(model => (policy.mode === 'selected'
-    ? allowed.has(modelKey(model)) : legacyAllows(policy.mode, model, current.provider)) && fitsTask(model, work));
+    ? allowed.has(modelKey(model)) : legacyAllows(policy.mode, model, current.provider)) && fitsTask(model, work, task));
   const matched = eligible.filter(model => uses.get(modelKey(model))?.has(task.complexity));
   const candidates = matched.length ? matched : eligible.filter(model => !uses.has(modelKey(model)));
   if (!candidates.length) return undefined;

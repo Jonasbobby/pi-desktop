@@ -1,10 +1,49 @@
+const fs = require('node:fs');
 const path = require('node:path');
 const { randomUUID } = require('node:crypto');
 const { pathToFileURL } = require('node:url');
 
+async function loadExtensionProviders(sdk, runtime, agentDir) {
+  if (!sdk.DefaultResourceLoader || !sdk.SettingsManager) return;
+  try {
+    const settingsManager = sdk.SettingsManager.create(agentDir, agentDir);
+    const loader = new sdk.DefaultResourceLoader({
+      cwd: agentDir,
+      agentDir,
+      settingsManager,
+      noSkills: true,
+      noPromptTemplates: true,
+      noThemes: true,
+      noContextFiles: true,
+    });
+    await loader.reload();
+    const extRuntime = loader.getExtensions?.()?.runtime;
+    for (const { name, config } of extRuntime?.pendingProviderRegistrations || []) {
+      try { runtime.registerProvider(name, config); } catch { /* Ignore incompatible extension provider. */ }
+    }
+    for (const { provider } of extRuntime?.pendingNativeProviderRegistrations || []) {
+      try { runtime.registerNativeProvider(provider); } catch { /* Ignore incompatible native provider. */ }
+    }
+  } catch { /* Extension loading must not break built-in provider management. */ }
+}
+
 async function providerRuntime(packageDir) {
-  const { ModelRuntime, SettingsManager, getAgentDir } = await import(pathToFileURL(path.join(packageDir, 'dist', 'index.js')).href);
-  return { runtime: await ModelRuntime.create({ refreshOnCreate: false }), SettingsManager, getAgentDir };
+  const sdk = await import(pathToFileURL(path.join(packageDir, 'dist', 'index.js')).href);
+  const { ModelRuntime, SettingsManager, getAgentDir } = sdk;
+  const runtime = await ModelRuntime.create({ refreshOnCreate: false });
+  await loadExtensionProviders(sdk, runtime, getAgentDir());
+  return { runtime, SettingsManager, getAgentDir };
+}
+
+function clearAntigravityProfileAuth(agentDir) {
+  if (typeof agentDir !== 'string' || !agentDir) return;
+  const base = path.join(agentDir, 'antigravity-acp-provider');
+  for (const target of [
+    path.join(base, 'gemini', 'antigravity-acp', 'acp_token.json'),
+    path.join(base, 'sessions.json'),
+  ]) {
+    try { fs.rmSync(target, { force: true }); } catch { /* Ignore missing or locked files. */ }
+  }
 }
 async function providerList(runtime) {
   const ids = new Set((await runtime.listCredentials({ signal: AbortSignal.timeout(15000) })).map(item => item.providerId));
@@ -80,4 +119,4 @@ class AuthFlow {
   cancel() { this.controller.abort(new Error('Anmeldung abgebrochen')); }
   close() { clearTimeout(this.timeout); this.links.clear(); this.cancel(); }
 }
-module.exports = { providerRuntime, providerList, AuthFlow };
+module.exports = { providerRuntime, providerList, clearAntigravityProfileAuth, AuthFlow };

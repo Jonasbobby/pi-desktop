@@ -2,7 +2,7 @@ import { join } from 'node:path';
 import { Type, getSupportedThinkingLevels } from '@earendil-works/pi-ai';
 import { getAgentDir, type ExtensionAPI } from '@earendil-works/pi-coding-agent';
 import { readContextPath } from './context-files.cjs';
-import { usageHeaders, codexUsageEvent } from './usage-headers.cjs';
+import { usageHeaders, codexUsageEvent, antigravityQuotaEvent } from './usage-headers.cjs';
 import { registerDesktopSubagent } from './desktop-subagent.ts';
 import { registerDesktopTemplates } from './desktop-template-session.ts';
 
@@ -18,6 +18,51 @@ const artifactInstructions = [
 export default function (pi: ExtensionAPI) {
   registerDesktopSubagent(pi);
   registerDesktopTemplates(pi);
+  let pendingAntigravityQuota: Promise<void> | undefined;
+  let lastAntigravityQuotaAt = 0;
+  let lastAntigravityModelKey = '';
+  async function requestAntigravityQuota(ctx: { mode?: string; model?: { provider: string; id: string; name?: string }; ui: { notify: (message: string) => void } }, force = false) {
+    if (ctx.mode !== 'rpc' || ctx.model?.provider !== 'antigravity-acp') return;
+    const model = { provider: ctx.model.provider, id: ctx.model.id, name: ctx.model.name };
+    const modelKey = `${model.provider}/${model.id}`;
+    const now = Date.now();
+    if (!force && modelKey === lastAntigravityModelKey && now - lastAntigravityQuotaAt < 55000) return;
+    if (pendingAntigravityQuota) {
+      await pendingAntigravityQuota;
+      return;
+    }
+    lastAntigravityQuotaAt = now;
+    lastAntigravityModelKey = modelKey;
+    pendingAntigravityQuota = new Promise<void>(resolve => {
+      let settled = false;
+      const done = () => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        resolve();
+      };
+      const timer = setTimeout(done, 15000);
+      timer.unref?.();
+      try {
+        pi.events.emit('antigravity-acp:quota:request', {
+          reply(result: { ok?: boolean; quota?: unknown }) {
+            if (result?.ok && result.quota && ctx.model?.provider === 'antigravity-acp') {
+              const limits = antigravityQuotaEvent(result.quota, ctx.model);
+              if (limits) ctx.ui.notify(`pi-desktop:usage:${JSON.stringify({ provider: 'antigravity-acp', limits })}`);
+            }
+            done();
+          },
+        });
+      } catch { done(); }
+    }).finally(() => { pendingAntigravityQuota = undefined; });
+    await pendingAntigravityQuota;
+  }
+  pi.on('session_start', (_event, ctx) => {
+    const timer = setTimeout(() => { void requestAntigravityQuota(ctx); }, 0);
+    timer.unref?.();
+  });
+  pi.on('model_select', (_event, ctx) => { void requestAntigravityQuota(ctx); });
+  pi.on('agent_end', (_event, ctx) => { void requestAntigravityQuota(ctx, true); });
   pi.on('before_agent_start', (event, ctx) => {
     if (ctx.mode !== 'rpc') return;
     event.systemPromptOptions.sections.desktop_artifacts = artifactInstructions;
@@ -70,6 +115,12 @@ export default function (pi: ExtensionAPI) {
       if (ctx.mode !== 'rpc') return;
       await ctx.modelRegistry.refresh({ allowNetwork: false });
       await ctx.reload();
+    },
+  });
+  pi.registerCommand('desktop-internal-quota', {
+    handler: async (_args, ctx) => {
+      if (ctx.mode !== 'rpc') return;
+      await requestAntigravityQuota(ctx, true);
     },
   });
   pi.registerCommand('desktop-internal-reload', {
