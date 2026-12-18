@@ -240,9 +240,9 @@
   #status[title="Bereit"]::before { background: var(--detail); }
   .footer-tools { gap: 5px; }
   .quota-used { display: flex; flex: 0 1 auto; justify-content: flex-end; color: var(--muted); column-gap: 12px; }
-  .quota-used span:not([data-unavailable])::before {
+  .quota-used span:not([data-unavailable])::after {
     content: ''; display: inline-block; width: 44px; height: 5px; vertical-align: middle;
-    margin: 0 8px 2px 0; border-radius: 5px;
+    margin: 0 0 2px 8px; border-radius: 5px;
     background: linear-gradient(to right, var(--detail) var(--quota-used), var(--line) var(--quota-used));
   }
   #usage-open { background: transparent; border-color: transparent; padding: 3px; }
@@ -256,7 +256,7 @@
     .compose-bottom { gap: 7px; }
     #thinking { padding-left: 7px; }
     .quota-used { column-gap: 7px; }
-    .quota-used span:not([data-unavailable])::before { width: 26px; margin-right: 5px; }
+    .quota-used span:not([data-unavailable])::after { width: 26px; margin-left: 5px; }
   }
   @container conversation (width < 570px) {
     .compose { padding-inline: 10px; }
@@ -264,7 +264,7 @@
     #thinking .thinking-icon, #thinking[data-level] .picker-value::before { display: none; }
     #thinking .picker-trigger { min-width: 0; }
     #stop { padding-inline: 5px; }
-    .quota-used span:not([data-unavailable])::before { display: none; }
+    .quota-used span:not([data-unavailable])::after { display: none; }
   }
   @container conversation (width < 440px) {
     .compose-bottom { flex-wrap: wrap; }
@@ -318,7 +318,7 @@
   @media (forced-colors: active) {
     .logo { font: bold 26px Georgia, serif; background: none; }
     .compose, .chat article.own-message { border: 1px solid CanvasText; }
-    .quota-used span:not([data-unavailable])::before, #status::before { display: none; }
+    .quota-used span:not([data-unavailable])::after, #status::before { display: none; }
     .chat-row:has([aria-current]) { border-color: Highlight; }
     .sidebar::before { display: none; }
   }

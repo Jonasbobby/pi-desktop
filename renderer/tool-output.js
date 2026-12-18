@@ -17,6 +17,8 @@ function toolCaption(name, args) {
       return pattern ? `Sucht nach „${pattern}“` : 'Durchsucht Dateien';
     }
     case 'bash': return terminalCaption(args?.command);
+    case 'antigravity_acp_permission': return 'Wartet auf Freigabe';
+    case 'antigravity_acp_question': return 'Fragt nach';
     default: return name ? `Verwendet ${shorten(name)}` : 'Führt ein Werkzeug aus';
   }
 }

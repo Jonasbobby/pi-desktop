@@ -97,9 +97,10 @@ app.whenReady().then(async () => {
     ] } });
     const [current, stale] = $('quota-used').children;
     return [current.textContent, current.style.getPropertyValue('--quota-used'),
-      getComputedStyle(current, '::before').backgroundImage.includes('linear-gradient'),
-      stale.textContent, getComputedStyle(stale, '::before').content];
-  `), ['5 h: 28 %', '28%', true, '7 T: – %', 'none']);
+      getComputedStyle(current, '::before').content,
+      getComputedStyle(current, '::after').backgroundImage.includes('linear-gradient'),
+      stale.textContent, getComputedStyle(stale, '::after').content];
+  `), ['5 h: 28 %', '28%', 'none', true, '7 T: – %', 'none']);
   assert.deepEqual(await run(`
     $('git-branch').click();
     const result = [visible($('workspace')), $('workspace-title').textContent];

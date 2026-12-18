@@ -4,7 +4,7 @@ import type { AssistantMessage } from '@earendil-works/pi-ai';
 import { StringEnum, Type } from '@earendil-works/pi-ai';
 import { subagentModels, verifyModel } from './main/ollama.cjs';
 import { Rpc } from './rpc.cjs';
-import { parsePolicy, routeSubagent, subagentThinkingLevel, taskLevels } from './subagent-routing.cjs';
+import { modelKey, parsePolicy, routeSubagentCandidates, subagentThinkingLevel, taskLevels } from './subagent-routing.cjs';
 
 const roles = {
   scout: 'Explore the project. Return relevant paths and facts. Do not edit files.',
@@ -14,8 +14,38 @@ const roles = {
 } as const;
 const maxAgents = 4;
 const readOnlyTools = 'read,grep,find,ls';
+const readOnlyToolNames = new Set(readOnlyTools.split(','));
 const writeTools = `${readOnlyTools},edit,write`;
 const maxAnswer = 12000;
+const subagentTimeoutMs = 180000;
+const unavailableCooldownMs = 5 * 60_000;
+const maxFallbackAttempts = 5;
+
+type CandidateModel = { provider: string; id: string; name?: string };
+type AttemptState = {
+  settled: Promise<string | undefined>;
+  complete: (error?: string) => void;
+  mutatedWorkspace: boolean;
+  usageMessages: AssistantMessage[];
+  taskTitle: string;
+};
+
+const modelLabel = (model: CandidateModel) => model.name || `${model.provider}/${model.id}`;
+const unavailableUntil = new Map<string, number>();
+const activeUnavailableKeys = (now = Date.now()) => {
+  const keys = new Set<string>();
+  for (const [key, expiresAt] of unavailableUntil) {
+    if (expiresAt > now) keys.add(key);
+    else unavailableUntil.delete(key);
+  }
+  return keys;
+};
+const markUnavailable = (model: CandidateModel) => {
+  unavailableUntil.set(modelKey(model), Date.now() + unavailableCooldownMs);
+};
+const clearUnavailable = (model: CandidateModel) => {
+  unavailableUntil.delete(modelKey(model));
+};
 
 export function registerDesktopSubagent(pi: ExtensionAPI) {
   const policyFile = process.env.PI_DESKTOP_SUBAGENT_POLICY_FILE;
@@ -47,21 +77,30 @@ export function registerDesktopSubagent(pi: ExtensionAPI) {
       complexity: StringEnum(taskLevels, { description: 'Task difficulty: trivial, simple, medium, complex, or advanced.' }),
     }),
     async execute(_id, args, signal, onUpdate, ctx) {
-      let selectedModel: { provider: string; id: string; name?: string } | undefined;
+      let selectedModel: CandidateModel | undefined;
       let selectionReason: string | undefined, tierMatch: string | undefined;
-      const usageMessages: AssistantMessage[] = [];
+      let attempts = 0;
+      const skippedLabels: string[] = [];
+      const failedLabels: string[] = [];
+      const allUsageMessages: AssistantMessage[] = [];
       const startedAt = Date.now();
       const reportedTokens = (messages: AssistantMessage[]) => messages.reduce((total, message) => {
         const usage = message.usage;
         return total + [usage?.input, usage?.output, usage?.cacheRead, usage?.cacheWrite]
           .reduce((sum, value) => sum + (Number.isFinite(value) ? value! : 0), 0);
       }, 0);
-      const answer = (text: string, failed = false, phase = signal?.aborted ? 'aborted' : failed ? 'failed' : 'done', tool?: string) => ({
-        content: [{ type: 'text' as const, text }],
-        details: { role: args.role, provider: selectedModel?.provider, model: selectedModel?.id, modelName: selectedModel?.name,
-          selectionReason, taskComplexity: args.complexity, tierMatch,
-          durationMs: Date.now() - startedAt, tokens: reportedTokens(usageMessages), phase, tool, failed },
-      });
+      const fallbackFrom = () => [...new Set([...skippedLabels, ...failedLabels])];
+      const answer = (text: string, failed = false, phase = signal?.aborted ? 'aborted' : failed ? 'failed' : 'done', tool?: string) => {
+        const fallbacks = fallbackFrom();
+        return {
+          content: [{ type: 'text' as const, text }],
+          details: { role: args.role, provider: selectedModel?.provider, model: selectedModel?.id, modelName: selectedModel?.name,
+            selectionReason, taskComplexity: args.complexity, tierMatch,
+            ...(fallbacks.length ? { fallbackFrom: fallbacks } : {}),
+            ...(attempts ? { attempts } : {}),
+            durationMs: Date.now() - startedAt, tokens: reportedTokens(allUsageMessages), phase, tool, failed },
+        };
+      };
       if (ctx.mode !== 'rpc') return answer('Subagent-Routing ist nur in Pi Desktop verfügbar.', true);
       if (signal?.aborted) return answer('Subagent abgebrochen.', true);
       const atCapacity = () => answer('Vier Subagenten laufen bereits. Führe diese Aufgabe nach den laufenden Aufträgen aus.', true);
@@ -78,66 +117,202 @@ export function registerDesktopSubagent(pi: ExtensionAPI) {
       if (signal?.aborted) return answer('Subagent abgebrochen.', true);
       // Parallel calls may have filled the remaining slots while probing Ollama.
       if (running >= maxAgents) return atCapacity();
-      const decision = routeSubagent(models, ctx.model, policy, {
-        complexity: args.complexity, prompt, systemPrompt: ctx.getSystemPrompt(), readOnly: args.role !== 'worker',
-      });
-      if (!decision) return answer('Kein verfügbares, freigegebenes Subagent-Modell passt zu Einsatzstufe, Texteingabe und Kontextgröße. Prüfe Einstellungen → Subagenten. Es wurde keine Anfrage gestartet.', true);
+      const task = { complexity: args.complexity, prompt, systemPrompt: ctx.getSystemPrompt(), readOnly: args.role !== 'worker' };
+      const cooldownKeys = activeUnavailableKeys();
+      const allCandidates = routeSubagentCandidates(models, ctx.model, policy, task, { unavailableKeys: cooldownKeys });
+      if (!allCandidates.length) return answer('Kein verfügbares, freigegebenes Subagent-Modell passt zu Einsatzstufe, Texteingabe und Kontextgröße. Prüfe Einstellungen → Subagenten. Es wurde keine Anfrage gestartet.', true);
+      if (cooldownKeys.size) {
+        const preferred = routeSubagentCandidates(models, ctx.model, policy, task);
+        const firstKey = modelKey(allCandidates[0].model);
+        const skippedIndex = preferred.findIndex((item: { model: CandidateModel }) => modelKey(item.model) === firstKey);
+        if (skippedIndex > 0) {
+          for (const item of preferred.slice(0, skippedIndex)) {
+            if (cooldownKeys.has(modelKey(item.model))) skippedLabels.push(modelLabel(item.model));
+          }
+        }
+      }
+      const candidates = allCandidates.slice(0, maxFallbackAttempts);
       const cli = process.argv[1];
       if (!cli) return answer('Pi konnte den Subagent-Prozess nicht starten.', true);
-      const { model, reason } = decision;
-      selectedModel = model;
-      selectionReason = reason;
-      tierMatch = decision.tierMatch;
-      const chosen = `${model.provider}/${model.id}`;
-      const taskTitle = `${args.role} → ${chosen}`;
-      let complete!: (error?: string) => void;
-      const settled = new Promise<string | undefined>(resolve => { complete = resolve; });
-      const child = new Rpc(process.execPath, [cli, '--mode', 'rpc', '--no-session', '--no-approve', '--no-mcp', '--tools', args.role === 'worker' ? writeTools : readOnlyTools], {
-        cwd: ctx.cwd, env: { ...process.env, PI_DESKTOP_SUBAGENT_POLICY_FILE: '', PI_DESKTOP_AGENT_TEMPLATES_FILE: '' },
-      }, event => {
-        if (event.type === 'message_end' && event.message?.role === 'assistant') usageMessages.push(event.message);
-        if (event.type === 'tool_execution_start') onUpdate?.(answer(`${taskTitle}\nTool: ${event.toolName}`, false, 'running', event.toolName));
-        if (event.type === 'agent_settled') complete();
-      }, () => complete('Subagent-Prozess wurde beendet.'));
-      running++;
-      const abort = () => { complete('Subagent abgebrochen.'); void child.stop(); };
-      const timeout = setTimeout(() => { complete('Subagent hat das Zeitlimit erreicht.'); void child.stop(); }, 180000);
-      signal?.addEventListener('abort', abort, { once: true });
-      try {
-        if (signal?.aborted) { abort(); return answer('Subagent abgebrochen.', true); }
-        onUpdate?.(answer(`${taskTitle}\nStartet …`, false, 'starting'));
-        // Use the exact provider + id and fail rather than let the child pick a fallback.
-        const selected = await child.request('set_model', { provider: model.provider, modelId: model.id });
-        if (signal?.aborted) return answer('Subagent abgebrochen.', true);
-        if (selected?.provider !== model.provider || selected?.id !== model.id || selected?.api === 'pi-virtual') {
-          return answer(`${taskTitle}\nDas freigegebene Modell wurde nicht bestätigt. Es wurde keine Anfrage gestartet.`, true);
+
+      let child: Rpc | undefined;
+      let childAlive = false;
+      let needsReset = false;
+      let timedOut = false;
+      let currentAttempt: AttemptState | undefined;
+      const childArgs = [cli, '--mode', 'rpc', '--no-session', '--no-approve', '--no-mcp', '--tools', args.role === 'worker' ? writeTools : readOnlyTools];
+      const childOptions = {
+        cwd: ctx.cwd,
+        env: { ...process.env, PI_DESKTOP_SUBAGENT_POLICY_FILE: '', PI_DESKTOP_AGENT_TEMPLATES_FILE: '' },
+      };
+      const spawnChild = () => {
+        const spawned = new Rpc(process.execPath, childArgs, childOptions, event => {
+          if (child !== spawned) return;
+          if (event.type === 'message_end' && event.message?.role === 'assistant') {
+            allUsageMessages.push(event.message);
+            currentAttempt?.usageMessages.push(event.message);
+          }
+          if (event.type === 'tool_execution_start') {
+            if (args.role === 'worker' && !readOnlyToolNames.has(event.toolName) && currentAttempt) currentAttempt.mutatedWorkspace = true;
+            if (currentAttempt) onUpdate?.(answer(`${currentAttempt.taskTitle}\nTool: ${event.toolName}`, false, 'running', event.toolName));
+          }
+          if (event.type === 'agent_settled') currentAttempt?.complete();
+        }, () => {
+          if (child !== spawned) return;
+          childAlive = false;
+          currentAttempt?.complete('Subagent-Prozess wurde beendet.');
+        });
+        child = spawned;
+        childAlive = true;
+        needsReset = false;
+        return spawned;
+      };
+      const ensureChild = async () => {
+        if (child && childAlive && !child.ended) {
+          if (!needsReset) return child;
+          try {
+            await child.request('new_session', {}, 10000);
+            needsReset = false;
+            return child;
+          } catch {
+            // Fall through to respawn a clean child process.
+          }
         }
-        const verificationFailure = await Promise.race([verifyModel(selected, { project: true }).then(() => undefined), settled]);
-        if (signal?.aborted) return answer('Subagent abgebrochen.', true);
-        if (verificationFailure) return answer(`${taskTitle}\n${verificationFailure}`, true);
-        const { levels } = await child.request('get_available_thinking_levels');
-        const level = subagentThinkingLevel(levels, ctx.thinkingLevel, args.complexity);
-        if (level) await child.request('set_thinking_level', { level });
-        onUpdate?.(answer(`${taskTitle}\nLäuft …`, false, 'running'));
-        if (signal?.aborted) return answer('Subagent abgebrochen.', true);
-        const response = await child.request('prompt', { message: prompt });
-        if (response?.disposition === 'handled') return answer(`${taskTitle}\nDie Eingabe wurde vom Subagenten nicht ausgeführt.`, true);
-        const failure = await settled;
-        if (failure) return answer(`${taskTitle}\n${failure}`, true);
-        const last = usageMessages.at(-1);
-        if (last?.stopReason === 'error' || last?.stopReason === 'aborted') return answer(`${taskTitle}\nDie Modellanfrage ist fehlgeschlagen oder wurde abgebrochen.`, true);
-        const { text } = await child.request('get_last_assistant_text');
-        const summary = typeof text === 'string' ? text.trim().slice(0, maxAnswer) : '';
-        return answer(`${taskTitle}\n\n${summary || 'Keine Textantwort erhalten.'}`, !summary);
-      } catch {
-        if (signal?.aborted) return answer('Subagent abgebrochen.', true);
-        return answer(`${taskTitle}\nSubagent konnte nicht ausgeführt werden. Es wurde kein Ersatzmodell verwendet.`, true);
+        const stale = child;
+        child = undefined;
+        childAlive = false;
+        needsReset = false;
+        if (stale) await stale.stop().catch(() => {});
+        return spawnChild();
+      };
+
+      running++;
+      const abort = () => { currentAttempt?.complete('Subagent abgebrochen.'); void child?.stop(); };
+      const timeout = setTimeout(() => { timedOut = true; currentAttempt?.complete('Subagent hat das Zeitlimit erreicht.'); void child?.stop(); }, subagentTimeoutMs);
+      signal?.addEventListener('abort', abort, { once: true });
+      const triedModels: string[] = [];
+      let lastFailure = 'Subagent konnte nicht ausgeführt werden.';
+      let lastTaskTitle = '';
+
+      try {
+        for (let index = 0; index < candidates.length; index++) {
+          const decision = candidates[index];
+          if (signal?.aborted) return answer('Subagent abgebrochen.', true);
+          if (timedOut) return answer(`${lastTaskTitle || args.role}\nSubagent hat das Zeitlimit erreicht.`, true);
+          const { model, reason } = decision;
+          selectedModel = model;
+          selectionReason = reason;
+          tierMatch = decision.tierMatch;
+          attempts++;
+          const chosen = `${model.provider}/${model.id}`;
+          const taskTitle = `${args.role} → ${chosen}`;
+          lastTaskTitle = taskTitle;
+          triedModels.push(chosen);
+
+          let complete!: (error?: string) => void;
+          const settled = new Promise<string | undefined>(resolve => { complete = resolve; });
+          const attempt: AttemptState = { settled, complete, mutatedWorkspace: false, usageMessages: [], taskTitle };
+
+          const failCandidate = async (message: string) => {
+            lastFailure = message;
+            markUnavailable(model);
+            if (index < candidates.length - 1) failedLabels.push(modelLabel(model));
+            currentAttempt = undefined;
+            if (!childAlive || child?.ended) {
+              const dead = child;
+              child = undefined;
+              childAlive = false;
+              needsReset = false;
+              if (dead) await dead.stop().catch(() => {});
+            }
+          };
+
+          try {
+            onUpdate?.(answer(
+              failedLabels.length ? `${taskTitle}\nWechselt auf Ersatzmodell …` : `${taskTitle}\nStartet …`,
+              false, 'starting',
+            ));
+            const activeChild = await ensureChild();
+            if (signal?.aborted) return answer('Subagent abgebrochen.', true);
+            currentAttempt = attempt;
+            // Use the exact provider + id and fail rather than let the child pick a fallback silently.
+            const selected = await activeChild.request('set_model', { provider: model.provider, modelId: model.id });
+            if (signal?.aborted) return answer('Subagent abgebrochen.', true);
+            if (selected?.provider !== model.provider || selected?.id !== model.id || selected?.api === 'pi-virtual') {
+              await failCandidate('Das freigegebene Modell wurde nicht bestätigt.');
+              continue;
+            }
+            const verificationFailure = await Promise.race([
+              verifyModel(selected, { project: true }).then(() => undefined, error => error instanceof Error ? error.message : 'Modellprüfung fehlgeschlagen.'),
+              attempt.settled,
+            ]);
+            if (signal?.aborted) return answer('Subagent abgebrochen.', true);
+            if (timedOut) return answer(`${taskTitle}\nSubagent hat das Zeitlimit erreicht.`, true);
+            if (verificationFailure) {
+              await failCandidate(verificationFailure);
+              continue;
+            }
+            const { levels } = await activeChild.request('get_available_thinking_levels');
+            const level = subagentThinkingLevel(levels, ctx.thinkingLevel, args.complexity);
+            if (level) await activeChild.request('set_thinking_level', { level });
+            onUpdate?.(answer(`${taskTitle}\nLäuft …`, false, 'running'));
+            if (signal?.aborted) return answer('Subagent abgebrochen.', true);
+            needsReset = true;
+            const response = await activeChild.request('prompt', { message: prompt });
+            if (response?.disposition === 'handled') {
+              await failCandidate('Die Eingabe wurde vom Subagenten nicht ausgeführt.');
+              continue;
+            }
+            const failure = await attempt.settled;
+            if (signal?.aborted) return answer('Subagent abgebrochen.', true);
+            if (timedOut) return answer(`${taskTitle}\nSubagent hat das Zeitlimit erreicht.`, true);
+            if (failure) {
+              if (attempt.mutatedWorkspace) {
+                return answer(`${taskTitle}\n${failure} Kein automatischer Modellwechsel nach bereits ausgeführten Dateiänderungen.`, true);
+              }
+              await failCandidate(failure);
+              continue;
+            }
+            const last = attempt.usageMessages.at(-1);
+            if (last?.stopReason === 'error' || last?.stopReason === 'aborted') {
+              if (signal?.aborted) return answer('Subagent abgebrochen.', true);
+              const rawError = typeof (last as { errorMessage?: unknown }).errorMessage === 'string'
+                ? (last as { errorMessage: string }).errorMessage.trim() : '';
+              const failReason = rawError ? rawError.slice(0, 240) : 'Die Modellanfrage ist fehlgeschlagen oder wurde abgebrochen.';
+              if (attempt.mutatedWorkspace) {
+                return answer(`${taskTitle}\n${failReason} Kein automatischer Modellwechsel nach bereits ausgeführten Dateiänderungen.`, true);
+              }
+              await failCandidate(failReason);
+              continue;
+            }
+            const { text } = await activeChild.request('get_last_assistant_text');
+            const summary = typeof text === 'string' ? text.trim().slice(0, maxAnswer) : '';
+            currentAttempt = undefined;
+            clearUnavailable(model);
+            return answer(`${taskTitle}\n\n${summary || 'Keine Textantwort erhalten.'}`, !summary);
+          } catch (error) {
+            if (signal?.aborted) return answer('Subagent abgebrochen.', true);
+            if (timedOut) return answer(`${taskTitle}\nSubagent hat das Zeitlimit erreicht.`, true);
+            const message = error instanceof Error && error.message.trim()
+              ? error.message.trim().slice(0, 240)
+              : 'Subagent konnte nicht ausgeführt werden.';
+            if (attempt.mutatedWorkspace) {
+              return answer(`${taskTitle}\n${message} Kein automatischer Modellwechsel nach bereits ausgeführten Dateiänderungen.`, true);
+            }
+            await failCandidate(message);
+          }
+        }
+        if (triedModels.length > 1) {
+          return answer(`${lastTaskTitle}\nKein freigegebenes Subagent-Modell war verfügbar (versucht: ${triedModels.join(', ')}). Letzter Fehler: ${lastFailure}`, true);
+        }
+        return answer(`${lastTaskTitle}\n${lastFailure}`, true);
       } finally {
+        currentAttempt = undefined;
         signal?.removeEventListener('abort', abort);
         clearTimeout(timeout);
         try {
-          await child.stop();
-          for (const message of usageMessages) pi.appendUsage({ kind: 'subagent', provider: message.provider, model: message.model, usage: message.usage, note: args.role });
+          if (child) await child.stop().catch(() => {});
+          for (const message of allUsageMessages) pi.appendUsage({ kind: 'subagent', provider: message.provider, model: message.model, usage: message.usage, note: args.role });
         } finally { running--; }
       }
     },

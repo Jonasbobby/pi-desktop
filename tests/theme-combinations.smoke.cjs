@@ -89,7 +89,7 @@ app.whenReady().then(async () => {
         if (hex(main) + ' ' + hex(detail) !== expected[accent][mode] || code.firstChild === null
           || getComputedStyle(code.firstChild).color !== main || getComputedStyle(code.lastChild).color !== detail
           || style('#git-branch svg').color !== detail || style('#status', '::before').backgroundColor !== detail
-          || !getComputedStyle(quota, '::before').backgroundImage.includes(detail)) failures.push({ appearance, accent, main, detail });
+          || !getComputedStyle(quota, '::after').backgroundImage.includes(detail)) failures.push({ appearance, accent, main, detail });
         for (const option of accents) {
           const card = option.parentElement;
           const bubble = getComputedStyle(card.querySelector('.theme-preview-chat'), '::before').backgroundColor;

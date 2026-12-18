@@ -1896,7 +1896,7 @@ function updateSubagentCard(agent, details, content, phase) {
   if (typeof details?.provider === 'string' && typeof details?.model === 'string') {
     agent.provider = details.provider;
     agent.modelId = details.model;
-    if (typeof details.modelName === 'string') agent.modelName = details.modelName;
+    agent.modelName = typeof details.modelName === 'string' ? details.modelName : '';
     if (Number.isFinite(details.tokens)) agent.tokens = details.tokens;
     if (Number.isFinite(details.durationMs)) agent.durationMs = details.durationMs;
     const reason = subagentSelectionLabels.get(details.selectionReason);
@@ -1904,8 +1904,11 @@ function updateSubagentCard(agent, details, content, phase) {
       const level = taskUseLabels.get(details.taskComplexity);
       const tier = level && details.tierMatch === 'assigned' ? `Passend für „${level}“ eingestuft. `
         : level && details.tierMatch === 'automatic' ? `Kein passendes Modell für „${level}“ eingestuft; Auswahl aus „Automatisch“. `
-          : level ? `Aufgabenstufe: ${level}. ` : '';
-      agent.reason.textContent = `Modellwahl: ${tier}${reason}`;
+          : level && details.tierMatch === 'fallback' ? `Kein verfügbares Modell für „${level}“; Ersatz aus anderer freigegebener Stufe. `
+            : level ? `Aufgabenstufe: ${level}. ` : '';
+      const fallback = Array.isArray(details.fallbackFrom) && details.fallbackFrom.length
+        ? ` Ersatz nach Ausfall von ${details.fallbackFrom.join(', ')}.` : '';
+      agent.reason.textContent = `Modellwahl: ${tier}${reason}${fallback}`;
       agent.reason.hidden = false;
     }
   }
@@ -2059,7 +2062,10 @@ function stream(update, message) {
 }
 function selectQuestionOption(req, id) {
   req.selected = id;
-  askPicker.set(req.options.map((label, index) => ({ id: index, label })), id, { label: 'Keine Optionen verfügbar' });
+  askPicker.set(req.options.map((label, index) => ({
+    id: index,
+    label: req.permissionFormatted ? formatPermissionOption(label) : label,
+  })), id, { label: 'Keine Optionen verfügbar' });
   askPicker.disable(!req.options.length);
 }
 function confirmAction(title, message, confirmLabel, danger = false) {
@@ -2086,9 +2092,12 @@ function showQuestion() {
   if (!req) return;
   activeQuestion = req;
   if (req.timeout) req.timer = setTimeout(() => finishQuestion(null, false), Math.max(0, req.deadline - Date.now()));
-  $('ask-title').textContent = req.title || 'Pi fragt nach';
-  $('ask-message').textContent = req.message || '';
-  $('ask-message').hidden = !req.message;
+  const formatted = req.method === 'select' && !req.message ? formatPermissionRequest(req.title) : null;
+  req.permissionFormatted = Boolean(formatted);
+  $('ask-title').textContent = formatted?.title || req.title || 'Pi fragt nach';
+  const message = formatted?.message || req.message || '';
+  $('ask-message').textContent = message;
+  $('ask-message').hidden = !message;
   ask.toggleAttribute('data-danger', req.danger === true);
   const body = $('ask-body'), actions = $('ask-actions');
   body.replaceChildren(); actions.replaceChildren();

@@ -7,7 +7,13 @@ const { providerRuntime, providerList, clearAntigravityProfileAuth } = require('
 const { antigravityQuotaEvent } = require('../usage-headers.cjs');
 const { fixedPolicy, modelKey, routeSubagent } = require('../subagent-routing.cjs');
 const { managedPi } = require('../rpc.cjs');
-const { extractThinkingActivity, formatLiveDuration, formatLiveStatus } = require('../renderer/stream-activity.js');
+const {
+  extractThinkingActivity,
+  formatLiveDuration,
+  formatLiveStatus,
+  formatPermissionOption,
+  formatPermissionRequest,
+} = require('../renderer/stream-activity.js');
 
 test('providerRuntime loads extension-registered native providers and clearAntigravityProfileAuth cleans profile tokens', async () => {
   const previousAgentDir = process.env.PI_CODING_AGENT_DIR;
@@ -177,4 +183,40 @@ test('extractThinkingActivity parses Antigravity tool and plan updates and forma
   assert.equal(formatLiveDuration(12_400), '12 s');
   assert.equal(formatLiveDuration(74_000), '1 min 14 s');
   assert.equal(formatLiveStatus('Antigravity: Reading renderer.js (läuft)', 12_000), 'Antigravity: Reading renderer.js (läuft) · 12 s');
+
+  // Opaque numeric/UUID toolCallIds in tool_call_update must not replace the last readable tool label.
+  assert.equal(
+    extractThinkingActivity(
+      '\n[Antigravity tool: pi-bridge_pi_desktop_subagent — in_progress]\n[Antigravity tool update: 1766060521234567890 — completed]\n',
+    ),
+    'Antigravity: Subagent (fertig)',
+  );
+  assert.equal(
+    extractThinkingActivity(
+      '\n[Antigravity tool: Reading renderer.js — in_progress]\n[Antigravity tool update: 4674d99e-7f9f-4899-a7a7-36b6a1141e4f — completed]\n',
+    ),
+    'Antigravity: Reading renderer.js (fertig)',
+  );
+  assert.equal(
+    extractThinkingActivity('\n[Antigravity tool update: 987654321012345678 — completed]\n'),
+    'Antigravity (fertig)',
+  );
+});
+
+test('formatPermissionRequest turns raw ACP JSON permission titles into readable German dialogs', () => {
+  const raw = 'pi-bridge_pi_desktop_subagent { "kind": "other", "content": [], "rawInput": { "arguments": { "complexity": "simple", "role": "scout", "summary": "Subagenten-Routing analysieren", "task": "Details" } } }';
+  assert.deepEqual(formatPermissionRequest(raw), {
+    title: 'Freigabe: Subagent',
+    message: 'Rolle: scout (simple) · Subagenten-Routing analysieren',
+  });
+  const cmdRaw = 'run_command { "kind": "execute", "rawInput": { "CommandLine": "npm test" } }';
+  assert.deepEqual(formatPermissionRequest(cmdRaw), {
+    title: 'Freigabe: Befehl ausführen',
+    message: 'Befehl: npm test',
+  });
+  assert.equal(formatPermissionRequest('Normale Auswahlfrage'), null);
+  assert.equal(formatPermissionOption('1. Allow once [allow once]'), 'Einmal erlauben');
+  assert.equal(formatPermissionOption('2. Allow always [allow always]'), 'Immer erlauben');
+  assert.equal(formatPermissionOption('3. Reject once [reject once]'), 'Einmal ablehnen');
+  assert.equal(formatPermissionOption('Andere Option'), 'Andere Option');
 });

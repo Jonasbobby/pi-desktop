@@ -85,17 +85,71 @@ function fitsTask(model, { input, output }, task) {
     Number.isSafeInteger(model.maxTokens) && model.maxTokens >= output;
 }
 
-function routeSubagent(models, current, policy, task) {
-  if (!current || !taskLevels.includes(task.complexity)) return undefined;
+function adjacentLevels(complexity) {
+  const index = taskLevels.indexOf(complexity);
+  const ordered = [];
+  for (let distance = 1; distance < taskLevels.length; distance++) {
+    if (index + distance < taskLevels.length) ordered.push(taskLevels[index + distance]);
+    if (index - distance >= 0) ordered.push(taskLevels[index - distance]);
+  }
+  return ordered;
+}
+function rankAllSubagents(candidates, current, work, complexity) {
+  const remaining = [...candidates];
+  const ranked = [];
+  while (remaining.length) {
+    const pick = rankSubagent(remaining, current, work, complexity);
+    ranked.push(pick);
+    const chosenKey = modelKey(pick.model);
+    const index = remaining.findIndex(model => modelKey(model) === chosenKey);
+    if (index === -1) break;
+    remaining.splice(index, 1);
+  }
+  return ranked;
+}
+function routeSubagentCandidates(models, current, policy, task, options = {}) {
+  if (!current || !taskLevels.includes(task.complexity)) return [];
   const work = estimateWork(task);
   const allowed = new Set(policy.allowed), uses = groupModelUses(policy.uses || []);
   const eligible = models.filter(model => (policy.mode === 'selected'
     ? allowed.has(modelKey(model)) : legacyAllows(policy.mode, model, current.provider)) && fitsTask(model, work, task));
   const matched = eligible.filter(model => uses.get(modelKey(model))?.has(task.complexity));
-  const candidates = matched.length ? matched : eligible.filter(model => !uses.has(modelKey(model)));
-  if (!candidates.length) return undefined;
-  const ranked = rankSubagent(candidates, current, work, task.complexity);
-  return uses.size ? { ...ranked, tierMatch: matched.length ? 'assigned' : 'automatic' } : ranked;
+  const automatic = eligible.filter(model => !uses.has(modelKey(model)));
+  // Respect explicit tier exclusions when neither the requested tier nor "Automatisch" has any eligible model.
+  if (!matched.length && !automatic.length) return [];
+
+  const seen = new Set();
+  const ordered = [];
+  const appendGroup = (group, tierMatch) => {
+    const fresh = group.filter(model => !seen.has(modelKey(model)));
+    if (!fresh.length) return;
+    for (const pick of rankAllSubagents(fresh, current, work, task.complexity)) {
+      const key = modelKey(pick.model);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      ordered.push(uses.size ? { ...pick, tierMatch } : pick);
+    }
+  };
+
+  appendGroup(matched, 'assigned');
+  appendGroup(automatic, 'automatic');
+  if (uses.size && options.allowAdjacentTiers !== false) {
+    for (const level of adjacentLevels(task.complexity)) {
+      const group = eligible.filter(model => uses.get(modelKey(model))?.has(level));
+      appendGroup(group, 'fallback');
+    }
+  }
+
+  const unavailable = options.unavailableKeys;
+  if (unavailable?.size) {
+    const ready = ordered.filter(item => !unavailable.has(modelKey(item.model)));
+    const cooledDown = ordered.filter(item => unavailable.has(modelKey(item.model)));
+    return [...ready, ...cooledDown];
+  }
+  return ordered;
+}
+function routeSubagent(models, current, policy, task) {
+  return routeSubagentCandidates(models, current, policy, task)[0];
 }
 function rankSubagent(candidates, current, work, complexity) {
   const complex = complexity === 'complex' || complexity === 'advanced';
@@ -146,4 +200,4 @@ function subagentThinkingLevel(levels, parentLevel, complexity) {
   return levels[0];
 }
 
-module.exports = { modelKey, taskLevels, validModelUses, validModelChanges, normalizePolicy, parsePolicy, fixedPolicy, routeSubagent, subagentThinkingLevel };
+module.exports = { modelKey, taskLevels, validModelUses, validModelChanges, normalizePolicy, parsePolicy, fixedPolicy, routeSubagent, routeSubagentCandidates, subagentThinkingLevel };
