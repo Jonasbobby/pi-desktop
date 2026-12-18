@@ -26,10 +26,17 @@ const friendlyToolNames = new Map([
   ['pi-bridge_pi_web_fetch', 'Webseite laden'],
   ['run_command', 'Befehl ausführen'],
   ['view_file', 'Datei lesen'],
+  ['edit_file', 'Datei bearbeiten'],
   ['replace_file_content', 'Datei bearbeiten'],
+  ['multi_replace_file_content', 'Datei bearbeiten'],
   ['write_to_file', 'Datei schreiben'],
+  ['list_dir', 'Ordner auflisten'],
+  ['find_by_name', 'Dateien suchen'],
+  ['grep_search', 'Dateien durchsuchen'],
   ['search_web', 'Websuche'],
   ['read_url_content', 'Webseite laden'],
+  ['manage_task', 'Aufgabe verwalten'],
+  ['generate_image', 'Bild erstellen'],
 ]);
 
 const permissionOptionKindLabels = {
@@ -50,10 +57,10 @@ function isOpaqueToolId(label) {
   if (typeof label !== 'string') return true;
   const trimmed = label.trim();
   if (!trimmed) return true;
-  if (/^\d{4,}$/.test(trimmed)) return true;
-  if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(trimmed)) return true;
-  if (/^(?:0x)?[0-9a-f_-]{8,}$/i.test(trimmed) && /\d/.test(trimmed)) return true;
-  if (/^(?:call|tool|tool_call|toolu|fc|tc|req|id|step|inv|exec)[_-]?[0-9a-z_-]{6,}$/i.test(trimmed) && /\d{3,}/.test(trimmed)) return true;
+  if (/^\d{4,}(?:[:._/-]\d+)*$/.test(trimmed)) return true;
+  if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(?:[:/#@.][0-9a-z_-]+)*$/i.test(trimmed)) return true;
+  if (/^(?:0x)?[0-9a-f_:-]{8,}$/i.test(trimmed) && /\d/.test(trimmed)) return true;
+  if (/^(?:call|tool|tool_call|toolu|fc|tc|req|id|step|inv|exec)[_.:-]?[0-9a-z_.:-]{6,}$/i.test(trimmed) && /\d{3,}/.test(trimmed)) return true;
   return false;
 }
 
@@ -61,14 +68,18 @@ function cleanToolLabel(rawLabel) {
   const withoutJson = typeof rawLabel === 'string' ? rawLabel.replace(/\s*\{[\s\S]*$/, '').trim() : '';
   const base = sanitizeActivityText(withoutJson, 60);
   if (!base || isOpaqueToolId(base)) return '';
-  if (friendlyToolNames.has(base)) return friendlyToolNames.get(base);
-  if (base.startsWith('pi-bridge_pi_')) return base.slice('pi-bridge_pi_'.length).replace(/_/g, ' ');
-  if (base.startsWith('pi-bridge_')) return base.slice('pi-bridge_'.length).replace(/_/g, ' ');
+  const stripped = /^running\s+(.+)$/i.exec(base)?.[1]?.trim() || base;
+  if (isOpaqueToolId(stripped)) return '';
+  if (friendlyToolNames.has(stripped)) return friendlyToolNames.get(stripped);
+  if (stripped.startsWith('pi-bridge_pi_')) return stripped.slice('pi-bridge_pi_'.length).replace(/_/g, ' ');
+  if (stripped.startsWith('pi-bridge_')) return stripped.slice('pi-bridge_'.length).replace(/_/g, ' ');
   return base;
 }
 
 function parseAntigravityToolEntry(rawBody) {
-  const body = sanitizeActivityText(rawBody, 120);
+  const body = typeof rawBody === 'string'
+    ? rawBody.replace(/[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/g, ' ').replace(/\s+/g, ' ').trim()
+    : '';
   if (!body) return null;
   const match = /^(.*?)\s+[—-]\s+([a-z_]+)$/i.exec(body);
   const rawLabel = match ? match[1] : body;
@@ -95,7 +106,7 @@ function extractAntigravityPlan(text, startIndex) {
 
 function extractThinkingActivity(text) {
   if (typeof text !== 'string' || !text.trim()) return '';
-  const marker = /\[Antigravity (tool update|tool|plan)(?::\s*([^\]]+))?\]/g;
+  const marker = /^\[Antigravity (tool update|tool|plan)(?::\s*([^\r\n]+))?\]\s*$/gm;
   let last;
   let lastReadableTool = '';
   for (let match = marker.exec(text); match; match = marker.exec(text)) {

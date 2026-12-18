@@ -263,6 +263,30 @@ test('extractThinkingActivity parses Antigravity tool and plan updates and forma
     extractThinkingActivity('\n[Antigravity tool update: 987654321012345678 — completed]\n'),
     'Antigravity (fertig)',
   );
+  // Antigravity ACP emits conversation-uuid:step and 32-char hex toolCallIds on updates.
+  assert.equal(
+    extractThinkingActivity(
+      '\n[Antigravity tool: Running view_file — in_progress]\n[Antigravity tool update: ca24441b-2e7f-4098-9878-809924a8a865:198 — completed]\n',
+    ),
+    'Antigravity: Datei lesen (fertig)',
+  );
+  assert.equal(
+    extractThinkingActivity(
+      '\n[Antigravity tool: Running edit_file — in_progress]\n[Antigravity tool update: 4eb639188f26427e9b10c1a4eac2c3e5 — completed]\n',
+    ),
+    'Antigravity: Datei bearbeiten (fertig)',
+  );
+  assert.equal(
+    extractThinkingActivity('\n[Antigravity tool update: ca24441b-2e7f-4098-9878-809924a8a865:42 — completed]\n'),
+    'Antigravity (fertig)',
+  );
+  // Long command titles containing brackets still preserve their trailing status.
+  assert.equal(
+    extractThinkingActivity(
+      `\n[Antigravity tool: $arr[0]; ${'x'.repeat(130)} — in_progress]\n`,
+    ),
+    `Antigravity: $arr[0]; ${'x'.repeat(50)}… (läuft)`,
+  );
 });
 
 test('formatPermissionRequest turns raw ACP JSON permission titles into readable German dialogs', () => {
