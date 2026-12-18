@@ -51,12 +51,13 @@ test('routeSubagentCandidates orders same-tier, automatic, adjacent-tier fallbac
       ['m-simple-b', 'assigned'],
       ['m-auto', 'automatic'],
       ['m-medium', 'fallback'],
+      ['gemini-4-neon', 'fallback'],
       ['m-trivial', 'fallback'],
       ['m-complex', 'fallback'],
     ],
   );
-  // Antigravity ACP is excluded for readOnly roles across all tiers, and disallowed models never appear.
-  assert.equal(candidates.some(item => item.model.provider === 'antigravity-acp' || item.model.id === 'm-disallowed'), false);
+  // Disallowed models never appear.
+  assert.equal(candidates.some(item => item.model.id === 'm-disallowed'), false);
 
   // Cooled-down models are moved to the end as last-resort retries.
   const withCooldown = routeSubagentCandidates(all, complex, policy, { complexity: 'simple', prompt: 'Inspect code', readOnly: true }, {
@@ -64,7 +65,7 @@ test('routeSubagentCandidates orders same-tier, automatic, adjacent-tier fallbac
   });
   assert.deepEqual(
     withCooldown.map(item => item.model.id),
-    ['m-auto', 'm-medium', 'm-trivial', 'm-complex', 'm-simple-a', 'm-simple-b'],
+    ['m-auto', 'm-medium', 'gemini-4-neon', 'm-trivial', 'm-complex', 'm-simple-a', 'm-simple-b'],
   );
 
   // Static refusal stays intact when neither the requested tier nor Automatisch has an eligible model.

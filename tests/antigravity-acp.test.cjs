@@ -122,7 +122,7 @@ test('antigravityQuotaEvent selects matching model group and converts buckets to
   assert.equal(antigravityQuotaEvent({ at: Date.now(), groups: [] }, null), null);
 });
 
-test('subagent routing excludes Antigravity ACP from implicit allowlists and blocks read-only roles', () => {
+test('subagent routing excludes Antigravity ACP from implicit allowlists and permits explicitly approved read-only roles', () => {
   const antigravity = {
     provider: 'antigravity-acp',
     id: 'gemini-4-neon',
@@ -150,16 +150,78 @@ test('subagent routing excludes Antigravity ACP from implicit allowlists and blo
   assert.deepEqual(fixedPolicy({ mode: 'all', allowed: [], uses: [] }, models, 'antigravity-acp').allowed, [modelKey(codex)]);
 
   const onlyAntigravityPolicy = { mode: 'selected', allowed: [modelKey(antigravity)], uses: [] };
-  assert.equal(
-    routeSubagent(models, antigravity, onlyAntigravityPolicy, { complexity: 'simple', prompt: 'Inspect files', readOnly: true }),
-    undefined,
-  );
+  const readOnlyPick = routeSubagent(models, antigravity, onlyAntigravityPolicy, { complexity: 'simple', prompt: 'Inspect files', readOnly: true });
+  assert.equal(readOnlyPick?.model.id, 'gemini-4-neon');
   const workerPick = routeSubagent(models, antigravity, onlyAntigravityPolicy, { complexity: 'simple', prompt: 'Edit file', readOnly: false });
   assert.equal(workerPick?.model.id, 'gemini-4-neon');
+});
 
-  const bothAllowedPolicy = { mode: 'selected', allowed: [modelKey(antigravity), modelKey(codex)], uses: [] };
-  const readOnlyPick = routeSubagent(models, antigravity, bothAllowedPolicy, { complexity: 'complex', prompt: 'Review code', readOnly: true });
-  assert.equal(readOnlyPick?.model.provider, 'openai-codex');
+test('subagent-readonly-guard switches Antigravity runtime to default, activates permission tool, blocks writes, and fails closed', async () => {
+  const { pathToFileURL } = require('node:url');
+  const guardModule = await import(pathToFileURL(path.join(__dirname, '..', 'subagent-readonly-guard.ts')).href);
+  const { enforceAntigravityReadOnly, default: registerGuard } = guardModule;
+  const runtimeKey = Symbol.for('pi-antigravity-acp:runtime');
+  const previous = globalThis[runtimeKey];
+
+  let activeTools = ['read', 'grep', 'find', 'ls'];
+  const allTools = [...activeTools, 'antigravity_acp_permission'].map(name => ({ name }));
+  const fakePi = {
+    handlers: new Map(),
+    on(event, fn) { this.handlers.set(event, fn); },
+    getActiveTools: () => [...activeTools],
+    getAllTools: () => allTools,
+    setActiveTools: next => { activeTools = [...next]; },
+  };
+
+  try {
+    let mode = 'yolo';
+    globalThis[runtimeKey] = {
+      runtime: {
+        getPermissionMode: () => mode,
+        setPermissionMode: async next => { mode = next; },
+      },
+    };
+    const failures = [];
+    const ok = await enforceAntigravityReadOnly(fakePi, 'antigravity-acp', reason => failures.push(reason));
+    assert.equal(ok, true);
+    assert.equal(mode, 'default');
+    assert.deepEqual(failures, []);
+    assert.equal(activeTools.includes('antigravity_acp_permission'), true);
+
+    // Fail closed if the shared Antigravity runtime symbol is unavailable.
+    delete globalThis[runtimeKey];
+    const missingFailures = [];
+    const missingOk = await enforceAntigravityReadOnly(fakePi, 'antigravity-acp', reason => missingFailures.push(reason));
+    assert.equal(missingOk, false);
+    assert.equal(missingFailures.length, 1);
+
+    // Non-Antigravity providers do not fail closed when the Antigravity runtime is absent.
+    const nonAgyFailures = [];
+    await enforceAntigravityReadOnly(fakePi, 'openai-codex', reason => nonAgyFailures.push(reason));
+    assert.deepEqual(nonAgyFailures, []);
+
+    // Fail closed if setPermissionMode refuses to switch to default.
+    globalThis[runtimeKey] = {
+      runtime: {
+        getPermissionMode: () => 'yolo',
+        setPermissionMode: async () => {},
+      },
+    };
+    const stuckFailures = [];
+    await enforceAntigravityReadOnly(fakePi, 'antigravity-acp-cli', reason => stuckFailures.push(reason));
+    assert.equal(stuckFailures.length, 1);
+
+    // Tool-call hook blocks write/shell tools while permitting read-only tools.
+    registerGuard(fakePi);
+    const toolCall = fakePi.handlers.get('tool_call');
+    assert.equal(toolCall({ toolName: 'read' }), undefined);
+    assert.equal(toolCall({ toolName: 'antigravity_acp_permission' }), undefined);
+    assert.equal(toolCall({ toolName: 'write' })?.block, true);
+    assert.equal(toolCall({ toolName: 'bash' })?.block, true);
+  } finally {
+    if (previous === undefined) delete globalThis[runtimeKey];
+    else globalThis[runtimeKey] = previous;
+  }
 });
 
 test('extractThinkingActivity parses Antigravity tool and plan updates and formats live duration', () => {

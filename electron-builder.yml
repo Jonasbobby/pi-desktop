@@ -11,6 +11,8 @@ extraResources:
     to: pi-extension/usage-headers.cjs
   - from: desktop-subagent.ts
     to: pi-extension/desktop-subagent.ts
+  - from: subagent-readonly-guard.ts
+    to: pi-extension/subagent-readonly-guard.ts
   - from: desktop-template-session.ts
     to: pi-extension/desktop-template-session.ts
   - from: main/ollama.cjs
@@ -68,6 +70,7 @@ files:
   - renderer/git-commit-preview.js
   - renderer/git-push-preview.js
   - renderer/markdown-stream.js
+  - renderer/stream-activity.js
   - renderer/tool-output.js
   - renderer/theme-selection.js
   - index.html

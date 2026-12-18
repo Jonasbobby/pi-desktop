@@ -73,10 +73,7 @@ function estimatedPrice(model, work) {
   const price = (input * work.input + output * work.output) / 1_000_000;
   return Number.isFinite(price) ? price : undefined;
 }
-function fitsTask(model, { input, output }, task) {
-  // Antigravity ACP exposes its own workspace/shell tools inside the ACP server,
-  // so Pi's --tools read,grep,find,ls flag cannot enforce read-only isolation.
-  if (task?.readOnly && isAntigravityAcp(model)) return false;
+function fitsTask(model, { input, output }) {
   // Ollama needs verified tool metadata from Desktop; the Pi chat model schema has no such flag.
   const toolCapable = isOllama(model) ? model.supportsTools === true : model.supportsTools !== false;
   return isConcreteModel(model) && toolCapable && (model.type === undefined || model.type === 'chat') &&

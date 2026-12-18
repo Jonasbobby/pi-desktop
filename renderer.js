@@ -2996,10 +2996,7 @@ function renderSubagentPolicy() {
   const matches = available.filter(model => visible(modelKey(model)) && `${model.name} ${model.provider} ${model.id}`.toLowerCase().includes(query));
   if (missing && matches.length) list.append(mk('p', 'usage-note', 'Verfügbare Modelle'));
   for (const model of matches) {
-    const detail = ['antigravity-acp', 'antigravity-acp-cli'].includes(model.provider)
-      ? `${model.provider}/${model.id} · nur Worker (eigene Werkzeuge)`
-      : `${model.provider}/${model.id}`;
-    addChoice(modelKey(model), model.name, detail, model);
+    addChoice(modelKey(model), model.name, `${model.provider}/${model.id}`, model);
   }
   if (!list.childElementCount) list.append(mk('p', 'usage-note', 'Keine Treffer.'));
   syncSubagentPolicy();

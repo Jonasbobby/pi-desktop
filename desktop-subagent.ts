@@ -1,10 +1,14 @@
 import { readFileSync } from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import type { ExtensionAPI } from '@earendil-works/pi-coding-agent';
 import type { AssistantMessage } from '@earendil-works/pi-ai';
 import { StringEnum, Type } from '@earendil-works/pi-ai';
 import { subagentModels, verifyModel } from './main/ollama.cjs';
 import { Rpc } from './rpc.cjs';
 import { modelKey, parsePolicy, routeSubagentCandidates, subagentThinkingLevel, taskLevels } from './subagent-routing.cjs';
+
+const readOnlyGuardExtension = path.join(path.dirname(fileURLToPath(import.meta.url)), 'subagent-readonly-guard.ts');
 
 const roles = {
   scout: 'Explore the project. Return relevant paths and facts. Do not edit files.',
@@ -140,7 +144,11 @@ export function registerDesktopSubagent(pi: ExtensionAPI) {
       let needsReset = false;
       let timedOut = false;
       let currentAttempt: AttemptState | undefined;
-      const childArgs = [cli, '--mode', 'rpc', '--no-session', '--no-approve', '--no-mcp', '--tools', args.role === 'worker' ? writeTools : readOnlyTools];
+      const readOnly = args.role !== 'worker';
+      const childArgs = [
+        cli, '--mode', 'rpc', '--no-session', '--no-approve', '--no-mcp', '--tools', readOnly ? readOnlyTools : writeTools,
+        ...(readOnly ? ['-e', readOnlyGuardExtension] : []),
+      ];
       const childOptions = {
         cwd: ctx.cwd,
         env: { ...process.env, PI_DESKTOP_SUBAGENT_POLICY_FILE: '', PI_DESKTOP_AGENT_TEMPLATES_FILE: '' },
@@ -148,13 +156,19 @@ export function registerDesktopSubagent(pi: ExtensionAPI) {
       const spawnChild = () => {
         const spawned = new Rpc(process.execPath, childArgs, childOptions, event => {
           if (child !== spawned) return;
+          if (readOnly && event.type === 'extension_ui_request' && ['select', 'confirm', 'input', 'editor'].includes(event.method)) {
+            spawned.write({ type: 'extension_ui_response', id: event.id, cancelled: true });
+            return;
+          }
           if (event.type === 'message_end' && event.message?.role === 'assistant') {
             allUsageMessages.push(event.message);
             currentAttempt?.usageMessages.push(event.message);
           }
           if (event.type === 'tool_execution_start') {
             if (args.role === 'worker' && !readOnlyToolNames.has(event.toolName) && currentAttempt) currentAttempt.mutatedWorkspace = true;
-            if (currentAttempt) onUpdate?.(answer(`${currentAttempt.taskTitle}\nTool: ${event.toolName}`, false, 'running', event.toolName));
+            if (currentAttempt && event.toolName !== 'antigravity_acp_permission') {
+              onUpdate?.(answer(`${currentAttempt.taskTitle}\nTool: ${event.toolName}`, false, 'running', event.toolName));
+            }
           }
           if (event.type === 'agent_settled') currentAttempt?.complete();
         }, () => {
