@@ -244,3 +244,134 @@ test('16c: validates explanation blocks with content or steps and formats readab
   const tooManySteps = Array.from({ length: MAX_EXPLANATION_STEPS + 1 }, (_, i) => `Schritt ${i}`);
   assert.match(parseAnswerBlock('pi-explanation', JSON.stringify({ title: 'Zu lang', steps: tooManySteps })).error, /Maximal/);
 });
+
+test('16d: validates info cards blocks, enforces limits and formats readable plain text', () => {
+  assert.equal(isAnswerBlockLanguage('pi-cards'), true);
+  assert.equal(isAnswerBlockLanguage('PI-COMPARE'), true);
+  assert.equal(answerBlockLanguageLabel('pi-cards'), 'Infokarten');
+  assert.equal(answerBlockLanguageLabel('pi-compare'), 'Vergleich');
+
+  const validCards = JSON.stringify({
+    version: 1,
+    title: 'Speicherbereiche',
+    summary: 'Kurzübersicht für C und Java',
+    cards: [
+      {
+        title: 'Stack',
+        badge: 'LIFO',
+        subtitle: 'Pro Thread',
+        body: 'Speichert **Aufrufrahmen** und lokale Variablen.',
+        items: ['Sehr schnelle Allokation', 'Begrenzte Größe'],
+      },
+      {
+        title: 'Heap',
+        points: ['Dynamische Lebensdauer', 'Explizit oder per GC freigegeben'],
+      },
+    ],
+  });
+  const parsed = parseAnswerBlock('pi-cards', validCards);
+  assert.equal(parsed.ok, true);
+  assert.equal(parsed.type, 'cards');
+  assert.equal(parsed.data.cards.length, 2);
+  assert.equal(parsed.data.cards[0].badge, 'LIFO');
+  assert.deepEqual(parsed.data.cards[1].items, ['Dynamische Lebensdauer', 'Explizit oder per GC freigegeben']);
+
+  const plain = formatAnswerBlockPlainText('pi-cards', validCards, {
+    renderMarkdownPlainText: text => text.replace(/\*\*/g, ''),
+  });
+  assert.equal(plain, [
+    'Speicherbereiche\nKurzübersicht für C und Java',
+    'Stack (LIFO)\nPro Thread\nSpeichert Aufrufrahmen und lokale Variablen.\n- Sehr schnelle Allokation\n- Begrenzte Größe',
+    'Heap\n- Dynamische Lebensdauer\n- Explizit oder per GC freigegeben',
+  ].join('\n\n'));
+
+  assert.equal(parseAnswerBlock('pi-cards', JSON.stringify({ cards: [] })).ok, false);
+  assert.equal(parseAnswerBlock('pi-cards', JSON.stringify({ cards: [{ title: 'Leer' }] })).ok, false);
+  assert.equal(parseAnswerBlock('pi-cards', JSON.stringify({ cards: [{ title: 'Bad\u0007', body: 'x' }] })).ok, false);
+
+  const tooManyCards = Array.from({ length: 13 }, (_, i) => ({ title: `Karte ${i}`, body: 'Inhalt' }));
+  assert.match(parseAnswerBlock('pi-cards', JSON.stringify({ cards: tooManyCards })).error, /Maximal/);
+});
+
+test('16d: validates multi-column compare blocks with shared criteria and preserves headings in plain text', () => {
+  const validCompare = JSON.stringify({
+    version: 1,
+    type: 'compare',
+    title: 'Stack vs. Heap',
+    summary: 'Wichtige Unterschiede im Überblick',
+    criteria: ['Verwaltung', 'Lebensdauer', 'Zugriff'],
+    columns: [
+      {
+        title: 'Stack',
+        badge: 'Schnell',
+        summary: 'Automatischer Aufrufstapel',
+        values: {
+          Verwaltung: 'Automatisch nach **LIFO**',
+          Lebensdauer: 'Bis Funktionsende',
+          Zugriff: 'Direkt über Stack-Pointer',
+        },
+      },
+      {
+        title: 'Heap',
+        values: ['Dynamisch (malloc/new)', 'Bis Freigabe oder GC', ''],
+      },
+    ],
+  });
+  const parsed = parseAnswerBlock('pi-block', validCompare);
+  assert.equal(parsed.ok, true);
+  assert.equal(parsed.type, 'compare');
+  assert.deepEqual(parsed.data.criteria, ['Verwaltung', 'Lebensdauer', 'Zugriff']);
+  assert.equal(parsed.data.columns.length, 2);
+  assert.equal(parsed.data.columns[1].values[2], '');
+
+  const plain = formatAnswerBlockPlainText('pi-compare', validCompare, {
+    renderMarkdownPlainText: text => text.replace(/\*\*/g, ''),
+  });
+  assert.equal(plain, [
+    'Stack vs. Heap\nWichtige Unterschiede im Überblick',
+    'Stack (Schnell)\nAutomatischer Aufrufstapel\n- Verwaltung: Automatisch nach LIFO\n- Lebensdauer: Bis Funktionsende\n- Zugriff: Direkt über Stack-Pointer',
+    'Heap\n- Verwaltung: Dynamisch (malloc/new)\n- Lebensdauer: Bis Freigabe oder GC\n- Zugriff: —',
+  ].join('\n\n'));
+
+  // Implicit criteria order derived from column objects when criteria array is omitted.
+  const implicit = parseAnswerBlock('pi-compare', JSON.stringify({
+    columns: [
+      { title: 'A', values: { Tempo: 'Hoch', Speicher: 'Klein' } },
+      { title: 'B', values: { Speicher: 'Groß', Tempo: 'Mittel' } },
+    ],
+  }));
+  assert.equal(implicit.ok, true);
+  assert.deepEqual(implicit.data.criteria, ['Tempo', 'Speicher']);
+  assert.deepEqual(implicit.data.columns[1].values, ['Mittel', 'Groß']);
+
+  // Reject too few / too many columns, duplicate criteria, mismatched array lengths, and empty columns.
+  assert.match(parseAnswerBlock('pi-compare', JSON.stringify({
+    criteria: ['A'],
+    columns: [{ title: 'Nur eine', values: ['x'] }],
+  })).error, /mindestens 2/);
+  assert.match(parseAnswerBlock('pi-compare', JSON.stringify({
+    criteria: ['A'],
+    columns: Array.from({ length: 5 }, (_, i) => ({ title: `C${i}`, values: ['x'] })),
+  })).error, /Maximal 4/);
+  assert.match(parseAnswerBlock('pi-compare', JSON.stringify({
+    criteria: ['Tempo', 'tempo'],
+    columns: [
+      { title: 'A', values: ['1', '2'] },
+      { title: 'B', values: ['3', '4'] },
+    ],
+  })).error, /mehrfach/);
+  assert.match(parseAnswerBlock('pi-compare', JSON.stringify({
+    criteria: ['Tempo', 'Speicher'],
+    columns: [
+      { title: 'A', values: ['1'] },
+      { title: 'B', values: ['2', '3'] },
+    ],
+  })).error, /genau 2/);
+  assert.equal(parseAnswerBlock('pi-compare', JSON.stringify({
+    criteria: ['Tempo'],
+    columns: [
+      { title: 'A', values: [''] },
+      { title: 'B', values: ['Schnell'] },
+    ],
+  })).ok, false);
+});

@@ -691,7 +691,170 @@ app.whenReady().then(async () => {
     return blocks.length === 2 && blocks.every(el => el.scrollWidth <= el.clientWidth + 1) && document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1;
   `), true, '16c terms and explanation blocks fit inside 650x500 without horizontal overflow');
 
+  // 16d: Info cards and multi-column comparison (wide side-by-side vs. narrow stacked, streaming parity, fallback, search, plain-text copy).
+  const cardsAndCompareReply = [
+    'Ein kompakter Überblick und Vergleich:',
+    '',
+    '```pi-cards',
+    JSON.stringify({
+      version: 1,
+      title: 'Kernkonzepte',
+      summary: 'Zwei zentrale Bausteine',
+      cards: [
+        {
+          title: 'Lokalität',
+          badge: 'Cache',
+          subtitle: 'Speicherzugriff',
+          body: 'Daten im **Stack** liegen oft direkt im CPU-Cache.',
+          items: ['Hohe Cache-Trefferrate', 'Wenig Verwaltungsaufwand'],
+        },
+        {
+          title: 'Flexibilität',
+          body: 'Objekte auf dem Heap wachsen dynamisch.',
+          items: ['Beliebige Lebensdauer'],
+        },
+      ],
+    }, null, 2),
+    '```',
+    '',
+    '```pi-compare',
+    JSON.stringify({
+      version: 1,
+      title: 'Stack vs. Heap',
+      summary: 'Direkter Vergleich nach Kriterien',
+      criteria: ['Verwaltung', 'Lebensdauer', 'Besonderheit'],
+      columns: [
+        {
+          title: 'Stack',
+          badge: 'Schnell',
+          summary: 'Aufrufstapel pro Thread',
+          values: {
+            Verwaltung: 'Automatisch per [LIFO](#pi-term:lifo)',
+            Lebensdauer: 'Bis zum Verlassen der Funktion',
+            Besonderheit: 'Begrenzte Größe (Stack Overflow)',
+          },
+        },
+        {
+          title: 'Heap',
+          badge: 'Flexibel',
+          summary: 'Dynamischer Speicherbereich',
+          values: {
+            Verwaltung: 'Explizit oder Garbage Collection',
+            Lebensdauer: 'Über Funktionsgrenzen hinweg',
+            Besonderheit: '',
+          },
+        },
+      ],
+    }, null, 2),
+    '```',
+    '',
+    '```pi-terms',
+    JSON.stringify({
+      version: 1,
+      terms: [{ id: 'lifo', term: 'LIFO', summary: 'Last In, First Out.' }],
+    }),
+    '```',
+    '',
+    '```pi-compare',
+    JSON.stringify({ version: 1, criteria: ['A'], columns: [{ title: 'Zu wenig', values: ['x'] }] }),
+    '```',
+    '',
+    'Abschluss nach dem Vergleich.',
+  ].join('\n');
+
+  await run(`
+    emitTestEvent({ type: 'agent_start' });
+    emitTestEvent({ type: 'message_update', message: { role: 'assistant', provider: 'offline', model: 'test' },
+      assistantMessageEvent: { type: 'text_delta', contentIndex: 0, delta: ${JSON.stringify(cardsAndCompareReply.slice(0, 120))} } });
+  `);
+  await new Promise(resolve => setTimeout(resolve, 40));
+  assert.equal(await run("return transcript.lastElementChild.querySelectorAll('.answer-cards, .answer-compare').length;"), 0,
+    'streaming cards and compare blocks wait until message_end before rendering');
+
+  await run(`
+    emitTestEvent({ type: 'message_end', message: { role: 'assistant', timestamp: 1700200003000, provider: 'offline', model: 'test',
+      content: [{ type: 'text', text: ${JSON.stringify(cardsAndCompareReply)} }] } });
+    emitTestEvent({ type: 'agent_settled', aborted: false });
+  `);
+
+  const rendered16d = await run(`
+    const article = transcript.lastElementChild;
+    const canonical = document.createElement('div');
+    markdown(canonical, ${JSON.stringify(cardsAndCompareReply)}, { codeBlocks: true });
+    const cards = [...article.querySelectorAll('.answer-info-card')];
+    const cols = [...article.querySelectorAll('.answer-compare-col')];
+    const inlineInCompare = article.querySelector('.answer-compare button.answer-term-inline');
+    const emptyVal = article.querySelector('.answer-compare-value.is-empty');
+    const fallback = article.querySelector('.answer-block-fallback');
+    return {
+      parity: article.querySelector('.text').innerHTML === canonical.innerHTML,
+      cardTitles: cards.map(c => c.querySelector('.answer-info-card-title')?.textContent),
+      colTitles: cols.map(c => c.querySelector('.answer-compare-col-title')?.textContent),
+      criteriaCountPerCol: cols.map(c => c.querySelectorAll('.answer-compare-row').length),
+      inlineTermInCompare: inlineInCompare?.textContent || '',
+      emptyValueMarker: emptyVal?.textContent || '',
+      hasCompareFallback: Boolean(fallback?.querySelector('.usage-note')?.textContent.includes('mindestens 2')),
+      keepsOutro: article.textContent.includes('Abschluss nach dem Vergleich.'),
+    };
+  `);
+  assert.deepEqual(rendered16d, {
+    parity: true,
+    cardTitles: ['Lokalität', 'Flexibilität'],
+    colTitles: ['Stack', 'Heap'],
+    criteriaCountPerCol: [3, 3],
+    inlineTermInCompare: 'LIFO',
+    emptyValueMarker: '—',
+    hasCompareFallback: true,
+    keepsOutro: true,
+  }, '16d cards, multi-column compare, inline term inside compare, empty marker and fallback render with streaming parity');
+
+  // Narrow window (650x500): comparison columns stack vertically without horizontal overflow.
+  const narrowCompareLayout = await run(`
+    const article = transcript.lastElementChild;
+    const cols = [...article.querySelectorAll('.answer-compare-col')];
+    const r0 = cols[0].getBoundingClientRect();
+    const r1 = cols[1].getBoundingClientRect();
+    const blocks = [...article.querySelectorAll('.answer-cards, .answer-compare')];
+    return {
+      stacked: r1.top >= r0.bottom - 2 && Math.abs(r1.left - r0.left) < 4,
+      noOverflow: blocks.every(el => el.scrollWidth <= el.clientWidth + 1) && document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1,
+    };
+  `);
+  assert.deepEqual(narrowCompareLayout, { stacked: true, noOverflow: true },
+    'comparison columns stack readably without horizontal overflow at 650x500');
+
+  // Wide window (1120x760): Stack and Heap comparison columns sit side-by-side.
+  window.setContentSize(1120, 760);
+  await new Promise(resolve => setTimeout(resolve, 100));
+  const wideCompareLayout = await run(`
+    const article = transcript.lastElementChild;
+    const cols = [...article.querySelectorAll('.answer-compare-col')];
+    const r0 = cols[0].getBoundingClientRect();
+    const r1 = cols[1].getBoundingClientRect();
+    const blocks = [...article.querySelectorAll('.answer-cards, .answer-compare')];
+    return {
+      sideBySide: r1.left >= r0.right - 2 && Math.abs(r1.top - r0.top) < 4,
+      noOverflow: blocks.every(el => el.scrollWidth <= el.clientWidth + 1) && document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1,
+    };
+  `);
+  assert.deepEqual(wideCompareLayout, { sideBySide: true, noOverflow: true },
+    'comparison columns render side-by-side in a wide window without overflow');
+
+  // Copy 16d answer as readable plain text preserving headings, criteria and order.
+  const copied16dBefore = await run('return testCopiedAnswers().length;');
+  await run("transcript.lastElementChild.querySelector('.answer-head').focus(); transcript.lastElementChild.querySelector('.answer-copy').click();");
+  await until(`return testCopiedAnswers().length === ${copied16dBefore + 1};`, '16d answer was not copied');
+  const copied16d = await run('return testCopiedAnswers().at(-1);');
+  assert.ok(copied16d.includes('Kernkonzepte\nZwei zentrale Bausteine'), 'copied text keeps info-cards heading and summary');
+  assert.ok(copied16d.includes('Lokalität (Cache)\nSpeicherzugriff\nDaten im Stack liegen oft direkt im CPU-Cache.\n- Hohe Cache-Trefferrate'),
+    'copied text formats info-cards cleanly');
+  assert.ok(copied16d.includes('Stack vs. Heap\nDirekter Vergleich nach Kriterien'), 'copied text keeps comparison heading');
+  assert.ok(copied16d.includes('Stack (Schnell)\nAufrufstapel pro Thread\n- Verwaltung: Automatisch per LIFO\n- Lebensdauer: Bis zum Verlassen der Funktion'),
+    'copied text preserves column headings and shared criteria in order');
+  assert.ok(copied16d.indexOf('Stack (Schnell)') < copied16d.indexOf('Heap (Flexibel)'), 'copied text keeps column order');
+  assert.ok(copied16d.includes('- Besonderheit: —'), 'copied text keeps em-dash for empty comparison value');
+
   assert.deepEqual(pageErrors, []);
-  console.log('Streaming smoke test passed: stable Markdown, coalesced updates, code, selection, interactive blocks, checklists, terms and explanations');
+  console.log('Streaming smoke test passed: stable Markdown, coalesced updates, code, selection, interactive blocks, checklists, terms, explanations, cards and comparisons');
   app.exit(0);
 }).catch(error => { console.error(error); app.exit(1); }).finally(() => clearTimeout(deadline));

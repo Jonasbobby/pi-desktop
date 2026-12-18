@@ -190,8 +190,10 @@
     background: var(--panel); border-color: var(--line); border-radius: 12px;
     box-shadow: inset 0 1px #ffffff0d, 0 3px 6px #0001;
   }
-  .answer-checklist, .answer-terms, details.answer-block.answer-explanation { padding: 11px 14px; }
-  .assistant > .text ul.answer-checklist-list { margin-block: 0; }
+  .answer-checklist, .answer-terms, .answer-cards, .answer-compare, details.answer-block.answer-explanation { padding: 11px 14px; }
+  .answer-info-card, .answer-compare-col { background: var(--base); border-color: var(--line); border-radius: 10px; }
+  .assistant > .text :is(ul.answer-checklist-list, ul.answer-info-card-list, p.answer-block-summary, p.answer-compare-col-summary) { margin-block: 0; }
+  .assistant > .text :is(.answer-info-card-body, .answer-compare-value, .answer-explanation-body, .answer-explanation-step-body) > :last-child { margin-bottom: 0; }
 
   footer { padding-block: 9px 0; }
   .compose {

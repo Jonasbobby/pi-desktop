@@ -18,12 +18,25 @@
   const MAX_EXPLANATION_CONTENT_LENGTH = 16_000;
   const MAX_EXPLANATION_STEPS = 30;
   const MAX_EXPLANATION_STEP_TEXT_LENGTH = 1500;
+  const MAX_INFO_CARDS = 12;
+  const MAX_CARD_BADGE_LENGTH = 48;
+  const MAX_CARD_SUBTITLE_LENGTH = 120;
+  const MAX_CARD_BODY_LENGTH = 2000;
+  const MAX_CARD_ITEMS = 12;
+  const MAX_CARD_ITEM_LENGTH = 300;
+  const MIN_COMPARE_COLUMNS = 2;
+  const MAX_COMPARE_COLUMNS = 4;
+  const MAX_COMPARE_CRITERIA = 20;
+  const MAX_COMPARE_CRITERION_LENGTH = 100;
+  const MAX_COMPARE_VALUE_LENGTH = 600;
   const UNSAFE_CONTROL = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/;
   const BLOCK_LANGUAGE_ALIASES = Object.freeze({
     'pi-block': null,
     'pi-checklist': 'checklist',
     'pi-terms': 'terms',
     'pi-explanation': 'explanation',
+    'pi-cards': 'cards',
+    'pi-compare': 'compare',
   });
   const TASK_MARKER = /^([☑☐])(?:\s+|$)/;
   const termButtonData = new WeakMap();
@@ -302,10 +315,229 @@
     };
   }
 
+  function validateCardsBlock(raw) {
+    const title = cleanBlockString(raw.title, MAX_TITLE_LENGTH, { required: false, field: 'Titel' });
+    if (!title.ok) return title;
+    const rawSummary = raw.summary !== undefined ? raw.summary : (raw.subtitle !== undefined ? raw.subtitle : raw.intro);
+    const summary = cleanBlockString(rawSummary, MAX_EXPLANATION_SUMMARY_LENGTH, { required: false, field: 'Kurzfassung' });
+    if (!summary.ok) return summary;
+    const rawCards = raw.cards !== undefined ? raw.cards : raw.items;
+    if (!Array.isArray(rawCards) || !rawCards.length) {
+      return { ok: false, error: 'Der Kartenblock braucht mindestens eine Infokarte.' };
+    }
+    if (rawCards.length > MAX_INFO_CARDS) {
+      return { ok: false, error: `Maximal ${MAX_INFO_CARDS} Infokarten pro Block werden unterstützt.` };
+    }
+    const cards = [];
+    for (let index = 0; index < rawCards.length; index++) {
+      const entry = rawCards[index];
+      if (!isPlainObject(entry)) {
+        return { ok: false, error: `Karte ${index + 1} hat ein ungültiges Format.` };
+      }
+      const cardTitle = cleanBlockString(entry.title, MAX_TITLE_LENGTH, { required: true, field: `Titel von Karte ${index + 1}` });
+      if (!cardTitle.ok) return cardTitle;
+      const rawBadge = entry.badge !== undefined ? entry.badge : (entry.tag !== undefined ? entry.tag : entry.label);
+      const badge = cleanBlockString(rawBadge, MAX_CARD_BADGE_LENGTH, { required: false, field: `Kennzeichnung von Karte ${index + 1}` });
+      if (!badge.ok) return badge;
+      const subtitle = cleanBlockString(entry.subtitle, MAX_CARD_SUBTITLE_LENGTH, { required: false, field: `Untertitel von Karte ${index + 1}` });
+      if (!subtitle.ok) return subtitle;
+      const rawBody = entry.body !== undefined ? entry.body
+        : (entry.summary !== undefined ? entry.summary
+          : (entry.text !== undefined ? entry.text
+            : (entry.content !== undefined ? entry.content : entry.description)));
+      const body = cleanBlockString(rawBody, MAX_CARD_BODY_LENGTH, { required: false, field: `Inhalt von Karte ${index + 1}` });
+      if (!body.ok) return body;
+      const rawItems = entry.items !== undefined ? entry.items : (entry.points !== undefined ? entry.points : entry.bullets);
+      const items = [];
+      if (rawItems !== undefined) {
+        if (!Array.isArray(rawItems)) {
+          return { ok: false, error: `Punkte von Karte ${index + 1} müssen eine Liste sein.` };
+        }
+        if (rawItems.length > MAX_CARD_ITEMS) {
+          return { ok: false, error: `Maximal ${MAX_CARD_ITEMS} Punkte pro Infokarte werden unterstützt.` };
+        }
+        for (let itemIndex = 0; itemIndex < rawItems.length; itemIndex++) {
+          const item = cleanBlockString(rawItems[itemIndex], MAX_CARD_ITEM_LENGTH, {
+            required: true,
+            field: `Punkt ${itemIndex + 1} von Karte ${index + 1}`,
+          });
+          if (!item.ok) return item;
+          items.push(item.value);
+        }
+      }
+      if (!subtitle.value && !body.value && !items.length) {
+        return { ok: false, error: `Karte ${index + 1} braucht einen Inhalt, Untertitel oder Stichpunkte.` };
+      }
+      cards.push({
+        title: cardTitle.value,
+        badge: badge.value,
+        subtitle: subtitle.value,
+        body: body.value,
+        items,
+      });
+    }
+    return {
+      ok: true,
+      version: ANSWER_BLOCK_VERSION,
+      type: 'cards',
+      title: title.value,
+      data: {
+        summary: summary.value,
+        cards,
+      },
+    };
+  }
+
+  function validateCompareBlock(raw) {
+    const title = cleanBlockString(raw.title, MAX_TITLE_LENGTH, { required: false, field: 'Titel' });
+    if (!title.ok) return title;
+    const rawSummary = raw.summary !== undefined ? raw.summary : (raw.subtitle !== undefined ? raw.subtitle : raw.intro);
+    const summary = cleanBlockString(rawSummary, MAX_EXPLANATION_SUMMARY_LENGTH, { required: false, field: 'Kurzfassung' });
+    if (!summary.ok) return summary;
+    const rawColumns = raw.columns !== undefined ? raw.columns : (raw.options !== undefined ? raw.options : raw.items);
+    if (!Array.isArray(rawColumns) || rawColumns.length < MIN_COMPARE_COLUMNS) {
+      return { ok: false, error: `Ein Vergleich braucht mindestens ${MIN_COMPARE_COLUMNS} Spalten.` };
+    }
+    if (rawColumns.length > MAX_COMPARE_COLUMNS) {
+      return { ok: false, error: `Maximal ${MAX_COMPARE_COLUMNS} Vergleichsspalten werden unterstützt.` };
+    }
+    const rawCriteria = raw.criteria !== undefined ? raw.criteria : raw.fields;
+    const explicitCriteria = rawCriteria !== undefined;
+    const criteria = [];
+    const seenCriteria = new Set();
+    if (explicitCriteria) {
+      if (!Array.isArray(rawCriteria) || !rawCriteria.length) {
+        return { ok: false, error: 'Der Vergleich braucht mindestens ein gemeinsames Kriterium.' };
+      }
+      if (rawCriteria.length > MAX_COMPARE_CRITERIA) {
+        return { ok: false, error: `Maximal ${MAX_COMPARE_CRITERIA} Vergleichskriterien werden unterstützt.` };
+      }
+      for (let index = 0; index < rawCriteria.length; index++) {
+        const criterion = cleanBlockString(rawCriteria[index], MAX_COMPARE_CRITERION_LENGTH, {
+          required: true,
+          field: `Kriterium ${index + 1}`,
+        });
+        if (!criterion.ok) return criterion;
+        const key = normalizeTermKey(criterion.value);
+        if (seenCriteria.has(key)) {
+          return { ok: false, error: `Kriterium „${criterion.value}“ kommt mehrfach vor.` };
+        }
+        seenCriteria.add(key);
+        criteria.push(criterion.value);
+      }
+    } else {
+      for (let colIndex = 0; colIndex < rawColumns.length; colIndex++) {
+        const col = rawColumns[colIndex];
+        if (!isPlainObject(col)) {
+          return { ok: false, error: `Spalte ${colIndex + 1} hat ein ungültiges Format.` };
+        }
+        const rawValues = col.values !== undefined ? col.values : (col.details !== undefined ? col.details : col.criteria);
+        if (!isPlainObject(rawValues)) {
+          return { ok: false, error: 'Ohne gemeinsame Kriterienliste müssen die Werte jeder Spalte ein Objekt sein.' };
+        }
+        for (const rawKey of Object.keys(rawValues)) {
+          const criterion = cleanBlockString(rawKey, MAX_COMPARE_CRITERION_LENGTH, {
+            required: true,
+            field: `Kriterium in Spalte ${colIndex + 1}`,
+          });
+          if (!criterion.ok) return criterion;
+          const normalized = normalizeTermKey(criterion.value);
+          if (!seenCriteria.has(normalized)) {
+            if (criteria.length >= MAX_COMPARE_CRITERIA) {
+              return { ok: false, error: `Maximal ${MAX_COMPARE_CRITERIA} Vergleichskriterien werden unterstützt.` };
+            }
+            seenCriteria.add(normalized);
+            criteria.push(criterion.value);
+          }
+        }
+      }
+      if (!criteria.length) {
+        return { ok: false, error: 'Der Vergleich braucht mindestens ein gemeinsames Kriterium.' };
+      }
+    }
+    const columns = [];
+    for (let colIndex = 0; colIndex < rawColumns.length; colIndex++) {
+      const col = rawColumns[colIndex];
+      if (!isPlainObject(col)) {
+        return { ok: false, error: `Spalte ${colIndex + 1} hat ein ungültiges Format.` };
+      }
+      const colTitle = cleanBlockString(col.title, MAX_TITLE_LENGTH, { required: true, field: `Titel von Spalte ${colIndex + 1}` });
+      if (!colTitle.ok) return colTitle;
+      const rawBadge = col.badge !== undefined ? col.badge : col.tag;
+      const badge = cleanBlockString(rawBadge, MAX_CARD_BADGE_LENGTH, { required: false, field: `Kennzeichnung von Spalte ${colIndex + 1}` });
+      if (!badge.ok) return badge;
+      const rawColSummary = col.summary !== undefined ? col.summary : (col.subtitle !== undefined ? col.subtitle : col.description);
+      const colSummary = cleanBlockString(rawColSummary, MAX_ITEM_NOTE_LENGTH, { required: false, field: `Kurzbeschreibung von Spalte ${colIndex + 1}` });
+      if (!colSummary.ok) return colSummary;
+      const rawValues = col.values !== undefined ? col.values : (col.details !== undefined ? col.details : col.criteria);
+      const values = [];
+      if (Array.isArray(rawValues)) {
+        if (!explicitCriteria) {
+          return { ok: false, error: `Spalte ${colIndex + 1} benötigt eine Kriterienliste für Listenwerte.` };
+        }
+        if (rawValues.length !== criteria.length) {
+          return { ok: false, error: `Spalte ${colIndex + 1} muss genau ${criteria.length} Werte passend zu den Kriterien enthalten.` };
+        }
+        for (let rowIndex = 0; rowIndex < criteria.length; rowIndex++) {
+          const val = cleanBlockString(rawValues[rowIndex], MAX_COMPARE_VALUE_LENGTH, {
+            required: false,
+            field: `Wert für „${criteria[rowIndex]}“ in Spalte ${colIndex + 1}`,
+          });
+          if (!val.ok) return val;
+          values.push(val.value);
+        }
+      } else if (isPlainObject(rawValues)) {
+        const valueByKey = new Map();
+        for (const rawKey of Object.keys(rawValues)) {
+          const cleanedKey = cleanBlockString(rawKey, MAX_COMPARE_CRITERION_LENGTH, {
+            required: true,
+            field: `Kriterium in Spalte ${colIndex + 1}`,
+          });
+          if (!cleanedKey.ok) return cleanedKey;
+          valueByKey.set(normalizeTermKey(cleanedKey.value), rawValues[rawKey]);
+        }
+        for (let rowIndex = 0; rowIndex < criteria.length; rowIndex++) {
+          const criterion = criteria[rowIndex];
+          const rawVal = valueByKey.get(normalizeTermKey(criterion));
+          const val = cleanBlockString(rawVal, MAX_COMPARE_VALUE_LENGTH, {
+            required: false,
+            field: `Wert für „${criterion}“ in Spalte ${colIndex + 1}`,
+          });
+          if (!val.ok) return val;
+          values.push(val.value);
+        }
+      } else {
+        return { ok: false, error: `Werte von Spalte ${colIndex + 1} müssen eine Liste oder ein Objekt sein.` };
+      }
+      if (!colSummary.value && !values.some(Boolean)) {
+        return { ok: false, error: `Spalte ${colIndex + 1} enthält keine Vergleichswerte.` };
+      }
+      columns.push({
+        title: colTitle.value,
+        badge: badge.value,
+        summary: colSummary.value,
+        values,
+      });
+    }
+    return {
+      ok: true,
+      version: ANSWER_BLOCK_VERSION,
+      type: 'compare',
+      title: title.value,
+      data: {
+        summary: summary.value,
+        criteria,
+        columns,
+      },
+    };
+  }
+
   const ANSWER_BLOCK_VALIDATORS = {
     checklist: validateChecklistBlock,
     terms: validateTermsBlock,
     explanation: validateExplanationBlock,
+    cards: validateCardsBlock,
+    compare: validateCompareBlock,
   };
 
   function isAnswerBlockLanguage(language) {
@@ -318,6 +550,8 @@
     if (key === 'pi-checklist') return 'Aufgabenliste';
     if (key === 'pi-terms') return 'Fachbegriffe';
     if (key === 'pi-explanation') return 'Erklärung';
+    if (key === 'pi-cards') return 'Infokarten';
+    if (key === 'pi-compare') return 'Vergleich';
     return 'Interaktiver Block';
   }
 
@@ -423,6 +657,51 @@
       }
       return parts.join('\n\n');
     }
+    if (parsed.type === 'cards') {
+      const toPlain = text => (typeof options.renderMarkdownPlainText === 'function'
+        ? options.renderMarkdownPlainText(text)
+        : text);
+      const sections = [];
+      const header = [];
+      if (parsed.title) header.push(parsed.title);
+      if (parsed.data.summary) header.push(parsed.data.summary);
+      if (header.length) sections.push(header.join('\n'));
+      for (const card of parsed.data.cards) {
+        const lines = [card.badge ? `${card.title} (${card.badge})` : card.title];
+        if (card.subtitle) lines.push(card.subtitle);
+        if (card.body) {
+          const plainBody = toPlain(card.body);
+          if (plainBody) lines.push(plainBody);
+        }
+        for (const item of card.items) {
+          const plainItem = toPlain(item);
+          lines.push(`- ${plainItem || item}`);
+        }
+        sections.push(lines.join('\n'));
+      }
+      return sections.join('\n\n');
+    }
+    if (parsed.type === 'compare') {
+      const toPlain = text => (typeof options.renderMarkdownPlainText === 'function'
+        ? options.renderMarkdownPlainText(text)
+        : text);
+      const sections = [];
+      const header = [parsed.title || 'Vergleich'];
+      if (parsed.data.summary) header.push(parsed.data.summary);
+      sections.push(header.join('\n'));
+      for (const column of parsed.data.columns) {
+        const lines = [column.badge ? `${column.title} (${column.badge})` : column.title];
+        if (column.summary) lines.push(column.summary);
+        for (let rowIndex = 0; rowIndex < parsed.data.criteria.length; rowIndex++) {
+          const criterion = parsed.data.criteria[rowIndex];
+          const rawValue = column.values[rowIndex];
+          const formattedValue = rawValue ? (toPlain(rawValue).replace(/\n+/g, ' ') || rawValue) : '—';
+          lines.push(`- ${criterion}: ${formattedValue}`);
+        }
+        sections.push(lines.join('\n'));
+      }
+      return sections.join('\n\n');
+    }
     return String(source ?? '').replace(/\n$/, '');
   }
 
@@ -495,6 +774,44 @@
       p.textContent = clean;
       container.append(p);
     }
+  }
+
+  function appendCompactMarkdown(doc, container, text, renderMarkdown) {
+    if (!text) return;
+    if (typeof renderMarkdown === 'function') {
+      const fragment = renderMarkdown(text);
+      if (fragment) {
+        const elements = Array.from(fragment.childNodes).filter(node => (
+          node.nodeType === 1 || (node.nodeType === 3 && node.nodeValue.trim())
+        ));
+        if (elements.length === 1 && elements[0].nodeType === 1 && elements[0].nodeName.toUpperCase() === 'P') {
+          container.append(...elements[0].childNodes);
+        } else {
+          container.append(fragment);
+        }
+        return;
+      }
+    }
+    container.textContent = text;
+  }
+
+  function createBlockHeader(doc, title, summary) {
+    if (!title && !summary) return null;
+    const head = doc.createElement('div');
+    head.className = 'answer-block-head';
+    if (title) {
+      const heading = doc.createElement('div');
+      heading.className = 'answer-block-title';
+      heading.textContent = title;
+      head.append(heading);
+    }
+    if (summary) {
+      const text = doc.createElement('p');
+      text.className = 'answer-block-summary';
+      text.textContent = summary;
+      head.append(text);
+    }
+    return head;
   }
 
   function renderAnswerBlock(language, source, sourceBlock, options = {}) {
@@ -626,6 +943,120 @@
       details.append(summary, body);
       if (sourceBlock) sourceBlock.replaceWith(details);
       return details;
+    }
+    if (parsed.type === 'cards') {
+      const section = doc.createElement('section');
+      section.className = 'answer-block answer-cards';
+      section.dataset.blockType = 'cards';
+      section.setAttribute('aria-label', parsed.title || 'Infokarten');
+      const head = createBlockHeader(doc, parsed.title, parsed.data.summary);
+      if (head) section.append(head);
+      const grid = doc.createElement('div');
+      grid.className = 'answer-cards-grid';
+      grid.dataset.count = String(parsed.data.cards.length);
+      for (const card of parsed.data.cards) {
+        const cardEl = doc.createElement('div');
+        cardEl.className = 'answer-info-card';
+        const cardHead = doc.createElement('div');
+        cardHead.className = 'answer-info-card-head';
+        const cardTitle = doc.createElement('strong');
+        cardTitle.className = 'answer-info-card-title';
+        cardTitle.textContent = card.title;
+        cardHead.append(cardTitle);
+        if (card.badge) {
+          const badge = doc.createElement('span');
+          badge.className = 'answer-block-badge';
+          badge.textContent = card.badge;
+          cardHead.append(badge);
+        }
+        cardEl.append(cardHead);
+        if (card.subtitle) {
+          const subtitle = doc.createElement('div');
+          subtitle.className = 'answer-info-card-subtitle';
+          subtitle.textContent = card.subtitle;
+          cardEl.append(subtitle);
+        }
+        if (card.body) {
+          const body = doc.createElement('div');
+          body.className = 'answer-info-card-body';
+          appendExplanationText(doc, body, card.body, options.renderMarkdown);
+          cardEl.append(body);
+        }
+        if (card.items.length) {
+          const list = doc.createElement('ul');
+          list.className = 'answer-info-card-list';
+          for (const itemText of card.items) {
+            const li = doc.createElement('li');
+            appendCompactMarkdown(doc, li, itemText, options.renderMarkdown);
+            list.append(li);
+          }
+          cardEl.append(list);
+        }
+        grid.append(cardEl);
+      }
+      section.append(grid);
+      if (sourceBlock) sourceBlock.replaceWith(section);
+      return section;
+    }
+    if (parsed.type === 'compare') {
+      const section = doc.createElement('section');
+      section.className = 'answer-block answer-compare';
+      section.dataset.blockType = 'compare';
+      section.setAttribute('aria-label', parsed.title || 'Vergleich');
+      const head = createBlockHeader(doc, parsed.title, parsed.data.summary);
+      if (head) section.append(head);
+      const grid = doc.createElement('div');
+      grid.className = 'answer-compare-grid';
+      grid.dataset.cols = String(parsed.data.columns.length);
+      grid.style.setProperty('--compare-cols', String(parsed.data.columns.length));
+      for (const column of parsed.data.columns) {
+        const colEl = doc.createElement('div');
+        colEl.className = 'answer-compare-col';
+        const colHead = doc.createElement('div');
+        colHead.className = 'answer-compare-col-head';
+        const colTitle = doc.createElement('strong');
+        colTitle.className = 'answer-compare-col-title';
+        colTitle.textContent = column.title;
+        colHead.append(colTitle);
+        if (column.badge) {
+          const badge = doc.createElement('span');
+          badge.className = 'answer-block-badge';
+          badge.textContent = column.badge;
+          colHead.append(badge);
+        }
+        colEl.append(colHead);
+        if (column.summary) {
+          const colSummary = doc.createElement('p');
+          colSummary.className = 'answer-compare-col-summary';
+          colSummary.textContent = column.summary;
+          colEl.append(colSummary);
+        }
+        const dl = doc.createElement('dl');
+        dl.className = 'answer-compare-list';
+        for (let rowIndex = 0; rowIndex < parsed.data.criteria.length; rowIndex++) {
+          const row = doc.createElement('div');
+          row.className = 'answer-compare-row';
+          const dt = doc.createElement('dt');
+          dt.className = 'answer-compare-criterion';
+          dt.textContent = parsed.data.criteria[rowIndex];
+          const dd = doc.createElement('dd');
+          dd.className = 'answer-compare-value';
+          const rawValue = column.values[rowIndex];
+          if (rawValue) {
+            appendCompactMarkdown(doc, dd, rawValue, options.renderMarkdown);
+          } else {
+            dd.classList.add('is-empty');
+            dd.textContent = '—';
+          }
+          row.append(dt, dd);
+          dl.append(row);
+        }
+        colEl.append(dl);
+        grid.append(colEl);
+      }
+      section.append(grid);
+      if (sourceBlock) sourceBlock.replaceWith(section);
+      return section;
     }
     const { wrapper, details } = createFallbackBlock(doc, 'Dieser Blocktyp wird nicht unterstützt.');
     if (sourceBlock) {
@@ -765,7 +1196,7 @@
     const lists = Array.from(root.querySelectorAll('ul'));
     for (const ul of lists) {
       if (!ul.parentNode) continue;
-      if (ul.closest?.('.answer-checklist, .answer-explanation, .code-block, .artifact-chart, .artifact-preview, .answer-block-fallback')) continue;
+      if (ul.closest?.('.answer-checklist, .answer-explanation, .answer-cards, .answer-compare, .code-block, .artifact-chart, .artifact-preview, .answer-block-fallback')) continue;
       const hasTask = Array.from(ul.children).some(child => child.nodeName.toUpperCase() === 'LI' && leadingTaskTextNode(child));
       if (!hasTask) continue;
       const section = doc.createElement('section');
@@ -802,6 +1233,17 @@
     MAX_EXPLANATION_CONTENT_LENGTH,
     MAX_EXPLANATION_STEPS,
     MAX_EXPLANATION_STEP_TEXT_LENGTH,
+    MAX_INFO_CARDS,
+    MAX_CARD_BADGE_LENGTH,
+    MAX_CARD_SUBTITLE_LENGTH,
+    MAX_CARD_BODY_LENGTH,
+    MAX_CARD_ITEMS,
+    MAX_CARD_ITEM_LENGTH,
+    MIN_COMPARE_COLUMNS,
+    MAX_COMPARE_COLUMNS,
+    MAX_COMPARE_CRITERIA,
+    MAX_COMPARE_CRITERION_LENGTH,
+    MAX_COMPARE_VALUE_LENGTH,
     normalizeFingerprintText,
     normalizeTermKey,
     hash64,
