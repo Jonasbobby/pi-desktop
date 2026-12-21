@@ -283,7 +283,7 @@ pre code { padding: 0; font-size: inherit; }
 .answer-checklist-count { font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .answer-checklist[data-complete="true"] .answer-checklist-count { color: var(--tint-text); font-weight: 600; }
 .answer-checklist-progress { height: 2px; border-radius: 999px; background: var(--line); overflow: hidden; margin-bottom: 8px; }
-.answer-checklist-progress-fill { display: block; height: 100%; width: 0; background: var(--accent); transition: width 160ms ease; }
+.answer-checklist-progress-fill { display: block; height: 100%; width: 0; background: var(--accent); }
 .text ul.answer-checklist-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
 .text ul.answer-checklist-nested { margin: 4px 0 0 24px; }
 .answer-checklist-item { min-width: 0; }

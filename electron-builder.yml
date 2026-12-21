@@ -74,6 +74,9 @@ files:
   - renderer/markdown-stream.js
   - renderer/stream-activity.js
   - renderer/logo-motion.js
+  - renderer/motion.js
+  - renderer/motion.css
+  - renderer/chart-motion.css
   - renderer/subagent-settings.js
   - renderer/tool-output.js
   - renderer/tool-progress.js

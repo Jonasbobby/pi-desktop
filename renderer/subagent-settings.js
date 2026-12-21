@@ -134,14 +134,20 @@
         (dirty ? ' Ungespeicherte Änderungen.' : '');
     }
 
+    function captureRowPositions() {
+      return uiMotion.captureRows(priorityList, '.subagent-priority-row', row => row.dataset.modelKey);
+    }
+
     function moveItem(from, to, focusAction) {
       if (!draftTiers || saving) return;
       const list = draftTiers[activeTier];
       if (to < 0 || to >= list.length || from === to) return;
+      const previousPositions = captureRowPositions();
       const [moved] = list.splice(from, 1);
       list.splice(to, 0, moved);
       justSaved = false;
       render();
+      previousPositions();
       if (focusAction) {
         const row = priorityList.querySelector(`.subagent-priority-row[data-index="${to}"]`);
         const button = row?.querySelector(`button[data-action="${focusAction}"]`);
@@ -152,9 +158,22 @@
 
     function removeItem(index) {
       if (!draftTiers || saving) return;
-      draftTiers[activeTier].splice(index, 1);
+      const list = draftTiers[activeTier];
+      if (index < 0 || index >= list.length) return;
+      const hadFocus = priorityList.contains(document.activeElement);
+      const focusAction = document.activeElement?.dataset?.action;
+      const previousPositions = captureRowPositions();
+      list.splice(index, 1);
       justSaved = false;
       render();
+      previousPositions();
+      if (hadFocus) {
+        const targetRow = priorityList.querySelector(`.subagent-priority-row[data-index="${Math.min(index, list.length - 1)}"]`);
+        const targetButton = (focusAction && targetRow?.querySelector(`button[data-action="${focusAction}"]:not(:disabled)`))
+          || targetRow?.querySelector('button[data-action="remove"]')
+          || targetRow?.querySelector('button:not(:disabled)');
+        (targetButton || addButton)?.focus({ preventScroll: true });
+      }
     }
 
     function renderTabs(map) {
@@ -241,13 +260,18 @@
         });
         row.addEventListener('dragover', event => {
           event.preventDefault();
-          if (dragIndex === null || dragIndex === index) return;
+          if (dragIndex === null) return;
+          for (const item of priorityList.querySelectorAll('.subagent-priority-row')) {
+            if (item !== row) item.classList.remove('drag-over-top', 'drag-over-bottom');
+          }
+          if (dragIndex === index) return;
           const rect = row.getBoundingClientRect();
           const before = event.clientY < rect.top + rect.height / 2;
           row.classList.toggle('drag-over-top', before);
           row.classList.toggle('drag-over-bottom', !before);
         });
-        row.addEventListener('dragleave', () => {
+        row.addEventListener('dragleave', event => {
+          if (event.relatedTarget && row.contains(event.relatedTarget)) return;
           row.classList.remove('drag-over-top', 'drag-over-bottom');
         });
         row.addEventListener('drop', event => {
@@ -369,10 +393,12 @@
 
     discardButton.onclick = () => {
       if (!savedTiers || saving) return;
+      const previousPositions = captureRowPositions();
       draftTiers = cloneTiers(savedTiers);
       justSaved = false;
       closePicker(false);
       render();
+      previousPositions();
     };
 
     saveButton.onclick = async () => {

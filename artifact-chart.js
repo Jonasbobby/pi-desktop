@@ -115,6 +115,7 @@
       shape.setAttribute("aria-pressed", "false");
 
       if (chart.type === "bar") {
+        if (point.value < 0) shape.setAttribute("data-negative", "true");
         shape.setAttribute("x", String(centerX - barWidth / 2));
         shape.setAttribute("y", String(Math.min(pointY, zeroY)));
         shape.setAttribute("width", String(barWidth));
@@ -126,9 +127,7 @@
         linePoints.push(centerX + "," + pointY);
       }
 
-      const title = doc.createElementNS(SVG_NS, "title");
-      title.textContent = point.label + ": " + point.value;
-      shape.appendChild(title);
+      shape.setAttribute("data-index", String(index));
 
       svg.appendChild(shape);
       if (index % Math.ceil(points.length / 8) === 0) {
@@ -146,6 +145,7 @@
       const line = doc.createElementNS(SVG_NS, "polyline");
       line.setAttribute("class", "artifact-chart__line");
       line.setAttribute("points", linePoints.join(" "));
+      line.setAttribute("pathLength", "1");
       line.setAttribute("fill", "none");
       svg.insertBefore(line, svg.childNodes[1] || null);
     }
@@ -158,6 +158,33 @@
     details.textContent = "Noch kein Datenpunkt ausgewählt.";
     container.appendChild(details);
 
+    const tooltip = doc.createElement("div");
+    tooltip.className = "artifact-chart__tooltip";
+    tooltip.setAttribute("aria-hidden", "true");
+    container.appendChild(tooltip);
+    function showTooltip(target) {
+      if (!target?.classList?.contains("artifact-chart__point")) return;
+      const index = Number(target.getAttribute("data-index"));
+      const point = points[index];
+      if (!point || typeof svg.getScreenCTM !== "function") return;
+      // Project the unanimated value, even while the bar is growing or the SVG is letterboxed.
+      const matrix = svg.getScreenCTM();
+      if (!matrix) return;
+      const pos = new DOMPoint(margin.left + slot * (index + .5), y(point.value)).matrixTransform(matrix);
+      const bounds = container.getBoundingClientRect();
+      tooltip.textContent = point.label + ": " + point.value;
+      const padding = tooltip.offsetWidth / 2 + 6;
+      const left = Math.max(padding, Math.min(pos.x - bounds.left, bounds.width - padding));
+      const top = Math.max(4, pos.y - bounds.top - tooltip.offsetHeight - 10);
+      tooltip.style.setProperty("--chart-tip-x", left + "px");
+      tooltip.style.setProperty("--chart-tip-y", top + "px");
+      tooltip.setAttribute("data-visible", "true");
+    }
+    function hideTooltip() { tooltip.removeAttribute("data-visible"); }
+    svg.addEventListener("pointerover", event => showTooltip(event.target));
+    svg.addEventListener("pointerleave", hideTooltip);
+    svg.addEventListener("focusout", event => { if (!svg.contains(event.relatedTarget)) hideTooltip(); });
+    svg.addEventListener("focusin", event => showTooltip(event.target));
     function inspect(event) {
       const target = event.target;
       if (!target || !target.classList || !target.classList.contains("artifact-chart__point")) return;
@@ -169,6 +196,13 @@
     svg.addEventListener("click", inspect);
     svg.addEventListener("focusin", inspect);
     svg.addEventListener("keydown", function (event) {
+      if (event.key === "Escape") hideTooltip();
+      if (["ArrowRight", "ArrowLeft"].includes(event.key) && event.target?.classList?.contains("artifact-chart__point")) {
+        event.preventDefault();
+        const index = Number(event.target.getAttribute("data-index"));
+        const step = event.key === "ArrowRight" ? 1 : -1;
+        svg.querySelectorAll(".artifact-chart__point")[(index + step + points.length) % points.length]?.focus({ preventScroll: true });
+      }
       if ((event.key === "Enter" || event.key === " ") && event.target.classList &&
           event.target.classList.contains("artifact-chart__point")) {
         event.preventDefault();
@@ -195,5 +229,16 @@
     module.exports = { createArtifactChart: createArtifactChart };
   } else {
     root.createArtifactChart = createArtifactChart;
+    root.animateAnswerCharts = function (answer) {
+      if (!motionAllowed()) return;
+      for (const chart of answer.querySelectorAll('.artifact-chart:not([data-chart-enter])')) {
+        const marks = chart.querySelectorAll('.artifact-chart__point');
+        const stagger = chart.classList.contains('artifact-chart--bar') ? 210 : 410;
+        marks.forEach((mark, i) => mark.style.setProperty('--chart-delay', (i * stagger / marks.length) + 'ms'));
+        chart.dataset.chartEnter = 'running';
+        const animations = chart.getAnimations({ subtree: true });
+        Promise.allSettled(animations.map(a => a.finished)).then(() => { chart.dataset.chartEnter = 'done'; });
+      }
+    };
   }
 })(typeof globalThis !== "undefined" ? globalThis : this);

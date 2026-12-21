@@ -1,0 +1,29 @@
+.artifact-chart { position: relative; }
+.artifact-chart__line { stroke-linecap: round; stroke-linejoin: round; pointer-events: none; }
+.artifact-chart__tooltip {
+  position: absolute; top: 0; left: 0; z-index: 2; pointer-events: none; user-select: none; visibility: hidden;
+  max-width: min(230px, calc(100% - 16px)); padding: 6px 10px; overflow-wrap: anywhere;
+  border: 1px solid var(--tint-line); border-radius: 8px; background: var(--panel); color: var(--text);
+  font-size: 13px; font-weight: 600; box-shadow: 0 5px 16px var(--shadow);
+  transform: translate(calc(var(--chart-tip-x, 0px) - 50%), var(--chart-tip-y, 0px));
+}
+.artifact-chart__tooltip[data-visible] { visibility: visible; }
+@media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
+  .artifact-chart__point { transform-box: fill-box; transform-origin: center; transition: scale 180ms ease, filter 170ms ease; }
+  .artifact-chart--line .artifact-chart__point:is(:hover, :focus-visible, [aria-pressed='true']) { scale: 1.32; }
+  .artifact-chart--bar .artifact-chart__point:is(:hover, :focus-visible, [aria-pressed='true']) { filter: brightness(1.15); }
+  .artifact-chart__tooltip[data-visible] { transition: transform 170ms var(--motion-out); }
+  .artifact-chart--bar[data-chart-enter='running'] .artifact-chart__point {
+    transform-origin: bottom; animation: chart-grow 420ms var(--motion-out) var(--chart-delay) backwards;
+  }
+  .artifact-chart--bar .artifact-chart__point[data-negative='true'] { transform-origin: top; }
+  .artifact-chart[data-chart-enter='running'] .artifact-chart__line {
+    stroke-dasharray: 1; animation: chart-draw 560ms ease-out;
+  }
+  .artifact-chart--line[data-chart-enter='running'] .artifact-chart__point {
+    animation: chart-pop 280ms var(--motion-spring) var(--chart-delay) backwards;
+  }
+}
+@keyframes chart-grow { from { transform: scaleY(.02); } }
+@keyframes chart-draw { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
+@keyframes chart-pop { from { opacity: 0; transform: scale(.25); } }

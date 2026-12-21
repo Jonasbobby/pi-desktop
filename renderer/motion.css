@@ -1,0 +1,110 @@
+.dismissed-item {
+  position: fixed; z-index: 20; pointer-events: none; padding: 6px 9px; font-size: 13px;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; background: var(--panel); border-radius: 8px;
+}
+.prompt-cards { display: flex; flex-wrap: wrap; justify-content: center; gap: 9px; margin-top: 21px; }
+.prompt-cards button { display: inline-flex; gap: 9px; align-items: center; padding: 11px 14px; font-size: 13px; }
+.prompt-cards svg { width: 19px; height: 19px; fill: none; stroke: var(--accent); stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.prompt-cards button:hover { border-color: var(--accent); }
+.code-copy-button[data-feedback="copied"] .code-copy-icon { display: none; }
+.code-copy-button[data-feedback="copied"]::after { content: '✓'; color: var(--tint-text); }
+@property --tool-progress { syntax: '<percentage>'; inherits: false; initial-value: 0%; }
+@media (forced-colors: none) {
+  .model-filter-item input[type="checkbox"] {
+    appearance: none; width: 33px; height: 19px; flex: none; padding: 2px; border-radius: 20px; cursor: pointer;
+    border: 1px solid var(--muted); background: var(--base); display: inline-flex; align-items: center;
+  }
+  .model-filter-item input[type="checkbox"]::before {
+    content: ''; width: 13px; height: 13px; border-radius: 50%; background: var(--muted);
+  }
+  .model-filter-item input:checked { background: var(--accent); border-color: var(--accent); }
+  .model-filter-item input:checked::before { translate: 14px 0; background: var(--on-accent); }
+  .answer-checklist-box {
+    appearance: none; padding: 0; border: 1.5px solid var(--muted); border-radius: 5px;
+    display: grid; place-items: center; background: var(--base);
+  }
+  .answer-checklist-box:checked { background: var(--accent); border-color: var(--accent); }
+  .answer-checklist-box:checked::before {
+    content: ''; width: 9px; height: 5px; border: solid var(--on-accent); border-width: 0 0 2px 2px;
+    transform: translateY(-1px) rotate(-45deg);
+  }
+}
+@media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
+  :root { --motion-spring: cubic-bezier(.22,1.35,.38,1); --motion-out: cubic-bezier(.2,.8,.24,1); }
+  :is(.primary, .secondary, .nav-primary, .picker-trigger, .answer-term-chip, .attachment-remove, .subagent-tier-tab) {
+    transition: translate 175ms var(--motion-spring), scale 125ms ease, background-color 170ms, border-color 170ms;
+  }
+  :is(.primary, .secondary, .nav-primary, .picker-trigger, .answer-term-chip, .attachment-remove, .subagent-tier-tab):enabled:hover { translate: 0 -1.5px; }
+  :is(.primary, .secondary, .nav-primary, .picker-trigger, .answer-term-chip, .attachment-remove, .subagent-tier-tab):enabled:active { translate: 0; scale: .955; }
+  #new svg, #settings-open svg, .prompt-cards svg, .picker-chevron { transition: transform 230ms var(--motion-spring); }
+  #new:hover:enabled svg { transform: rotate(90deg); }
+  #settings-open:hover:enabled svg { transform: rotate(-15deg); }
+  .prompt-cards button:is(:hover, :focus-visible) svg { transform: translateY(-2px) rotate(-10deg) scale(1.13); }
+  .compose, :is(input:not([type]),input[type="text"],input[type="search"],textarea):not(#draft) {
+    transition: border-color 180ms, box-shadow 210ms, background-color 260ms;
+  }
+  .compose:focus-within, :is(input:not([type]),input[type="text"],input[type="search"],textarea):not(#draft):focus-visible {
+    border-color: var(--accent); box-shadow: 0 0 0 3px var(--tint), 0 0 18px color-mix(in srgb,var(--accent) 10%, transparent);
+  }
+  .model-filter-item input[type="checkbox"] { transition: background-color 160ms, border-color 160ms; }
+  .model-filter-item input[type="checkbox"]::before { transition: translate 260ms var(--motion-spring), background-color 160ms; }
+  .picker-panel, .context-menu, .footer-panel, .subagent-model-picker:popover-open, #commands {
+    animation: unfold-panel 180ms var(--motion-out);
+  }
+  .picker-up .picker-panel, .footer-panel, #commands { animation-name: unfold-up; }
+  dialog[open] { animation: open-dialog 210ms var(--motion-out); }
+  dialog[open]::backdrop { animation: fade-backdrop 180ms ease-out; }
+  .answer-copy[data-feedback="copied"]::after, .code-copy-button[data-feedback="copied"]::after {
+    display: block; animation: check-pop 300ms var(--motion-spring);
+  }
+  /* The active highlight moves independently of buttons, focus and scroll geometry. */
+  #projects .chat-row:has([aria-current]) { background: none; border-color: transparent; isolation: isolate; }
+  #projects .chat-row:has([aria-current])::after {
+    content: ''; position: absolute; inset: -1px; border-radius: inherit; z-index: -1; pointer-events: none;
+    background: var(--active-chat-background); border: 1px solid color-mix(in srgb,var(--accent) 12%,transparent);
+  }
+  .chat-row:has([aria-current])::before, .chat-row:has([aria-current])::after, .settings-nav-button,
+  .theme-card, .own-message, main, dialog, .settings-content {
+    transition: background-color 240ms ease, border-color 220ms ease;
+  }
+  .drop-hint:not([hidden]) { animation: drop-glow 320ms var(--motion-spring); }
+  .compose:has(.drop-hint:not([hidden])) { box-shadow: 0 0 0 3px var(--tint), 0 0 24px var(--tint); }
+  .tool-meter { transition: --tool-progress 260ms var(--motion-out); }
+  .tool-card.tests-passed > summary { position: relative; }
+  .tool-card.tests-passed > summary::after {
+    content: ''; position: absolute; pointer-events: none; inset: auto 0 -2px; height: 3px; border-radius: 5px;
+    background: linear-gradient(90deg, transparent 30%, light-dark(#12824d,#8be5ac), transparent 70%) 100% 0 / 300% 100%;
+    animation: test-gleam 820ms ease-in-out both;
+  }
+  /* Start checklist feedback only on user changes, not when saved state is loaded. */
+  .answer-checklist.user-edited .answer-checklist-progress-fill { transition: width 300ms var(--motion-out); }
+  .answer-checklist-box.user-edited:checked::before { animation: trace-check 230ms ease-out; }
+  .answer-checklist-box.user-edited + .answer-checklist-body .answer-checklist-text { transition: color 250ms; justify-self: start; max-width: 100%; }
+  .answer-checklist-box.user-edited:checked + .answer-checklist-body .answer-checklist-text {
+    animation: strike-task 300ms var(--motion-out);
+  }
+  button.answer-term-inline {
+    background-image: linear-gradient(var(--accent),var(--accent)); background-size: 0% 1.5px;
+    background-repeat: no-repeat; background-position: left bottom; transition: background-size 220ms var(--motion-out),background-color 160ms;
+  }
+  button.answer-term-inline:is(:hover,:focus-visible,[aria-expanded="true"]) {
+    background-image: linear-gradient(var(--accent),var(--accent)); background-size: 100% 1.5px;
+    background-position: left bottom; background-repeat: no-repeat; border-bottom-color: transparent;
+  }
+  .term-popover:popover-open { animation: unfold-panel 200ms var(--motion-out); }
+  .term-popover:popover-open .term-popover-section { animation: show-detail 210ms 65ms var(--motion-out) backwards; }
+  .term-popover:popover-open .term-popover-sources { animation: show-detail 200ms 120ms var(--motion-out) backwards; }
+}
+@keyframes unfold-panel { from { opacity: .2; clip-path: inset(0 0 20% 0 round 12px); } to { opacity: 1; clip-path: inset(0 0 0 0 round 10px); } }
+@keyframes unfold-up { from { opacity: .2; clip-path: inset(20% 0 0 0 round 12px); } to { opacity: 1; clip-path: inset(0 0 0 0 round 10px); } }
+@keyframes open-dialog { from { opacity: .15; scale: .975; } }
+@keyframes fade-backdrop { from { opacity: 0; } }
+@keyframes check-pop { from { opacity: .2; scale: .5; } 70% { scale: 1.16; } }
+@keyframes drop-glow { from { opacity: .4; scale: .975; } }
+@keyframes test-gleam { 0% { opacity: 0; background-position-x: 100%; } 40% { opacity: 1; } 100% { opacity: 0; background-position-x: 0%; } }
+@keyframes trace-check { from { clip-path: inset(0 100% 85% 0); } 35% { clip-path: inset(0 80% 0 0); } to { clip-path: inset(0); } }
+@keyframes strike-task {
+  from, to { text-decoration: none; background: linear-gradient(currentColor,currentColor) left center / 100% 1px no-repeat; }
+  from { background-size: 0% 1px; }
+}
+@keyframes show-detail { from { opacity: 0; translate: 0 5px; } }

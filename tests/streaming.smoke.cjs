@@ -878,6 +878,53 @@ app.whenReady().then(async () => {
   await webContents.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mouseMoved', ...pointer });
   await until(`return $('empty').querySelector('.logo').style.getPropertyValue('--tilt-x').endsWith('deg');`, 'hover did not tilt the empty logo');
   assert.deepEqual(await run(`
+    const count = testPrompts().length;
+    const suggestion = $('prompt-cards').querySelector('button');
+    suggestion.click();
+    const draft = $('draft');
+    const result = [draft.value === suggestion.dataset.prompt, document.activeElement === draft,
+      $('prompt-cards').hidden, testPrompts().length === count];
+    draft.value = '';
+    draft.dispatchEvent(new Event('input'));
+    return result;
+  `), [true, true, true, true], 'suggestion cards only fill the draft and never submit it');
+  const chartReply = ['bar', 'line'].map(type => '```pi-chart\n' + JSON.stringify({type,
+    data: [{ label: 'Montag', value: 4 }, { label: 'Dienstag', value: -2 }] }) + '\n```').join('\n\n');
+  assert.deepEqual(await run(`
+    emitTestEvent({ type: 'agent_start' });
+    emitTestEvent({ type: 'message_end', message: { role: 'user', content: 'Beispiel' } });
+    const user = transcript.lastElementChild;
+    window.fixtureSource = '';
+    delta(${JSON.stringify(chartReply)});
+    finish();
+    const charts = [...reply().querySelectorAll('.artifact-chart')];
+    const [bar, line] = charts;
+    return [user.getAnimations().some(a => a.effect.getKeyframes().some(k => k.translate)),
+      getComputedStyle(bar.querySelector('rect')).animationName,
+      getComputedStyle(bar.querySelectorAll('rect')[1]).transformOrigin,
+      getComputedStyle(line.querySelector('polyline')).animationName,
+      getComputedStyle(line.querySelector('circle')).animationName];
+  `), [true, 'chart-grow', '24px 0px', 'chart-draw', 'chart-pop'], 'only new messages enter; negative bars grow down from zero');
+  assert.deepEqual(await run(`
+    const graph = reply().querySelector('.artifact-chart--line');
+    const points = graph.querySelectorAll('circle');
+    const tip = graph.querySelector('.artifact-chart__tooltip');
+    points[0].focus();
+    const first = tip.style.getPropertyValue('--chart-tip-x');
+    points[0].dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'ArrowRight' }));
+    const second = [document.activeElement === points[1], tip.textContent, first !== tip.style.getPropertyValue('--chart-tip-x')];
+    points[1].dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'Escape' }));
+    emitTestEvent({ type: 'agent_settled', aborted: false });
+    return [...second, getComputedStyle(tip).visibility];
+  `), [true, 'Dienstag: -2', true, 'hidden'], 'keyboard navigation moves the chart tooltip and Escape dismisses it');
+  assert.equal(await run(`
+    $('settings-open').click(); $('theme-open').click();
+    $('models-open').click();
+    const changed = $('models-panel').getAnimations().length > 0;
+    $('settings-close').click();
+    return changed;
+  `), true, 'changing settings slides the new page in');
+  assert.deepEqual(await run(`
     testDraftState('main', 'logo-history');
     const historical = transcript.querySelectorAll('.answer-head .logo');
     const footer = $('status-logo');
@@ -914,6 +961,18 @@ app.whenReady().then(async () => {
     emitTestEvent({ type: 'agent_settled', aborted: true });
     return [...failed, footer.dataset.activity, footer.hasAttribute('data-motion')];
   `), ['error', 'error', 'aborted', false], 'errors shake both logos, abort never signals success');
+  assert.deepEqual(await run(`
+    emitTestEvent({ type: 'agent_start' });
+    const results = [];
+    for (const [id, failed] of [['success-case', false], ['failure-case', true]]) {
+      emitTestEvent({ type: 'tool_execution_start', toolCallId: id, toolName: 'bash', args: { command: 'npm test' } });
+      emitTestEvent({ type: 'tool_execution_end', toolCallId: id, toolName: 'bash', isError: failed,
+        result: { content: [{ type: 'text', text: 'ℹ tests 3\\nℹ pass 3\\nℹ fail 0\\n' }] } });
+      results.push(getComputedStyle(tool(id).querySelector('summary'), '::after').animationName);
+    }
+    emitTestEvent({ type: 'agent_settled', aborted: true });
+    return results;
+  `), ['test-gleam', 'none'], 'test light sweep needs a real passing summary and a successful tool result');
   await motionPreference('reduce');
   await until(`return !document.querySelector('.logo[data-motion]');`, 'reduced motion did not stop ongoing effects');
   assert.deepEqual(await run(`
@@ -924,6 +983,12 @@ app.whenReady().then(async () => {
     emitTestEvent({ type: 'agent_settled', aborted: false });
     return [wave, document.querySelectorAll('.logo svg').length, getComputedStyle($('status-logo')).animationName];
   `), [0, 0, 'none'], 'reduced motion keeps the logos still');
+  assert.equal(await run(`
+    emitTestEvent({ type: 'agent_start' });
+    emitTestEvent({ type: 'message_end', message: { role: 'assistant', content: ${JSON.stringify(chartReply)} } });
+    const graph = reply().querySelector('.artifact-chart');
+    return graph.getAnimations({subtree:true}).length;
+  `), 0, 'reduced motion also disables chart entry');
   webContents.debugger.detach();
   assert.deepEqual(pageErrors, []);
   console.log('Streaming smoke test passed: stable Markdown, coalesced updates, code, selection, interactive blocks, checklists, terms, explanations, cards, comparisons and logo motion');

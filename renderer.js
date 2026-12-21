@@ -226,11 +226,11 @@ function decorateCodeBlocks(fragment, streaming, deferSyntax) {
     button.append(icon);
     let feedbackTimer;
     button.onclick = async () => {
-      try { await api['copy-code'](streaming ? code.textContent : source); feedback.textContent = 'Kopiert'; }
-      catch { feedback.textContent = 'Kopieren fehlgeschlagen'; }
+      try { await api['copy-code'](streaming ? code.textContent : source); feedback.textContent = 'Kopiert'; button.dataset.feedback = 'copied'; }
+      catch { feedback.textContent = 'Kopieren fehlgeschlagen'; delete button.dataset.feedback; }
       if (!button.isConnected) return;
       clearTimeout(feedbackTimer);
-      feedbackTimer = setTimeout(() => { feedback.textContent = ''; }, 1800);
+      feedbackTimer = setTimeout(() => { feedback.textContent = ''; delete button.dataset.feedback; }, 1800);
     };
     header.append(label, feedback, button);
     pre.replaceWith(block);
@@ -588,7 +588,10 @@ async function refreshChatChecklists() {
 chat.addEventListener('change', event => {
   const box = event.target instanceof HTMLInputElement && event.target.classList.contains('answer-checklist-box') ? event.target : null;
   if (!box) return;
-  syncChecklistSection(box.closest('.answer-checklist'));
+  const section = box.closest('.answer-checklist');
+  box.classList.add('user-edited');
+  section?.classList.add('user-edited');
+  syncChecklistSection(section);
   const itemKey = checklistBoxKeys.get(box);
   if (!itemKey) return;
   const checked = Boolean(box.checked);
@@ -956,6 +959,7 @@ function sync() {
   if (settingsPanelActive('local')) localModels.sync();
   thinkingPicker.disable(!ready || unavailable || !currentModel || (activeThinking?.levels.length ?? 0) <= 1);
   draft.readOnly = sending;
+  $('prompt-cards').hidden = !ready || !activeChat || unavailable || Boolean(draft.value || attachments.length);
   $('attach').disabled = !canReadAttachments() || attachments.length >= 4;
   $('attachment-status').hidden = !attachmentLoad?.pdf;
   for (const button of $('attachments').querySelectorAll('button')) button.disabled = sending;
@@ -1012,7 +1016,10 @@ function renderModels() {
   });
   const fallback = activeTemplate ? { label: `Vorlage: ${activeTemplate.name}`, detail: `${activeTemplate.provider}/${activeTemplate.modelId}` }
     : { label: models.length ? 'Modell auswählen' : 'Kein Modell verfügbar' };
+  const label = $('model').querySelector('.picker-value');
+  const previous = label.textContent;
   modelPicker.set([...templateRows, ...modelRows], activeTemplate ? `template:${activeTemplate.id}` : index, fallback);
+  if (currentModel && previous && label.textContent !== previous) uiMotion.reveal(label);
   if (settingsPanelActive('models') && pendingVisibleModels) renderModelVisibility();
   subagentSettings.refresh();
   renderThinking();
@@ -1075,12 +1082,19 @@ function activeWorkspaceKey() { return temporary ? undefined : general ? 'genera
 function saveExpandedProjects() {
   try { localStorage.setItem(expandedProjectsKey, JSON.stringify([...expandedProjects])); } catch { /* Expansion still applies for this window. */ }
 }
+function projectPositions() {
+  return uiMotion.captureRows($('projects'), '.project-group', group => group.querySelector('.project-toggle')?.dataset.projectToggle);
+}
 function toggleWorkspace(key) {
-  if (expandedProjects.has(key)) expandedProjects.delete(key);
+  const collapsing = expandedProjects.has(key);
+  const slide = collapsing && projectPositions();
+  if (collapsing) expandedProjects.delete(key);
   else expandedProjects.add(key);
   saveExpandedProjects();
   listProjects();
   renderChats();
+  if (collapsing) slide();
+  else if (activeWorkspaceKey() === key) uiMotion.folder($('chat-list'));
   document.querySelector(`[data-project-toggle="${CSS.escape(key)}"]`)?.focus({ preventScroll: true });
 }
 let draggedProject;
@@ -1094,8 +1108,10 @@ async function moveProject(project, anchor, after) {
   sync();
   try {
     projects = await api['project-move'](project, anchor, after);
+    const slide = projectPositions();
     listProjects();
     renderChats();
+    slide();
   } catch (error) { notice(error.message, true); }
   finally { locked = false; sync(); }
   const trigger = document.querySelector(`.project-open-button[title="${CSS.escape(project)}"]`);
@@ -1327,10 +1343,17 @@ function renderChats() {
     const org = chatOrgFor(item.id);
     const title = chatDisplayTitle(item);
     const row = mk('div', 'chat-row');
+    row.dataset.chatId = item.id;
     const select = mk('button', 'chat-select');
     select.type = 'button';
     if (item.id === activeChat) select.setAttribute('aria-current', 'true');
-    select.onclick = () => { if (item.id !== activeChat) runChange(() => api['chat-open'](item.id), true); };
+    select.onclick = async () => {
+      if (item.id === activeChat) return;
+      const current = list.querySelector('.chat-row:has([aria-current])');
+      const previousTop = current?.getBoundingClientRect().top;
+      await runChange(() => api['chat-open'](item.id), true);
+      if (item.id === activeChat) uiMotion.selectChat(previousTop);
+    };
     select.append(mk('span', 'chat-title', org.pinned ? `★ ${title}` : title));
     const date = Number.isFinite(item.updated) ? new Date(item.updated).toLocaleDateString('de-DE') : 'Noch nicht gespeichert';
     const preview = (item.name || org.title) && item.preview ? `${date} · ${item.preview}` : date;
@@ -1499,7 +1522,10 @@ async function deleteChat({ id, projectId }) {
     if (result.warning) throw new Error(result.warning);
     return;
   }
+  const slide = result.deleted && uiMotion.captureRows($('chat-list'), '.chat-row', row => row.dataset.chatId);
   if (result.deleted) {
+    uiMotion.dismiss(document.querySelector(`.chat-row[data-chat-id="${CSS.escape(id)}"]`));
+    chatEntries = chatEntries.filter(item => item.id !== id);
     delete chatOrg.chats[id];
     chatPosition.remove({ ...chatProject, sessionId: id });
     if (deletedScope.key === draftScope.key) {
@@ -1511,7 +1537,8 @@ async function deleteChat({ id, projectId }) {
     } else writeDraft(deletedScope, '', []);
   }
   if (result.state) await apply(result.state);
-  else void refreshChats();
+  else { renderChats(); void refreshChats(); }
+  if (slide) requestAnimationFrame(() => slide($('chat-list')));
   if (result.warning) notice(result.warning, true);
 }
 function setChatProject(state) {
@@ -2218,6 +2245,9 @@ function toolResult(id, name, content, failed, live = busy, details) {
   tool.phase = failed ? 'failed' : 'done';
   tool.durationMs = tool.startedAt ? Date.now() - tool.startedAt : 0;
   const finalProgress = extractToolProgress(tool.name, content);
+  const passed = live && !failed && finalProgress?.kind === 'tests' && finalProgress.passed > 0
+    && !finalProgress.failed && (!finalProgress.total || finalProgress.current === finalProgress.total);
+  if (passed && motionAllowed()) tool.item.classList.add('tests-passed');
   if (finalProgress) tool.progress = finalProgress;
   renderToolStatus(tool);
   showToolOutput(tool, content);
@@ -2248,6 +2278,7 @@ function showMessage(message, live = busy) {
         bindAnswerChecklists(view.article, text);
       }
       addAnswer(view, live);
+      if (live) animateAnswerCharts(view.text);
     } else {
       view.markdown?.dispose();
       view.article.remove();
@@ -2263,6 +2294,7 @@ function showMessage(message, live = busy) {
     chatMedia.userText(view.text, textOf(content) || (images ? '' : '[Anhang]'));
     if (images) view.text.append(images);
     add(view.article);
+    if (live && role === 'user') uiMotion.reveal(view.article, '0 20px');
     return view;
   } else if (role === 'toolResult') {
     toolResult(message.toolCallId, message.toolName, content, message.isError, live, message.details);
@@ -2309,7 +2341,11 @@ function stream(update, message) {
       onFlush(complete) {
         if (!complete) return;
         const record = answerData.get(view.article);
-        if (record?.source) bindAnswerChecklists(view.article, record.source);
+        // Selection can defer the final DOM update beyond message_end.
+        if (record?.source) {
+          bindAnswerChecklists(view.article, record.source);
+          animateAnswerCharts(view.text);
+        }
       },
     }) };
   }
@@ -3057,8 +3093,11 @@ function selectSettingsPanel(panel, { focus = false } = {}) {
   if (activeSettingsPanel === 'providers' && !providerBusy) { providerPicker.close(); clearAuthPanel(); }
   if (activeSettingsPanel === 'templates') templateView.closePicker();
   if (activeSettingsPanel === 'subagents') subagentSettings.closePicker(false);
+  const panels = Object.keys(settingsPanels);
+  const forward = panels.indexOf(panel) > panels.indexOf(activeSettingsPanel);
   activeSettingsPanel = panel;
   for (const [name, node] of Object.entries(settingsPanels)) node.hidden = name !== panel;
+  if (settingsDialog.open) uiMotion.reveal(settingsPanels[panel], forward ? '14px 0' : '-14px 0');
   for (const button of settingsDialog.querySelectorAll('.settings-nav-button')) {
     if (button.dataset.settingsPanel === panel) button.setAttribute('aria-current', 'true');
     else button.removeAttribute('aria-current');
@@ -3356,6 +3395,13 @@ async function switchThinking(level) {
   catch (error) { notice(error.message, true); }
   finally { locked = false; renderModels(); sync(); }
 }
+$('prompt-cards').onclick = event => {
+  const suggestion = event.target.closest('button[data-prompt]');
+  if (!suggestion || draft.value || sending || draft.readOnly) return;
+  draft.value = suggestion.dataset.prompt;
+  draft.dispatchEvent(new Event('input', { bubbles: true }));
+  draft.focus();
+};
 draft.oninput = () => { queueDraftSave(); updateCommands(); sync(); };
 draft.onfocus = () => { updateCommands(); sync(); };
 draft.onblur = () => { hideCommands(); sync(); };
@@ -3420,22 +3466,33 @@ function attachmentChip(kindLabel, name) {
   chip.append(mk('span', 'attachment-kind', kindLabel), mk('span', 'attachment-name', name));
   return chip;
 }
-function renderAttachments() {
+function renderAttachments(adding = false) {
   const strip = $('attachments');
+  const previousCount = strip.childElementCount;
   strip.replaceChildren();
   for (const [index, attachment] of attachments.entries()) {
     const item = mk('div', 'attachment');
     const remove = mk('button', 'attachment-remove', '×');
     remove.type = 'button';
     remove.setAttribute('aria-label', `${attachment.name} entfernen`);
-    remove.onclick = () => { attachments.splice(index, 1); setAttachmentError(); renderAttachments(); sync(); };
+    remove.onclick = () => {
+      const slide = uiMotion.captureRows(strip, '.attachment', node => node.attachment);
+      uiMotion.dismiss(item);
+      attachments.splice(index, 1);
+      setAttachmentError(); renderAttachments(); sync();
+      slide();
+      const next = strip.children[Math.min(index, strip.childElementCount - 1)];
+      (next?.querySelector('button') || $('attach')).focus({ preventScroll: true });
+    };
     const preview = attachment.kind === 'file' ? attachmentChip(attachment.format === 'pdf' ? 'PDF-Text' : 'Datei', attachment.name)
       : attachment.kind === 'link' ? attachmentChip('Weblink', attachment.name)
       : imagePreview(attachment);
     if (preview) item.append(preview);
     item.append(remove);
     item.title = attachment.kind === 'link' ? attachment.url : attachment.name;
+    item.attachment = attachment;
     strip.append(item);
+    if (adding && index >= previousCount) uiMotion.play(item, { opacity: [.15, 1], scale: [.87, 1.035, 1] });
   }
   strip.hidden = !attachments.length;
 }
@@ -3505,7 +3562,7 @@ async function addAttachments(files) {
     if (attachmentLoad === load) {
       if (sameDraft()) setAttachmentError(error);
       attachmentLoad = undefined;
-      renderAttachments();
+      renderAttachments(true);
       sync();
     }
   }
@@ -3534,7 +3591,7 @@ $('link-form').onsubmit = event => {
   attachments.push({ kind: 'link', name: url.hostname, url: url.href });
   $('link-attach').close();
   setAttachmentError();
-  renderAttachments();
+  renderAttachments(true);
   sync();
 }
 $('attach').onclick = event => {
@@ -3582,7 +3639,7 @@ function finishTextPaste(asAttachment) {
     let name = 'Eingefügter Text.txt';
     for (let number = 2; attachments.some(item => item.name === name); number++) name = `Eingefügter Text ${number}.txt`;
     attachments.push({ kind: 'file', name, text: paste.text });
-    renderAttachments();
+    renderAttachments(true);
     saveDraft();
     sync();
     return;
@@ -3783,6 +3840,7 @@ async function sendPrompt(queueMode) {
     modelPicker.open();
     return;
   }
+  uiMotion.fly(sendButton.querySelector('svg'));
   const desktop = source === 'desktop', wasBusy = busy;
   if (queueMode) draft.focus();
   sending = true;
