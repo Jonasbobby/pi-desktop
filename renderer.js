@@ -3,6 +3,15 @@ const chat = $('chat'), scroll = $('scroll'), draft = $('draft'), ask = $('ask')
 const api = window.pi, commandMenu = $('commands');
 const chatPosition = createChatPosition(scroll, chat, () => localStorage), anchorOccurrences = new Map();
 const chatScroller = createChatScroller(scroll, chat, $('chat-jump-end'));
+const chatColumn = $('chat-column'), composerFooter = chatColumn?.querySelector('footer');
+if (chatColumn && composerFooter && typeof ResizeObserver === 'function') {
+  const syncComposerDockHeight = () => {
+    const height = Math.ceil(composerFooter.getBoundingClientRect().height);
+    if (height > 0) chatColumn.style.setProperty('--composer-dock-height', `${height}px`);
+  };
+  syncComposerDockHeight();
+  new ResizeObserver(syncComposerDockHeight).observe(composerFooter);
+}
 window.addEventListener('beforeunload', chatPosition.save);
 let displayedGeneration, latestGeneration = 0, pendingTranscript = [], historyLoad;
 let cwd, general = false, temporary = false, ready = false, busy = false, locked = false, projects = [], partial, frame, activeQuestion;
