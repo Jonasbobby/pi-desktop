@@ -80,6 +80,7 @@ function createPicker(root, { label, placeholder, emptyBrowse = 'Keine Treffer',
       if (item.group && item.group !== visible[index - 1]?.group) {
         const heading = node('li', 'picker-group', item.group);
         heading.setAttribute('role', 'presentation');
+        heading.onmousedown = event => event.preventDefault();
         rows.push(heading);
       }
       if (item.group) optionNodes[index].setAttribute('aria-label', [item.group, item.label, item.detail, item.badge].filter(Boolean).join(' · '));
@@ -109,6 +110,7 @@ function createPicker(root, { label, placeholder, emptyBrowse = 'Keine Treffer',
     search.removeAttribute('aria-activedescendant');
     if (restoreFocus && !trigger.disabled) trigger.focus({ preventScroll: true });
   }
+  trigger.onmousedown = event => { if (!panel.hidden) event.preventDefault(); };
   trigger.onclick = () => panel.hidden ? open() : close(true);
   trigger.onkeydown = event => {
     if (['ArrowDown', 'ArrowUp'].includes(event.key)) { event.preventDefault(); open(); }
@@ -124,7 +126,10 @@ function createPicker(root, { label, placeholder, emptyBrowse = 'Keine Treffer',
       if (visible.length) highlight(Math.min(visible.length - 1, Math.max(0, index)));
     }
   };
-  root.addEventListener('focusout', () => queueMicrotask(() => { if (!root.contains(document.activeElement)) close(); }));
+  root.addEventListener('focusout', event => {
+    if (event.relatedTarget && root.contains(event.relatedTarget)) return;
+    queueMicrotask(() => { if (!root.contains(document.activeElement)) close(); });
+  });
   document.addEventListener('pointerdown', event => { if (!root.contains(event.target)) close(); });
 
   return {

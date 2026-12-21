@@ -43,7 +43,7 @@ draft.value = composerDrafts.read(draftScope).text;
 window.addEventListener('beforeunload', saveDraft);
 const navigation = $('navigation'), navigationToggle = $('navigation-toggle'), narrowWindow = matchMedia('(width <= 820px)');
 const contextMenu = $('context-menu');
-let contextMenuTrigger;
+let contextMenuTrigger, contextMenuToggleTrigger;
 const expandedProjectsKey = 'pi-desktop-expanded-projects';
 let expandedProjects = new Set();
 try {
@@ -388,7 +388,18 @@ function hoverAnswer(node) {
 chat.addEventListener('pointerover', event => hoverAnswer(event.target));
 chat.addEventListener('pointerout', event => hoverAnswer(event.relatedTarget));
 document.addEventListener('focusin', refreshAnswerToolbar);
-let answerDetailsScrollTop = 0;
+let answerDetailsScrollTop = 0, answerDetailsClosingTrigger, termPopoverClosingTrigger;
+document.addEventListener('pointerdown', event => {
+  answerDetailsClosingTrigger = answerDetailsTrigger && answerDetails.matches(':popover-open') && answerDetailsTrigger.contains(event.target)
+    ? answerDetailsTrigger : undefined;
+  termPopoverClosingTrigger = termPopoverTrigger && termPopover.matches(':popover-open') && termPopoverTrigger.contains(event.target)
+    ? termPopoverTrigger : undefined;
+}, true);
+function clearPopoverClosingTriggers() {
+  setTimeout(() => { answerDetailsClosingTrigger = undefined; termPopoverClosingTrigger = undefined; }, 0);
+}
+document.addEventListener('pointerup', clearPopoverClosingTriggers, true);
+document.addEventListener('pointercancel', clearPopoverClosingTriggers, true);
 function closeAnswerDetails() {
   if (answerDetails.matches(':popover-open')) answerDetails.hidePopover();
 }
@@ -408,7 +419,9 @@ window.addEventListener('resize', () => {
   closeTermPopover();
 });
 function openAnswerDetails(button, message) {
-  const wasOpen = answerDetailsTrigger === button;
+  const wasClosing = answerDetailsClosingTrigger === button;
+  answerDetailsClosingTrigger = undefined;
+  const wasOpen = wasClosing || answerDetailsTrigger === button;
   closeAnswerDetails();
   if (wasOpen) return;
   const { model, provider, longTime, isoTime } = answerMetadata(message);
@@ -449,8 +462,10 @@ $('term-popover-close').onclick = () => closeTermPopover(true);
 termPopover.onclick = event => openMarkdownLink(event, message => notice(message, true));
 function openTermPopover(button, entry) {
   if (!button || !entry) return;
-  const wasOpen = termPopoverTrigger === button && termPopover.matches(':popover-open');
-  closeTermPopover(wasOpen);
+  const wasClosing = termPopoverClosingTrigger === button;
+  termPopoverClosingTrigger = undefined;
+  const wasOpen = wasClosing || (termPopoverTrigger === button && termPopover.matches(':popover-open'));
+  closeTermPopover(wasOpen && !wasClosing);
   if (wasOpen) return;
   $('term-popover-heading').textContent = entry.term;
   $('term-popover-summary').textContent = entry.summary;
@@ -885,7 +900,7 @@ activityToggle.onclick = () => {
   setFooterPanel(activityPanel.hidden ? activityPanel : undefined);
 };
 document.addEventListener('pointerdown', event => {
-  if (!contextMenu.hidden && !contextMenu.contains(event.target)) closeContextMenu();
+  if (!contextMenu.hidden && !contextMenu.contains(event.target) && !(event.button === 0 && contextMenuToggleTrigger?.contains(event.target))) closeContextMenu();
   if (narrowWindow.matches && !navigation.hidden && !navigation.contains(event.target) && !navigationToggle.contains(event.target)) setNavigation(false);
   if (footerPanels.some(([panel, button]) => !panel.hidden && !panel.contains(event.target) && !button.contains(event.target))) setFooterPanel();
 });
@@ -1203,9 +1218,15 @@ function closeContextMenu(focusTrigger = false) {
   contextMenu.replaceChildren();
   if (focusTrigger) contextMenuTrigger?.focus({ preventScroll: true });
   contextMenuTrigger = undefined;
+  contextMenuToggleTrigger = undefined;
 }
 function showContextMenu(event, items, trigger) {
+  if (!contextMenu.hidden && contextMenuToggleTrigger === trigger && event.type !== 'contextmenu') {
+    closeContextMenu(true);
+    return;
+  }
   contextMenuTrigger = trigger;
+  contextMenuToggleTrigger = event.type !== 'contextmenu' ? trigger : undefined;
   contextMenu.replaceChildren(...items.map(item => {
     const button = mk('button', item.danger ? 'danger' : '', item.label);
     button.type = 'button';
@@ -1216,9 +1237,18 @@ function showContextMenu(event, items, trigger) {
   }));
   contextMenu.hidden = false;
   const triggerRect = trigger?.getBoundingClientRect();
-  const x = event.clientX || triggerRect?.left || 0, y = event.clientY || triggerRect?.bottom || 0;
-  contextMenu.style.left = `${Math.max(8, Math.min(x, innerWidth - contextMenu.offsetWidth - 8))}px`;
-  contextMenu.style.top = `${Math.max(8, Math.min(y, innerHeight - contextMenu.offsetHeight - 8))}px`;
+  const menuWidth = contextMenu.offsetWidth, menuHeight = contextMenu.offsetHeight;
+  let x, y;
+  if (event.type !== 'contextmenu' && triggerRect?.width) {
+    x = triggerRect.left + menuWidth <= innerWidth - 8 ? triggerRect.left : triggerRect.right - menuWidth;
+    const below = triggerRect.bottom + 4;
+    y = below + menuHeight <= innerHeight - 8 ? below : triggerRect.top - menuHeight - 4;
+  } else {
+    x = event.clientX || triggerRect?.left || 0;
+    y = event.clientY || triggerRect?.bottom || 0;
+  }
+  contextMenu.style.left = `${Math.max(8, Math.min(x, innerWidth - menuWidth - 8))}px`;
+  contextMenu.style.top = `${Math.max(8, Math.min(y, innerHeight - menuHeight - 8))}px`;
   contextMenu.querySelector('button:not(:disabled)')?.focus({ preventScroll: true });
 }
 contextMenu.addEventListener('keydown', event => {
@@ -2516,7 +2546,7 @@ async function stopRequest(mode) {
 stopButton.onclick = () => {
   if ($('pending-list').childElementCount) {
     hideCommands();
-    setFooterPanel(stopChoice, $('stop-current'));
+    setFooterPanel(stopChoice.hidden ? stopChoice : undefined, stopChoice.hidden ? $('stop-current') : stopButton);
   } else void stopRequest('current');
 };
 $('stop-current').onclick = () => stopRequest('current');
@@ -3826,7 +3856,7 @@ async function sendPrompt(queueMode) {
   }
   hideCommands();
   if (busy && !queueMode) {
-    setFooterPanel(queueChoice, $('queue-later'));
+    setFooterPanel(queueChoice.hidden ? queueChoice : undefined, queueChoice.hidden ? $('queue-later') : sendButton);
     return;
   }
   setFooterPanel();

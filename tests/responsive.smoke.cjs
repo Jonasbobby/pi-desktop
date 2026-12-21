@@ -307,7 +307,7 @@ app.whenReady().then(async () => {
   webContents.setZoomFactor(1.25);
   await waitForViewport(520, 400);
   for (const accent of ['purple', 'white', 'green']) {
-    await inPage(`document.querySelector('input[name="desktop-accent"][value="${accent}"]').click(); $('send').click();`);
+    await inPage(`document.querySelector('input[name="desktop-accent"][value="${accent}"]').click(); if ($('queue-choice').hidden) $('send').click();`);
     const metrics = await layout();
     assert.ok(metrics.chat >= 120 && metrics.model >= 60 && metrics.controls && metrics.stop && metrics.queueChoice,
       `${accent} at 125% zoom: ${JSON.stringify(metrics)}`);
@@ -866,6 +866,53 @@ app.whenReady().then(async () => {
     assert.ok(attempt < 99, 'agent template was not detached');
   }
   assert.deepEqual(await inPage(`return [currentModel.provider, activeThinking.level];`), ['alternative', 'off']);
+  window.setContentSize(1180, 800);
+  await waitForViewport(1180, 800);
+  webContents.focus();
+  async function realClick(selector) {
+    const pos = await inPage(`
+      const el = document.querySelector(${JSON.stringify(selector)});
+      if (!el) throw new Error('Missing element: ' + ${JSON.stringify(selector)});
+      const r = el.getBoundingClientRect();
+      return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) };
+    `);
+    webContents.sendInputEvent({ type: 'mouseMove', x: pos.x, y: pos.y });
+    webContents.sendInputEvent({ type: 'mouseDown', x: pos.x, y: pos.y, button: 'left', clickCount: 1 });
+    await new Promise(resolve => setTimeout(resolve, 25));
+    webContents.sendInputEvent({ type: 'mouseUp', x: pos.x, y: pos.y, button: 'left', clickCount: 1 });
+    await new Promise(resolve => setTimeout(resolve, 40));
+  }
+  async function assertRealToggle(label, selector, openExpr) {
+    const states = [];
+    for (let i = 0; i < 4; i++) {
+      await realClick(selector);
+      states.push(await inPage(`return ${openExpr};`));
+    }
+    assert.deepEqual(states, [true, false, true, false], `${label} must close cleanly when its trigger is clicked again`);
+  }
+  await assertRealToggle('model picker', '#model .picker-trigger', '!document.querySelector("#model .picker-panel").hidden');
+  await assertRealToggle('attach menu', '#attach', '!$("context-menu").hidden');
+  await assertRealToggle('chat-more menu', '#chat-more', '!$("context-menu").hidden');
+  await inPage(`
+    const assistant = document.querySelector('#chat article.assistant');
+    assistant.scrollIntoView();
+    assistant.dispatchEvent(new PointerEvent('pointerover', { bubbles: true }));
+  `);
+  await new Promise(resolve => setTimeout(resolve, 30));
+  await assertRealToggle('answer details popover', '#answer-more', '$("answer-details").matches(":popover-open")');
+  await inPage(`
+    emitTestEvent({ type: 'agent_start' });
+    emitTestEvent({ type: 'queue_update', steering: ['Test'], followUp: [] });
+    $('draft').value = 'Hallo';
+    $('draft').dispatchEvent(new Event('input'));
+  `);
+  await assertRealToggle('queue choice panel', '#send', '!$("queue-choice").hidden');
+  await assertRealToggle('stop choice panel', '#stop', '!$("stop-choice").hidden');
+  await inPage(`
+    emitTestEvent({ type: 'agent_settled', aborted: false });
+    $('draft').value = '';
+    $('draft').dispatchEvent(new Event('input'));
+  `);
   assert.deepEqual(pageErrors, []);
   console.log('Responsive layout, model availability, composer and settings smoke test passed');
   app.exit(0);
