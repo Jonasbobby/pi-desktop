@@ -854,7 +854,78 @@ app.whenReady().then(async () => {
   assert.ok(copied16d.indexOf('Stack (Schnell)') < copied16d.indexOf('Heap (Flexibel)'), 'copied text keeps column order');
   assert.ok(copied16d.includes('- Besonderheit: —'), 'copied text keeps em-dash for empty comparison value');
 
+  // Drive real lifecycle events. Finish one-shot animations explicitly instead of sleeping.
+  webContents.debugger.attach('1.3');
+  const motionPreference = value => webContents.debugger.sendCommand('Emulation.setEmulatedMedia', {
+    features: [{ name: 'prefers-reduced-motion', value }, { name: 'forced-colors', value: 'none' }],
+  });
+  await motionPreference('no-preference');
+  assert.equal(await run(`
+    emitTestEvent({ type: 'snapshot', state: {
+      cwd: 'C:/layout-fixture/main', sessionId: 'logo-empty', messages: [], busy: false,
+      models: [{ provider: 'offline', id: 'test' }], model: { provider: 'offline', id: 'test' }, commands: []
+    } });
+    const logo = $('empty').querySelector('.logo');
+    const motion = logo.dataset.motion;
+    for (const a of logo.getAnimations({subtree:true})) a.finish();
+    return motion;
+  `), 'unfold', 'a new empty chat unfolds its logo');
+  await until(`return getComputedStyle($('empty').querySelector('.logo')).animationName === 'pi-breathe';`, 'empty logo did not start breathing');
+  const pointer = await run(`
+    const r = $('empty').querySelector('.logo').getBoundingClientRect();
+    return { x: Math.round(r.left + r.width / 4), y: Math.round(r.top + r.height / 4) };
+  `);
+  await webContents.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mouseMoved', ...pointer });
+  await until(`return $('empty').querySelector('.logo').style.getPropertyValue('--tilt-x').endsWith('deg');`, 'hover did not tilt the empty logo');
+  assert.deepEqual(await run(`
+    testDraftState('main', 'logo-history');
+    const historical = transcript.querySelectorAll('.answer-head .logo');
+    const footer = $('status-logo');
+    return [historical.length, [...historical].every(el => !el.dataset.motion && !el.childElementCount),
+      footer.offsetWidth, getComputedStyle(footer).animationName];
+  `), [24, true, 21, 'pi-breathe'], 'old answers are static; only the ready logo breathes');
+  assert.deepEqual(await run(`
+    const footer = $('status-logo');
+    emitTestEvent({ type: 'agent_start' });
+    emitTestEvent({ type: 'message_update', assistantMessageEvent: { type: 'thinking_start' } });
+    const wave = footer.querySelector('svg');
+    const thinking = [footer.dataset.activity, footer.getAnimations({subtree:true}).length];
+    emitTestEvent({ type: 'message_update', assistantMessageEvent: { type: 'thinking_delta', delta: 'Analyse' } });
+    const stable = wave === footer.querySelector('svg');
+    emitTestEvent({ type: 'message_update', assistantMessageEvent: { type: 'thinking_delta',
+      delta: '\\n[Antigravity tool: Reading renderer.js — in_progress]\\n' } });
+    const work = [footer.dataset.activity, getComputedStyle(footer, '::after').animationName];
+    emitTestEvent({ type: 'message_end', message: { role: 'assistant', content: 'Fertig' } });
+    const logo = transcript.lastElementChild.querySelector('.logo');
+    emitTestEvent({ type: 'agent_settled', aborted: false });
+    const result = [...thinking, stable, ...work, logo.dataset.motion, footer.dataset.motion];
+    for (const a of logo.getAnimations({subtree:true})) a.finish();
+    return result;
+  `), ['thinking', 7, true, 'working', 'pi-scan', 'unfold', 'success'],
+    'the wave persists across deltas, tool markers switch to the scanner, and a quick answer unfolds first');
+  await until(`return transcript.lastElementChild.querySelector('.logo').dataset.motion === 'success';`, 'fast answer never snapped into place');
+  assert.deepEqual(await run(`
+    const footer = $('status-logo');
+    emitTestEvent({ type: 'agent_start' });
+    emitTestEvent({ type: 'message_end', message: { role: 'assistant', content: 'Teilantwort', stopReason: 'error', errorMessage: 'Testfehler' } });
+    emitTestEvent({ type: 'agent_settled', aborted: false });
+    const failed = [footer.dataset.motion, [...transcript.querySelectorAll('.answer-head .logo')].at(-1).dataset.motion];
+    emitTestEvent({ type: 'agent_start' });
+    emitTestEvent({ type: 'agent_settled', aborted: true });
+    return [...failed, footer.dataset.activity, footer.hasAttribute('data-motion')];
+  `), ['error', 'error', 'aborted', false], 'errors shake both logos, abort never signals success');
+  await motionPreference('reduce');
+  await until(`return !document.querySelector('.logo[data-motion]');`, 'reduced motion did not stop ongoing effects');
+  assert.deepEqual(await run(`
+    emitTestEvent({ type: 'agent_start' });
+    emitTestEvent({ type: 'message_update', assistantMessageEvent: { type: 'thinking_start' } });
+    const wave = $('status-logo').childElementCount;
+    emitTestEvent({ type: 'message_end', message: { role: 'assistant', content: 'Ohne Animation' } });
+    emitTestEvent({ type: 'agent_settled', aborted: false });
+    return [wave, document.querySelectorAll('.logo svg').length, getComputedStyle($('status-logo')).animationName];
+  `), [0, 0, 'none'], 'reduced motion keeps the logos still');
+  webContents.debugger.detach();
   assert.deepEqual(pageErrors, []);
-  console.log('Streaming smoke test passed: stable Markdown, coalesced updates, code, selection, interactive blocks, checklists, terms, explanations, cards and comparisons');
+  console.log('Streaming smoke test passed: stable Markdown, coalesced updates, code, selection, interactive blocks, checklists, terms, explanations, cards, comparisons and logo motion');
   app.exit(0);
 }).catch(error => { console.error(error); app.exit(1); }).finally(() => clearTimeout(deadline));

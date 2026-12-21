@@ -71,7 +71,6 @@ app.whenReady().then(async () => {
     const quota = document.createElement('span');
     quota.style.setProperty('--quota-used', '38%');
     document.getElementById('quota-used').append(quota);
-    document.getElementById('status').title = 'Bereit';
     const failures = [], minimums = { text: 99, muted: 99, tintText: 99, onAccent: 99, accentPanel: 99,
       mainCode: 99, detailCode: 99, detailPanel: 99 };
     for (const appearance of ['light', 'dark']) {
@@ -88,7 +87,7 @@ app.whenReady().then(async () => {
         const mode = appearance === 'dark' ? 0 : 1;
         if (hex(main) + ' ' + hex(detail) !== expected[accent][mode] || code.firstChild === null
           || getComputedStyle(code.firstChild).color !== main || getComputedStyle(code.lastChild).color !== detail
-          || style('#git-branch svg').color !== detail || style('#status', '::before').backgroundColor !== detail
+          || style('#git-branch svg').color !== detail || style('#status-logo').backgroundImage !== logo
           || !getComputedStyle(quota, '::after').backgroundImage.includes(detail)) failures.push({ appearance, accent, main, detail });
         for (const option of accents) {
           const card = option.parentElement;

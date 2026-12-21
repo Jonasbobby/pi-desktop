@@ -294,7 +294,9 @@ function card(type, label) {
   if (heading) {
     if (type === 'assistant') {
       heading.classList.add('answer-head');
-      heading.append(mk('span', 'answer-name', label));
+      const logo = mk('span', 'logo');
+      logo.setAttribute('aria-hidden', 'true');
+      heading.append(logo, mk('span', 'answer-name', label));
     } else heading.textContent = label;
     article.append(heading);
   }
@@ -669,6 +671,7 @@ function notice(text, error = false) {
   add(mk('article', error ? 'notice error' : 'notice', String(text)));
 }
 let currentStatus = 'Projekt auswählen';
+let turnAnswerLogo, turnOutcome, statusLogoStarted = false;
 let liveActivityLabel = '', liveActivityKey = '', liveActivitySince = 0, liveStatusTimer;
 const streamThinking = new Map();
 function refreshPendingToolTimers() {
@@ -691,6 +694,10 @@ function renderStatus() {
   if (status.textContent !== text) status.textContent = text;
   if (status.dataset.state !== state) status.dataset.state = state;
   status.title = text;
+  if (state !== 'running') logoMotion.activity(state);
+  else if (choices.size || activeQuestion || liveActivityKey.startsWith('retry:')) logoMotion.activity('waiting');
+  else if (liveActivityKey === 'thinking' && !pendingTools.size && !activeSubagents.size) logoMotion.activity('thinking');
+  else logoMotion.activity('working');
 }
 function stopLiveActivity() {
   if (liveStatusTimer) clearInterval(liveStatusTimer);
@@ -725,11 +732,16 @@ function placeNavigationToggle() {
   if (inBrand) target.append(navigationToggle);
   else target.prepend(navigationToggle);
 }
+let brandLogoStarted = false;
 function setNavigation(open, focus = false, animate = true) {
   const hadFocus = navigation.contains(document.activeElement);
   document.body.classList.toggle('navigation-motion', animate);
   navigation.inert = !open;
   navigation.hidden = !open;
+  if (open && !brandLogoStarted) {
+    logoMotion.play(navigation.querySelector('.brand .logo'), 'unfold');
+    brandLogoStarted = true;
+  }
   placeNavigationToggle();
   navigationToggle.setAttribute('aria-expanded', String(open));
   navigationToggle.title = open ? 'Navigation ausblenden' : 'Navigation einblenden';
@@ -1806,6 +1818,8 @@ function finishPendingTools(status = 'Ohne Ergebnis', phase = 'interrupted') {
   pendingTools.clear();
 }
 function resetChat() {
+  turnAnswerLogo = turnOutcome = undefined;
+  logoMotion.activity('idle');
   closeTextPaste();
   cancelPdfAttachment();
   if (usageDialog.open) usageDialog.close();
@@ -1925,7 +1939,12 @@ async function apply(state) {
   renderChats();
   if (state.cwd) { void refreshChats(); void refreshFavoriteIndexes(); void refreshChatChecklists(); }
   showStatus(busy ? 'Pi arbeitet …' : !ready ? 'Projekt auswählen' : activeChat ? 'Bereit' : 'Kein Chat geöffnet');
+  if (!statusLogoStarted) {
+    statusLogoStarted = true;
+    if (!busy) logoMotion.play(logoMotion.status, 'unfold');
+  }
   if (state.cwd) {
+    if (activeChat && !$('empty').hidden) logoMotion.play($('empty').querySelector('.logo'), 'unfold');
     refreshGitBranch();
     chatPosition.open(state);
     jumpToSearchHit(state.searchJump, load.searchView);
@@ -2203,6 +2222,11 @@ function toolResult(id, name, content, failed, live = busy, details) {
   renderToolStatus(tool);
   showToolOutput(tool, content);
 }
+function addAnswer(view, live) {
+  if (view.article.isConnected) return;
+  add(view.article);
+  if (live) logoMotion.play(view.heading.querySelector('.logo'), 'unfold');
+}
 function showMessage(message, live = busy) {
   if (!message) return;
   const { role, content } = message;
@@ -2223,7 +2247,7 @@ function showMessage(message, live = busy) {
         finishAnswerHeader(view, message, text, metadata);
         bindAnswerChecklists(view.article, text);
       }
-      if (!view.article.isConnected) add(view.article);
+      addAnswer(view, live);
     } else {
       view.markdown?.dispose();
       view.article.remove();
@@ -2257,7 +2281,7 @@ function takePartial() {
 function stream(update, message) {
   if (update?.type === 'thinking_start') {
     streamThinking.set(update.contentIndex ?? 0, '');
-    setLiveActivity('Pi denkt nach …');
+    setLiveActivity('Pi denkt nach …', 'thinking');
     return;
   }
   if (update?.type === 'thinking_delta' || update?.type === 'thinking_end') {
@@ -2267,8 +2291,8 @@ function stream(update, message) {
       : (streamThinking.get(index) || '') + (update.delta || '');
     const bounded = raw.length > 16384 ? raw.slice(-16384) : raw;
     streamThinking.set(index, bounded);
-    const activity = extractThinkingActivity(bounded);
-    if (activity) setLiveActivity(activity);
+    const activity = thinkingActivity(bounded);
+    if (activity.label) setLiveActivity(activity.label, activity.thinking ? 'thinking' : '');
     return;
   }
   if (update?.type === 'toolcall_start') {
@@ -2298,7 +2322,7 @@ function stream(update, message) {
     frame = undefined;
     if (partial !== view) return;
     view.markdown.update(view.blocks.filter(Boolean).join('\n\n'));
-    if (!view.article.isConnected) add(view.article);
+    addAnswer(view, true);
   });
 }
 function selectQuestionOption(req, id) {
@@ -2401,7 +2425,6 @@ function showChoice(event) {
   form.append(field);
   view.text.append(form);
   add(view.article);
-  showStatus('Pi wartet auf deine Auswahl …');
   let timer;
   const finish = (answer, status, reply = false) => {
     if (!choices.delete(event.id)) return;
@@ -2411,6 +2434,7 @@ function showChoice(event) {
     if (reply) api.reply(event.id, answer).catch(error => notice(error.message, true));
   };
   choices.set(event.id, () => finish(null, 'Abgebrochen'));
+  showStatus('Pi wartet auf deine Auswahl …');
   if (event.timeout) timer = setTimeout(() => finish(null, 'Zeit abgelaufen'), event.timeout);
   const selected = () => ({
     indexes: inputs.filter(input => input.checked).map(input => Number(input.value)),
@@ -3685,6 +3709,7 @@ function applyAccent(value) {
   const root = document.documentElement;
   root.dataset.accent = value;
   root.style.setProperty('--pi-logo', foldedLogo.image(value));
+  foldedLogo.palettes[value].forEach((color, i) => root.style.setProperty(`--pi-layer-${i}`, color));
   $('theme-current').textContent = accentNames[value];
   $('pair-main').textContent = pairNames[value][0];
   $('pair-secondary').textContent = pairNames[value][1];
@@ -3808,6 +3833,7 @@ async function sendPrompt(queueMode) {
       saveDraft();
     }
     showStatus(busy ? 'Pi arbeitet …' : ready ? 'Bereit' : 'Verbindung getrennt');
+    if (!wasBusy) logoMotion.finish(logoMotion.status, 'error');
     if (allAttachments.length) setAttachmentError(error.message);
     else notice(error.message, true);
   } finally { sending = false; sync(); }
@@ -3880,6 +3906,8 @@ function receiveEvent(event) {
       stopLiveActivity();
       renderQueue();
       showStatus('Verbindung getrennt'); listProjects(); notice(event.reason, true);
+      logoMotion.finish(logoMotion.status, 'error');
+      logoMotion.finish(partial?.heading.querySelector('.logo') || turnAnswerLogo, 'error');
       break;
     case 'notice': notice(event.text); break;
     case 'auth_prompt': if (settingsPanelActive('providers')) showAuthPrompt(event); break;
@@ -3898,20 +3926,29 @@ function receiveEvent(event) {
       }
       break;
     case 'agent_start':
+      turnAnswerLogo = turnOutcome = undefined;
       busy = true;
       streamThinking.clear();
       setLiveActivity('Pi arbeitet …');
       showStatus('Pi arbeitet …');
       sync();
       break;
-    case 'agent_settled':
+    case 'agent_settled': {
+      const finished = busy && !event.aborted && turnOutcome !== 'aborted';
       busy = false;
       stopLiveActivity();
       finishPendingTools(event.aborted ? 'Abgebrochen' : 'Ohne Ergebnis', event.aborted ? 'aborted' : 'interrupted');
       finishActiveSubagents(event.aborted ? 'aborted' : 'interrupted');
       showStatus(event.aborted ? 'Gestoppt' : 'Bereit'); sync(); void refreshUsage(); void refreshChats(); refreshGitBranch();
+      if (finished) {
+        const outcome = turnOutcome || 'success';
+        logoMotion.finish(logoMotion.status, outcome);
+        logoMotion.finish(turnAnswerLogo, outcome);
+      }
+      turnAnswerLogo = turnOutcome = undefined;
       scheduleHistorySyntax();
       break;
+    }
     case 'limits_updated': recordQuota(event.provider, event.report); void refreshUsage(); break;
     case 'session_info_changed': void refreshChats(); break;
     case 'template_changed':
@@ -3944,13 +3981,23 @@ function receiveEvent(event) {
       if (busy) { setLiveActivity('Pi arbeitet …'); showStatus('Pi arbeitet …'); }
       break;
     case 'message_update': stream(event.assistantMessageEvent, event.message); break;
-    case 'message_end':
+    case 'message_end': {
       streamThinking.clear();
-      if (event.message?.role === 'user' || event.message?.role === 'assistant') promoteChatDraft();
-      showMessage(event.message);
+      const message = event.message;
+      if (message?.role === 'user' || message?.role === 'assistant') promoteChatDraft();
+      const view = showMessage(message);
       refreshAnswerToolbar();
-      if (event.message?.role === 'assistant') scheduleHistorySyntax();
+      if (message?.role === 'assistant') {
+        // Only the last live response counts: retries can recover from earlier failures.
+        if (busy) {
+          turnAnswerLogo = view?.heading.querySelector('.logo');
+          turnOutcome = message.stopReason === 'aborted' ? 'aborted'
+            : message.stopReason === 'error' || message.errorMessage ? 'error' : 'success';
+        }
+        scheduleHistorySyntax();
+      }
       break;
+    }
     case 'tool_execution_start': {
       const tool = showTool(event.toolCallId, event.toolName, event.args);
       if (!tool.subagent) {
@@ -3984,10 +4031,15 @@ function receiveEvent(event) {
       break;
     }
     case 'tool_execution_end':
+      if (busy && event.isError) turnOutcome = 'error';
       toolResult(event.toolCallId, event.toolName, event.result?.content, event.isError, busy, event.result?.details);
       if (busy && pendingTools.size === 0) setLiveActivity('Pi verarbeitet Ergebnis …');
       break;
-    case 'extension_error': notice(event.error, true); break;
+    case 'extension_error':
+      if (busy) turnOutcome = 'error';
+      else logoMotion.finish(logoMotion.status, 'error');
+      notice(event.error, true);
+      break;
     case 'extension_ui_request':
       if (event.method === 'choice') showChoice(event);
       else if (['select', 'confirm', 'input', 'editor'].includes(event.method)) {

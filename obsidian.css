@@ -41,7 +41,23 @@
     width: 18px; height: 18px; flex: none; fill: none; stroke: currentColor;
     stroke-width: 1.65; stroke-linecap: round; stroke-linejoin: round; pointer-events: none;
   }
-  .logo { background: var(--pi-logo) center / contain no-repeat; font-size: 0; }
+  .logo { position: relative; flex: none; background: var(--pi-logo) center / contain no-repeat; font-size: 0; }
+  .logo:has(> svg) { background-size: 0; }
+  .logo > svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; }
+  .logo > svg path { transform-box: fill-box; transform-origin: center top; }
+  @media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
+    .logo { transition: transform 160ms ease-out; }
+    .logo:hover { transform: perspective(130px) rotateX(var(--tilt-x, 0deg)) rotateY(var(--tilt-y, 0deg)) scale(1.05); }
+    .empty .logo:not([data-motion]), #status-logo[data-activity="ready"]:not([data-motion]) {
+      animation: pi-breathe 3.9s ease-in-out infinite;
+    }
+    #status-logo[data-activity="working"]:not([data-motion])::after {
+      content: ''; position: absolute; inset: 0; pointer-events: none;
+      mask: var(--pi-logo) center / contain no-repeat;
+      background: linear-gradient(107deg, transparent 35%, white 49%, transparent 62%) 96% 50% / 320% 100%;
+      animation: pi-scan 1.1s linear infinite;
+    }
+  }
   .sidebar {
     container-type: inline-size;
     isolation: isolate;
@@ -158,10 +174,7 @@
     position: static; min-height: 23px; margin-bottom: 9px; gap: 8px; padding: 0;
     color: var(--text); font-size: 1rem; font-weight: 650; letter-spacing: normal;
   }
-  .answer-head::before {
-    content: ''; width: 23px; height: 23px; flex: none;
-    background: var(--pi-logo) center / contain no-repeat;
-  }
+  .answer-head .logo { width: 23px; height: 23px; }
   .answer-name { text-transform: lowercase; }
   .answer-name::first-letter { text-transform: uppercase; }
   .answer-time { flex: none; margin-inline-start: auto; color: var(--muted); font: 400 12px/1.5 var(--effective-ui-font); }
@@ -237,19 +250,9 @@
     svg { stroke-width: 2; }
   }
   .footer-row { margin: 0; padding: 0 5px; min-height: 36px; font-size: 12px; }
-  #status::before {
-    content: ''; display: inline-block; vertical-align: middle; margin: 0 9px 2px 0;
-    width: 7px; height: 7px; border-radius: 50%; background: var(--muted);
-  }
-  #status[title="Bereit"]::before, #status[data-state="ready"]::before { background: var(--detail); }
-  #status[data-state="running"]::before, #status[data-state="loading"]::before { background: var(--accent); }
-  #status[data-state="error"]::before { background: var(--danger-text); }
-  #status[data-state="aborted"]::before { background: transparent; box-shadow: inset 0 0 0 1.5px var(--muted); }
-  @media (prefers-reduced-motion: no-preference) {
-    #status[data-state="running"]::before, #status[data-state="loading"]::before {
-      animation: activity-pulse 1.6s ease-in-out infinite;
-    }
-  }
+  .status-line { display: flex; align-items: center; gap: 8px; min-width: 0; }
+  #status-logo { width: 21px; height: 21px; }
+  #status[data-state="error"] { color: var(--danger-text); }
   .footer-tools { gap: 5px; }
   .quota-used { display: flex; flex: 0 1 auto; justify-content: flex-end; color: var(--muted); column-gap: 12px; }
   .quota-used span:not([data-unavailable])::after {
@@ -330,8 +333,16 @@
   @media (forced-colors: active) {
     .logo { font: bold 26px Georgia, serif; background: none; }
     .compose, .chat article.own-message { border: 1px solid CanvasText; }
-    .quota-used span:not([data-unavailable])::after, #status::before { display: none; }
+    .answer-head .logo::before, #status-logo::before { content: 'π'; font-size: 18px; line-height: 1; }
+    .quota-used span:not([data-unavailable])::after { display: none; }
     .chat-row:has([aria-current]) { border-color: Highlight; }
     .sidebar::before { display: none; }
   }
+}
+@keyframes pi-breathe { 50% { scale: 1.075; } }
+@keyframes pi-scan {
+  0% { opacity: 0; background-position-x: 96%; }
+  18% { opacity: .9; background-position-x: 77%; }
+  66% { opacity: .95; background-position-x: 23%; }
+  81%, 100% { opacity: 0; background-position-x: 10%; }
 }

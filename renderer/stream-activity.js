@@ -211,8 +211,8 @@ function parseAntigravityToolEntry(rawBody) {
   };
 }
 
-function extractThinkingActivity(text) {
-  if (typeof text !== 'string' || !text.trim()) return '';
+function thinkingActivity(text) {
+  if (typeof text !== 'string' || !text.trim()) return { label: '', thinking: false };
   const marker = /^\[Antigravity (tool update|tool|plan)(?::\s*([^\r\n]+))?\]\s*$/gm;
   let last;
   let lastReadableTool = '';
@@ -223,14 +223,15 @@ function extractThinkingActivity(text) {
       if (parsed?.label) lastReadableTool = parsed.label;
     }
   }
-  if (!last) return 'Pi denkt nach …';
-  if (last[1] === 'plan') return 'Pi plant …';
+  if (!last) return { label: 'Pi denkt nach …', thinking: true };
+  if (last[1] === 'plan') return { label: 'Pi plant …', thinking: true };
   const parsed = parseAntigravityToolEntry(last[2]);
   const statusKey = parsed?.statusKey || '';
-  if (statusKey === 'completed' || statusKey === 'done') return 'Pi verarbeitet Ergebnis …';
-  if (statusKey === 'failed' || statusKey === 'error') return 'Werkzeug fehlgeschlagen';
-  if (statusKey === 'cancelled' || statusKey === 'canceled') return 'Abgebrochen';
-  return parsed?.label || lastReadableTool || 'Pi arbeitet …';
+  let label = parsed?.label || lastReadableTool || 'Pi arbeitet …';
+  if (statusKey === 'completed' || statusKey === 'done') label = 'Pi verarbeitet Ergebnis …';
+  if (statusKey === 'failed' || statusKey === 'error') label = 'Werkzeug fehlgeschlagen';
+  if (statusKey === 'cancelled' || statusKey === 'canceled') label = 'Abgebrochen';
+  return { label, thinking: false };
 }
 
 function summarizePermissionInput(toolName, payload) {
@@ -307,7 +308,7 @@ function formatLiveStatus(label, elapsedMs) {
 if (typeof module === 'object' && module.exports) {
   module.exports = {
     describeActivityTool,
-    extractThinkingActivity,
+    extractThinkingActivity: text => thinkingActivity(text).label,
     formatLiveDuration,
     formatLiveStatus,
     formatPermissionOption,

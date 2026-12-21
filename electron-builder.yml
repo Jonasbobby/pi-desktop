@@ -73,6 +73,7 @@ files:
   - renderer/git-push-preview.js
   - renderer/markdown-stream.js
   - renderer/stream-activity.js
+  - renderer/logo-motion.js
   - renderer/subagent-settings.js
   - renderer/tool-output.js
   - renderer/tool-progress.js

@@ -87,7 +87,7 @@ app.whenReady().then(async () => {
     first.dispatchEvent(new PointerEvent('pointerout', { bubbles: true }));
     return [Math.abs(rect(question).right - rect($('chat')).right) < 1 && rect(question).width < rect($('chat')).width / 2,
       !visible(question.querySelector('.label')), getComputedStyle(answer).borderTopWidth,
-      getComputedStyle(answer.querySelector('.answer-head'), '::before').backgroundImage === logo(),
+      getComputedStyle(answer.querySelector('.answer-head .logo')).backgroundImage === logo(),
       below, moved, answer.contains(toolbar), selected === source, testCopiedCode().at(-1) === source,
       $('model').nextElementSibling === $('thinking'), $('send').offsetWidth, visible($('send').querySelector('svg'))];
   `), [true, true, '0px', true, true, true, true, true, true, true, 34, true]);
