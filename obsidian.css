@@ -23,6 +23,10 @@
   --glass-base: linear-gradient(139deg, light-dark(#c8c0dc, #94929f), light-dark(#e4e1f1, #636475) 29%, light-dark(#d9d6e5, #373845) 65%, light-dark(#cdc8d7, #32323c));
   --glass-tint: light-dark(#f6f5f799, #17171ec4);
   --glass-edge: light-dark(#30234022, #ffffff20);
+  --glass-surface: light-dark(#fffefae3, #222229de);
+  --glass-highlight: inset 0 1px light-dark(#ffffffc0, #ffffff18);
+  --glass-shadow: 0 14px 34px light-dark(#2320332b, #05050b9e);
+  --titlebar-inset: max(0px, calc(100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100vw)));
   --glass-light: radial-gradient(ellipse 95% 100% at left bottom,
     light-dark(#ffffffa6, color-mix(in srgb, var(--accent) 13%, transparent)), transparent)
     left bottom / min(100%, 240px) min(32%, 210px) no-repeat;
@@ -136,7 +140,16 @@
     font-weight: 500; color: var(--text); white-space: nowrap;
     svg { width: 17px; height: 17px; color: var(--muted); }
   }
-  .top { min-height: 62px; padding-inline: 26px 20px; background: light-dark(#fbfaf8, #19191f); }
+  .top {
+    min-height: 62px; padding-inline: 26px calc(20px + var(--titlebar-inset));
+    background: light-dark(#fbfaf8, #19191f); border-bottom-color: var(--glass-edge);
+    -webkit-app-region: drag;
+  }
+  .top :is(button, a, input, select, textarea, [tabindex]),
+  .brand :is(button, a, input, select, textarea, [tabindex]) { -webkit-app-region: no-drag; }
+  @media (width > 820px) {
+    .brand { -webkit-app-region: drag; }
+  }
   .project-head h1 { font-size: max(13px, .933rem); font-weight: 600; display: flex; gap: 12px; }
   .project-label, .chat-label { overflow: hidden; text-overflow: ellipsis; }
   .project-label { max-width: 45%; font-weight: 400; color: var(--muted); }
@@ -153,7 +166,23 @@
   /* Size the transcript and composer to the actual chat column, even beside a workspace. */
   .chat-column { container: conversation / inline-size; --answer-indent: 32px; }
   .chat, footer { width: 90%; max-width: 780px; padding-inline: 0; }
-  .chat { padding-block: clamp(22px, 3.8vh, 48px) 6px; }
+  .chat { padding-block: clamp(22px, 3.8vh, 48px) 20px; }
+  @media (forced-colors: none) {
+    .chat-viewport::before, .chat-viewport::after {
+      content: ''; position: absolute; left: 0; right: var(--scrollbar-size); z-index: 1; pointer-events: none;
+    }
+    .chat-viewport::before { top: 0; height: 14px; background: linear-gradient(to bottom, var(--base), transparent); }
+    .chat-viewport::after { bottom: 0; height: 20px; background: linear-gradient(to top, var(--base), transparent); }
+    .chat-jump { z-index: 2; }
+    :is(.picker-panel, .context-menu, .footer-panel, .commands, .answer-details, .term-popover, .subagent-model-picker, .chat-jump) {
+      background: var(--glass-surface);
+      border-color: color-mix(in srgb, var(--tint-line) 68%, var(--glass-edge));
+      backdrop-filter: blur(18px) saturate(135%);
+      box-shadow: var(--glass-highlight), var(--glass-shadow);
+    }
+    dialog { box-shadow: var(--glass-highlight), 0 22px 54px light-dark(#1a172938, #04040ab5); }
+    dialog::backdrop { backdrop-filter: blur(4px); }
+  }
   .chat article.own-message {
     width: fit-content; max-width: 90%; margin: 0 0 24px auto; padding: 13px 18px;
     border: 0; border-radius: 15px 15px 4px 15px; box-shadow: inset 0 1px #ffffff0f;
@@ -309,7 +338,7 @@
     #context-open, #settings-open { padding-inline: 3px; gap: 5px; font-size: 12px; }
   }
   @media (width <= 820px) {
-    .top { min-height: 0; padding-inline: 14px; }
+    .top { min-height: 0; padding-inline: 14px calc(14px + var(--titlebar-inset)); }
     .top-actions { gap: 5px; }
     .git-branch { max-width: 130px; }
   }

@@ -132,6 +132,12 @@ async function verify() {
   const patch = prefix => until(`Git diff did not show ${prefix}`, () => run(`return document.querySelector('.git-changes-patch').textContent.includes(${JSON.stringify(prefix)});`));
   await selectDiff(0);
   await patch('+Vorgemerkter Inhalt');
+  assert.deepEqual(await run(`return [
+    document.querySelectorAll('.git-changes-patch .git-diff-meta').length > 0,
+    document.querySelectorAll('.git-changes-patch .git-diff-hunk').length > 0,
+    document.querySelectorAll('.git-changes-patch .git-diff-add').length > 0,
+    document.querySelectorAll('.git-changes-patch .git-diff-del').length > 0,
+  ];`), [true, true, true, true], 'Git diff view should classify meta, hunk, add and del lines');
   assert.ok(!(await run("return document.querySelector('.git-changes-patch').textContent;")).includes('Nicht vorgemerkter Inhalt'));
   await run("document.querySelector('.git-changes-detail > button').click();");
   await selectDiff(1);

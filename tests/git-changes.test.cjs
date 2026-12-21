@@ -195,3 +195,56 @@ test('does not use configured filter helpers for the read-only view', async t =>
   assert.equal(status.files.find(file => file.path === 'probe.txt')?.worktree, 'M');
   assert.match((await readGitDiff(root, 'probe.txt', 'worktree')).text, /\+Nachher/);
 });
+
+test('classifyGitDiffLine and renderGitDiffPatch color unified diff lines and preserve exact text', () => {
+  const { classifyGitDiffLine, renderGitDiffPatch } = require('../renderer/git-diff-view.js');
+  assert.equal(classifyGitDiffLine('diff --git a/a.js b/a.js'), 'meta');
+  assert.equal(classifyGitDiffLine('--- a/a.js'), 'meta');
+  assert.equal(classifyGitDiffLine('+++ b/a.js'), 'meta');
+  assert.equal(classifyGitDiffLine('\\ No newline at end of file'), 'meta');
+  assert.equal(classifyGitDiffLine('@@ -1,2 +1,2 @@ function demo()'), 'hunk');
+  assert.equal(classifyGitDiffLine('+added line'), 'add');
+  assert.equal(classifyGitDiffLine('-removed line'), 'del');
+  assert.equal(classifyGitDiffLine(' context line'), 'context');
+  assert.equal(classifyGitDiffLine(''), 'context');
+
+  function makeNode(tag) {
+    return {
+      tag,
+      className: '',
+      children: [],
+      _text: '',
+      get textContent() { return this.children.length ? this.children.map(c => c.textContent).join('') : this._text; },
+      set textContent(v) { this.children = []; this._text = String(v); },
+      appendChild(child) {
+        if (child.tag === '#fragment') this.children.push(...child.children);
+        else this.children.push(child);
+      },
+      replaceChildren() { this.children = []; this._text = ''; },
+    };
+  }
+  const doc = {
+    createElement: tag => makeNode(tag),
+    createDocumentFragment: () => makeNode('#fragment'),
+  };
+  const pre = makeNode('pre');
+  pre.ownerDocument = doc;
+  const sample = 'diff --git a/x.txt b/x.txt\n--- a/x.txt\n+++ b/x.txt\n@@ -1 +1 @@\n-alt\n+neu\n kontext\n';
+  renderGitDiffPatch(pre, sample);
+  assert.equal(pre.textContent, sample);
+  const lines = pre.children[0].children;
+  assert.deepEqual(lines.map(l => l.className), [
+    'git-diff-line git-diff-meta',
+    'git-diff-line git-diff-meta',
+    'git-diff-line git-diff-meta',
+    'git-diff-line git-diff-hunk',
+    'git-diff-line git-diff-del',
+    'git-diff-line git-diff-add',
+    'git-diff-line git-diff-context',
+  ]);
+  renderGitDiffPatch(pre, '+ohne-umbruch');
+  assert.equal(pre.textContent, '+ohne-umbruch');
+  assert.equal(pre.children[0].children.length, 1);
+  renderGitDiffPatch(pre, '');
+  assert.equal(pre.children.length, 0);
+});

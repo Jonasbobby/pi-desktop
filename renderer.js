@@ -3752,8 +3752,10 @@ const systemDark = matchMedia('(prefers-color-scheme: dark)');
 let appearance = 'dark';
 function applyAppearance(value) {
   appearance = ['dark', 'light', 'system'].includes(value) ? value : 'dark';
-  document.documentElement.dataset.appearance = appearance === 'system' ? (systemDark.matches ? 'dark' : 'light') : appearance;
+  const resolved = appearance === 'system' ? (systemDark.matches ? 'dark' : 'light') : appearance;
+  document.documentElement.dataset.appearance = resolved;
   appearanceOptions.querySelector(`[value="${appearance}"]`).checked = true;
+  api['window-appearance']?.(resolved).catch(() => { /* Keep default window chrome if unsupported. */ });
 }
 try { applyAppearance(localStorage.getItem('pi-desktop-appearance')); } catch { applyAppearance('dark'); }
 systemDark.addEventListener('change', () => { if (appearance === 'system') applyAppearance('system'); });

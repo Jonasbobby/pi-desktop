@@ -57,7 +57,8 @@ function createGitCommitPreview({ api, mk, onBack, errorMessages }) {
         continue;
       }
       const details = mk('details');
-      const text = mk('pre', 'git-changes-patch', entry.text);
+      const text = mk('pre', 'git-changes-patch');
+      renderGitDiffPatch(text, entry.text);
       text.tabIndex = 0;
       text.setAttribute('aria-label', `Vorgemerkter Diff: ${entry.label}`);
       details.append(mk('summary', 'git-commit-file', entry.label), text);

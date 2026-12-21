@@ -1267,6 +1267,12 @@ function handlers() {
     const size = 64, pixels = windowIconPixels(accent, size);
     if (pixels) window.setIcon(nativeImage.createFromBitmap(pixels, { width: size, height: size }));
   });
+  handle('window-appearance', appearance => {
+    if (process.platform !== 'win32' || !window || window.isDestroyed()) return;
+    const resolved = appearance === 'light' ? 'light' : 'dark';
+    if (typeof window.setTitleBarOverlay === 'function') window.setTitleBarOverlay(titleBarOverlayOptions(resolved));
+    window.setBackgroundColor(windowBackgroundColor(resolved));
+  });
   handle('usage', async () => {
     const client = backend;
     if (!client) return null;
@@ -1645,11 +1651,25 @@ function handlers() {
     if (confirmed && !quitting) await shell.openExternal(url.href);
   });
 }
+function windowBackgroundColor(appearance) {
+  return appearance === 'light' ? '#f8f7f5' : '#17171d';
+}
+function titleBarOverlayOptions(appearance) {
+  return {
+    color: '#00000000',
+    symbolColor: appearance === 'light' ? '#282433' : '#eeedf4',
+    height: 40,
+  };
+}
 function createWindow() {
   Menu.setApplicationMenu(null);
   window = new BrowserWindow({
-    width: 1180, height: 840, minWidth: 650, minHeight: 500, backgroundColor: '#11131a',
+    width: 1180, height: 840, minWidth: 650, minHeight: 500, backgroundColor: windowBackgroundColor('dark'),
     title: 'Pi Desktop', icon, show: false, autoHideMenuBar: true,
+    ...(process.platform === 'win32' ? {
+      titleBarStyle: 'hidden',
+      titleBarOverlay: titleBarOverlayOptions('dark'),
+    } : {}),
     webPreferences: { preload: path.join(__dirname, 'preload.cjs'), sandbox: true, contextIsolation: true, nodeIntegration: false, spellcheck: false, devTools: false },
   });
   window.setAppDetails({ appId, appIconPath: app.isPackaged ? process.execPath : icon, relaunchCommand: `"${process.execPath}" ${argsForShortcut()}`, relaunchDisplayName: 'Pi Desktop' });

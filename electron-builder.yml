@@ -70,6 +70,7 @@ files:
   - renderer/answer-actions.js
   - renderer/git-changes.js
   - renderer/git-commit-preview.js
+  - renderer/git-diff-view.js
   - renderer/git-push-preview.js
   - renderer/markdown-stream.js
   - renderer/stream-activity.js

@@ -99,14 +99,14 @@ function createGitChangesView({ api, mk }) {
     fileTitle.textContent = `${group}: ${file.label}`;
     diffStatus.textContent = 'Diff wird geladen …';
     patch.hidden = true;
-    patch.textContent = '';
+    patch.replaceChildren();
     parent.scrollTop = 0;
     back.focus({ preventScroll: true });
     try {
       const result = await api['git-diff'](file.path, layer);
       if (!current(request)) return;
       if (result.status === 'ready') {
-        patch.textContent = result.text;
+        renderGitDiffPatch(patch, result.text);
         patch.hidden = false;
         diffStatus.textContent = '';
       } else diffStatus.textContent = messages[result.status] ?? messages.unavailable;
@@ -116,7 +116,7 @@ function createGitChangesView({ api, mk }) {
     revision++;
     detail.hidden = true;
     summary.hidden = false;
-    patch.textContent = '';
+    patch.replaceChildren();
     selectedButton?.focus({ preventScroll: true });
     node.parentElement.scrollTop = summaryScroll;
   };
@@ -129,7 +129,10 @@ function createGitChangesView({ api, mk }) {
       for (const file of items) {
         const row = mk('li'), control = mk(layer ? 'button' : 'span', 'git-change-row');
         const label = layer ? changeNames[file[layer]] || 'Geändert' : file.conflict ? 'Konflikt' : 'Neu';
-        control.append(mk('span', 'git-change-kind', label), mk('span', 'git-change-path', file.label));
+        const kind = mk('span', 'git-change-kind', label);
+        const code = layer ? file[layer] : file.conflict ? 'conflict' : 'A';
+        if (code) kind.dataset.change = code;
+        control.append(kind, mk('span', 'git-change-path', file.label));
         if (layer) {
           control.type = 'button';
           control.setAttribute('aria-label', `${label}: ${file.label} – ${title}, Diff anzeigen`);
