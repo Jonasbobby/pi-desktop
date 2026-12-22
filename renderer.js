@@ -67,7 +67,7 @@ const settingsDialog = $('settings-dialog');
 const settingsPanels = {
   appearance: $('appearance-panel'), providers: $('provider-panel'), models: $('models-panel'), local: $('local-panel'),
   favorites: $('favorites-panel'), templates: $('templates-panel'), subagents: $('subagents-panel'),
-  performance: $('performance-panel'), runtime: $('runtime-panel'),
+  performance: $('performance-panel'), extensions: $('extensions-panel'), runtime: $('runtime-panel'),
 };
 const chatDomCache = createChatDomCache({ maxEntries: 6, maxTotalMessages: 2500 });
 const chatCacheKey = (projectId, sessionId) => projectId && sessionId ? `${projectId}\0${sessionId}` : '';
@@ -3198,8 +3198,18 @@ const subagentSettings = createSubagentSettings({
   api, mk, modelKey, getModels: () => models, openSettings, settingsPanelActive, settingsSwitchBlocked,
 });
 const performanceSettings = createPerformanceSettings({ api, mk });
+const extensionSettings = createExtensionSettings({ api, mk, apply, reserve() {
+  if (locked || historyLoad || busy || sending || stopping) return null;
+  locked = true;
+  sync();
+  return () => { locked = false; sync(); };
+} });
+function settingsWorkPending() {
+  return subagentSettings.isSaving() || performanceSettings.isSaving() || extensionSettings.isSaving()
+    || templateView.pending() || runtimeUpdateView.isInstalling();
+}
 function settingsSwitchBlocked(panel) {
-  return subagentSettings.isSaving() || performanceSettings.isSaving() || templateView.pending() || runtimeUpdateView.isInstalling()
+  return settingsWorkPending()
     || (activeSettingsPanel === 'providers' && providerBusy && panel !== 'providers');
 }
 function selectSettingsPanel(panel, { focus = false } = {}) {
@@ -3223,6 +3233,7 @@ function selectSettingsPanel(panel, { focus = false } = {}) {
   if (panel === 'favorites') void refreshFavorites();
   if (panel === 'local') void localModels.refresh();
   if (panel === 'performance') void performanceSettings.refresh();
+  if (panel === 'extensions') void extensionSettings.refresh();
   if (focus) settingsPanels[panel].focus({ preventScroll: true });
   return true;
 }
@@ -3231,6 +3242,7 @@ function openSettings(panel = activeSettingsPanel) {
   if (panel === 'templates' && panel === activeSettingsPanel) templateView.open();
   if (panel === 'local' && panel === activeSettingsPanel) void localModels.refresh();
   if (panel === 'performance' && panel === activeSettingsPanel) void performanceSettings.refresh();
+  if (panel === 'extensions' && panel === activeSettingsPanel && !extensionSettings.isSaving()) void extensionSettings.refresh();
   selectSettingsPanel(panel, { focus: true });
 }
 let pendingVisibleModels;
@@ -3444,11 +3456,11 @@ function closeProviderPanel() {
 $('settings-open').onclick = () => openSettings();
 $('settings-close').onclick = () => {
   if (providerBusy) closeProviderPanel();
-  else if (!subagentSettings.isSaving() && !performanceSettings.isSaving() && !templateView.pending() && !runtimeUpdateView.isInstalling()) settingsDialog.close();
+  else if (!settingsWorkPending()) settingsDialog.close();
 };
 settingsDialog.oncancel = event => {
   if (providerBusy) { event.preventDefault(); closeProviderPanel(); }
-  else if (subagentSettings.isSaving() || performanceSettings.isSaving() || templateView.pending() || runtimeUpdateView.isInstalling()) event.preventDefault();
+  else if (settingsWorkPending()) event.preventDefault();
 };
 settingsDialog.addEventListener('close', () => {
   templateView.closePicker();
@@ -3461,6 +3473,7 @@ $('provider-open').onclick = () => { providerOpenedWithinSettings = true; openPr
 $('templates-open').onclick = () => openSettings('templates');
 $('favorites-open').onclick = () => openSettings('favorites');
 $('performance-open').onclick = () => openSettings('performance');
+$('extensions-open').onclick = () => openSettings('extensions');
 $('model-connect').onclick = () => { providerOpenedWithinSettings = false; openProviderPanel(); };
 $('runtime-open').onclick = () => { appUpdateView.renderSettings(); runtimeUpdateView.renderSettings(); selectSettingsPanel('runtime'); };
 $('provider-close').onclick = closeProviderPanel;

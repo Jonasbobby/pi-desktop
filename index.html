@@ -49,6 +49,7 @@
   <script defer src="renderer/chat-cache.js"></script>
   <script defer src="renderer/subagent-settings.js"></script>
   <script defer src="renderer/performance-settings.js"></script>
+  <script defer src="renderer/extension-settings.js"></script>
   <script defer src="renderer.js"></script>
 </head>
 <body>
@@ -337,6 +338,7 @@
           <button id="templates-open" class="secondary settings-nav-button" type="button" data-settings-panel="templates" aria-controls="templates-panel"><span>Agentenvorlagen</span></button>
           <button id="subagents-open" class="secondary settings-nav-button" type="button" data-settings-panel="subagents" aria-controls="subagents-panel"><span>Subagenten</span></button>
           <button id="performance-open" class="secondary settings-nav-button" type="button" data-settings-panel="performance" aria-controls="performance-panel"><span>Leistung</span></button>
+          <button id="extensions-open" class="secondary settings-nav-button" type="button" data-settings-panel="extensions" aria-controls="extensions-panel"><span>Erweiterungen</span></button>
           <button id="runtime-open" class="secondary settings-nav-button" type="button" data-settings-panel="runtime" aria-controls="runtime-panel"><span>Updates &amp; Laufzeit</span></button>
         </nav>
         <div class="settings-content">
@@ -515,6 +517,39 @@
             </div>
             <p id="performance-idle-note" class="usage-note">Inaktive Hintergrund-Projekte werden nach 15 Minuten automatisch entladen. Projekte mit MCP-Servern oder großen Erweiterungen können zusätzlich Arbeitsspeicher nutzen.</p>
             <p id="performance-status" class="usage-note" role="status" aria-live="polite"></p>
+          </section>
+          <section id="extensions-panel" class="settings-panel" data-settings-panel="extensions" aria-labelledby="extensions-title" tabindex="-1" hidden>
+            <h3 id="extensions-title" class="settings-panel-title">Erweiterungen</h3>
+            <p class="usage-note">Verwalte globale npm-Pakete und die Vertrauensfreigabe für das geöffnete Projekt.</p>
+            <div class="update-section" aria-labelledby="extensions-packages-title">
+              <h4 id="extensions-packages-title">Globale npm-Pakete</h4>
+              <p class="usage-note">Globale Pakete werden nur in normalen Projekten geladen, nicht in Allgemein oder Temporär.</p>
+              <form id="extensions-package-form">
+                <label for="extensions-package-input">npm-Paket installieren</label>
+                <input id="extensions-package-input" type="text" required maxlength="244" autocomplete="off" spellcheck="false" placeholder="z. B. pi-context-prune@3.3.0" aria-describedby="extensions-package-help">
+                <p id="extensions-package-help" class="usage-note">Akzeptiert npm-Paketnamen mit optionaler Version.</p>
+                <div class="actions">
+                  <button id="extensions-package-install" class="primary" type="submit">Installieren</button>
+                  <button id="extensions-refresh" class="secondary" type="button">Aktualisieren</button>
+                </div>
+              </form>
+              <p id="extensions-packages-count" class="usage-note"></p>
+              <div id="extensions-package-list" class="performance-loaded-list" role="list" aria-label="Installierte globale npm-Pakete"></div>
+            </div>
+            <div class="update-section" aria-labelledby="extensions-project-title">
+              <div class="performance-section-head">
+                <h4 id="extensions-project-title">Aktuelles Projekt</h4>
+                <span id="extensions-project-state" class="subagent-badge" hidden></span>
+              </div>
+              <p id="extensions-project-path" class="usage-note"></p>
+              <p id="extensions-trust-note" class="usage-note">Ohne Entscheidung gelten die Einstellungen deines Pi-Profils. Eine Freigabe erlaubt auch projektlokale Pi-Einstellungen, MCP-Server und anderen Erweiterungscode.</p>
+              <div id="extensions-project-actions" class="actions" hidden>
+                <button id="extensions-trust-allow" class="secondary" type="button" aria-describedby="extensions-trust-note">Freigeben</button>
+                <button id="extensions-trust-block" class="danger" type="button" aria-describedby="extensions-trust-note">Blockieren</button>
+              </div>
+            </div>
+            <p id="extensions-status" class="usage-note" role="status" aria-live="polite"></p>
+            <p id="extensions-error" class="attachment-error" role="alert" hidden></p>
           </section>
           <section id="runtime-panel" class="settings-panel" data-settings-panel="runtime" aria-labelledby="runtime-title" tabindex="-1" hidden>
             <h3 id="runtime-title" class="settings-panel-title">Updates &amp; Laufzeit</h3>

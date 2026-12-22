@@ -44,6 +44,7 @@ files:
   - main.cjs
   - main/updates.cjs
   - main/app-updater.cjs
+  - main/extensions.cjs
   - main/project-identity.cjs
   - main/project-pool.cjs
   - main/chat-organization.cjs
@@ -86,6 +87,7 @@ files:
   - renderer/motion.css
   - renderer/chart-motion.css
   - renderer/performance-settings.js
+  - renderer/extension-settings.js
   - renderer/subagent-settings.js
   - renderer/tool-output.js
   - renderer/tool-progress.js

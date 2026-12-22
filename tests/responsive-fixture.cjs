@@ -10,6 +10,8 @@ const state = {
 };
 let onEvent, fixtureSessionId = state.sessionId, pendingPrompt, releaseRuntimeCheck, checks = 0, installs = 0;
 let runtimeReply = { status: 'error', current: '1.10.0' }, holdRuntimeCheck = false;
+const extensionPackages = [];
+let extensionDecision = 'default';
 let usageReply, holdUsage = false, releaseUsage;
 const stops = [], prompts = [], promptCalls = [], replies = [], copiedCode = [], copiedAnswers = [], savedSubagentPolicies = [], removedProjects = [];
 let subagentPolicy = { mode: 'selected', allowed: [JSON.stringify(['offline', 'test']), JSON.stringify(['offline', 'retired'])], uses: [] };
@@ -42,6 +44,17 @@ contextBridge.exposeInMainWorld('pi', {
     return runtimeReply;
   },
   'pi-update-install': async () => { installs++; return { version: runtimeReply.latest }; },
+  'extensions-status': async () => ({ packages: extensionPackages, project: { id: state.projectId, path: state.cwd, decision: extensionDecision } }),
+  'extensions-package': async (action, source) => {
+    if (action === 'install') extensionPackages.push(`npm:${source}`);
+    else extensionPackages.splice(extensionPackages.indexOf(source), 1);
+    return {};
+  },
+  'extensions-trust': async (id, decision) => {
+    if (id !== state.projectId) throw new Error('Andere Projekt-ID als erwartet');
+    extensionDecision = decision;
+    return {};
+  },
   abort: async mode => { stops.push(mode); },
   reply: async (id, answer) => { replies.push({ id, answer }); },
   providers: async () => [{ id: 'offline', name: 'Testanbieter', methods: [] }],

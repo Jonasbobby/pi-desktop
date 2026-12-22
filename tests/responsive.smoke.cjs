@@ -746,6 +746,21 @@ app.whenReady().then(async () => {
     }
     assert.ok(cleared, 'clearing background projects updates the loaded process list');
   }
+  await inPage(`$('extensions-open').click();`);
+  assert.deepEqual(await inPage(`
+    return [$('extensions-panel').hidden, $('extensions-project-state').textContent, $('extensions-project-path').textContent];
+  `), [false, 'Pi-Standard', 'C:/layout-fixture/main']);
+  await inPage(`
+    $('extensions-package-input').value = 'pi-context-prune@3.3.0';
+    $('extensions-package-form').requestSubmit();
+  `);
+  assert.match(await inPage(`return $('extensions-package-list').textContent;`), /npm:pi-context-prune@3\.3\.0/);
+  await inPage(`$('extensions-trust-allow').click();`);
+  assert.equal(await inPage(`return $('extensions-project-state').textContent;`), 'Freigegeben');
+  await inPage(`$('extensions-trust-block').click();`);
+  assert.equal(await inPage(`return $('extensions-project-state').textContent;`), 'Blockiert');
+  await inPage(`$('extensions-package-list').querySelector('button').click();`);
+  assert.equal(await inPage(`return $('extensions-package-list').childElementCount;`), 0);
   assert.deepEqual(await inPage(`
     $('appearance-open')?.click(); $('theme-open').click();
     return [$('settings-dialog').open, $('appearance-panel').hidden];

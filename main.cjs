@@ -10,6 +10,7 @@ const unpackedApp = app.isPackaged ? path.join(process.resourcesPath, 'app.asar.
 const { Rpc, managedPi } = require(path.join(extensionDir, 'rpc.cjs'));
 const { createRuntimeUpdates } = require('./main/updates.cjs');
 const { createAppUpdater } = require('./main/app-updater.cjs');
+const { npmSource, listNpmExtensions, changeNpmExtension, projectDecision, saveProjectDecision, supportsProjectApproval } = require('./main/extensions.cjs');
 const ollama = require(path.join(extensionDir, 'main', 'ollama.cjs'));
 const { registration, saveRegistrations } = require(path.join(extensionDir, 'main', 'ollama-config.cjs'));
 const { loadAgentTemplates, saveAgentTemplate, saveAgentTemplateInstructions, deleteAgentTemplate, agentTemplateRevision, editableAgentTemplate, assertAgentTemplateRevision } = require(path.join(extensionDir, 'main', 'agent-templates.cjs'));
@@ -60,7 +61,7 @@ const currentProject = () => isTemporary() ? temporaryProject : general ? genera
 const temporaryUnavailableCommands = new Set(['resume', 'name', 'fork', 'clone', 'export', 'reload', 'tree', 'import', 'share']);
 let projects = [], lastProject, startup = projectArg(process.argv), promptPending = false, stopping = false;
 const questions = new Map();
-let authFlow, providerWork, invalidProjectStop, favoriteOperation = Promise.resolve();
+let authFlow, providerWork, invalidProjectStop, extensionWork, favoriteOperation = Promise.resolve();
 const stoppingBackends = new Set();
 const stoppingByProject = new Map();
 function stopClient(client, projectId) {
@@ -102,6 +103,8 @@ const chatChecklistsFile = () => path.join(app.getPath('userData'), 'chat-checkl
 const messageFavoritesFile = () => path.join(app.getPath('userData'), 'message-favorites.json');
 const subagentPolicyFile = () => path.join(app.getPath('userData'), 'subagent-models.json');
 const performanceSettingsFile = () => path.join(app.getPath('userData'), 'performance-settings.json');
+const extensionTrustFile = () => path.join(app.getPath('userData'), 'extension-trust.json');
+const extensionProfile = () => path.resolve(process.env.PI_CODING_AGENT_DIR || path.join(app.getPath('home'), '.pi', 'agent'));
 function projectDisplayLabel(directory, isGeneral, temporary = false) {
   if (temporary) return 'Temporärer Chat';
   if (isGeneral) return 'Allgemein';
@@ -513,7 +516,11 @@ async function openProject(directory, { reload = false, sessionFile, keepExistin
       throw new Error('Der gesuchte Chat ist nicht mehr verfügbar. Starte die Suche erneut.');
     }
     if (cwd === project && projectIdentity?.projectId === identity.projectId && backend && !reload) return null;
-    const { cli, root, packageDir } = managedPi(agentDir);
+    const { cli, root, packageDir, version } = managedPi(agentDir);
+    const approval = isGeneral ? 'default' : projectDecision(extensionTrustFile(), identity);
+    if (approval !== 'default' && !supportsProjectApproval(version)) {
+      throw new Error('Die gespeicherte Projektfreigabe erfordert Pi 1.11.0 oder neuer.');
+    }
     let sessionArgs, sessions;
     if (temporary) sessionArgs = ['--no-session'];
     else {
@@ -560,7 +567,7 @@ async function openProject(directory, { reload = false, sessionFile, keepExistin
     if (!temporary && !keepExisting && reusePool) {
       const pooled = projectPool.take(identity.projectId);
       if (pooled) {
-        if (pooled.cwd === project && !pooled.client.ended && Boolean(pooled.general) === isGeneral) {
+        if (pooled.cwd === project && !pooled.client.ended && Boolean(pooled.general) === isGeneral && pooled.client.projectApproval === approval) {
           try {
             assertProjectLocation(identity, projects);
             backend = pooled.client;
@@ -635,12 +642,14 @@ async function openProject(directory, { reload = false, sessionFile, keepExistin
       '--system-prompt', 'You are a helpful general-purpose assistant in Pi Desktop. This workspace has no project files or system tools.',
     ] : [];
     const guardArgs = identity.folderId ? ['--require', cwdGuard] : [];
-    const client = new Rpc(nodeExecutable(), [...guardArgs, cli, '--mode', 'rpc', ...generalArgs, '--extension', bridge, ...sessionArgs], {
+    const approvalArgs = approval === 'allow' ? ['--approve'] : approval === 'block' ? ['--no-approve'] : [];
+    const client = new Rpc(nodeExecutable(), [...guardArgs, cli, '--mode', 'rpc', ...approvalArgs, ...generalArgs, '--extension', bridge, ...sessionArgs], {
       cwd: project, env: { ...process.env, PI_MANAGED_INSTALL_ROOT: root, PI_DESKTOP_EXPECTED_FOLDER_ID: identity.folderId || '', PI_DESKTOP_GENERAL_WORKSPACE: isGeneral ? '1' : '', PI_DESKTOP_AGENT_TEMPLATES_FILE: agentTemplatesFile(), PI_DESKTOP_SUBAGENT_POLICY_FILE: isGeneral ? '' : subagentPolicyFile() },
     }, event => eventFrom(client, event), reason => {
       projectPool.removeClient(client);
       disconnectBackend(client, reason);
     });
+    client.projectApproval = approval;
     if (!keepExisting) backend = client;
     let state;
     try {
@@ -1426,7 +1435,75 @@ async function pushProjectBranch(key, revision) {
     }, available));
   } finally { gitWritePending = changing = false; }
 }
+function extensionStatus() {
+  const packages = listNpmExtensions(extensionProfile());
+  if (!projectIdentity?.folderId || general || isTemporary()) return { packages, project: null };
+  checkActiveProject();
+  return { packages, project: { id: projectIdentity.projectId, path: cwd, decision: projectDecision(extensionTrustFile(), projectIdentity) } };
+}
+
+async function updateExtensions({ action, source, projectId, decision }) {
+  if (extensionWork || providerWork || changing || busy || promptPending || stopping || questions.size || quitting) {
+    throw new Error('Warte, bis Pi fertig ist.');
+  }
+  const projectChange = action === 'trust';
+  if (projectChange && (general || !projectIdentity?.folderId || projectId !== projectIdentity.projectId || !['allow', 'block'].includes(decision))) {
+    throw new Error('Das Projekt ist nicht mehr geöffnet oder die Freigabe ist ungültig.');
+  }
+  if (!projectChange && !['install', 'remove'].includes(action)) throw new Error('Unbekannte Paketaktion.');
+  const runtime = managedPi(agentDir), profile = extensionProfile();
+  if (!supportsProjectApproval(runtime.version)) throw new Error('Aktualisiere zuerst die Pi-Laufzeit auf mindestens 1.11.0.');
+  const identity = projectIdentity, client = backend, project = currentProject();
+  if (identity?.folderId) checkActiveProject();
+  const installing = action === 'install', allow = decision === 'allow';
+  const pkg = projectChange ? null : npmSource(source);
+  if (action === 'remove' && !listNpmExtensions(profile).includes(pkg)) throw new Error('Dieses globale npm-Paket ist nicht eingetragen.');
+  if (projectChange && projectDecision(extensionTrustFile(), identity) === decision) return { cancelled: true };
+
+  changing = true;
+  const work = (async () => {
+    let sessionFile;
+    try {
+      const answer = await dialog.showMessageBox(window, {
+        type: 'warning', title: 'Pi-Erweiterungen', noLink: true, defaultId: 1, cancelId: 1,
+        buttons: [projectChange ? (allow ? 'Projekt freigeben' : 'Lokale Ressourcen blockieren') : (installing ? 'Global installieren' : 'Global entfernen'), 'Abbrechen'],
+        message: projectChange ? (allow ? 'Lokale Pi-Ressourcen dieses Projekts zulassen?' : 'Lokale Pi-Ressourcen dieses Projekts blockieren?')
+          : `${pkg} global ${installing ? 'installieren' : 'entfernen'}?`,
+        detail: projectChange ? `${identity.directory}\n\n${allow
+          ? 'Die Freigabe umfasst auch lokale Pi-Einstellungen, MCP-Server und weitere Projektressourcen. Erweiterungen und Server können Code mit deinen Benutzerrechten ausführen. Gib nur Projekte frei, denen du vertraust.'
+          : 'Pi Desktop lädt für diesen Ordner keine durch Projektvertrauen geschützten Ressourcen. Globale Erweiterungen bleiben verfügbar.'}`
+          : installing ? 'Dieses npm-Paket wird in deinem Pi-Profil eingerichtet und kann in allen normalen Projekten Code mit deinen Benutzerrechten ausführen. Installiere nur Pakete, denen du vertraust.'
+            : 'Das Paket wird aus deinem Pi-Profil entfernt. Projektlokale Installationen bleiben unverändert.',
+      });
+      if (answer.response !== 0 || quitting) return { cancelled: true };
+      if (identity !== projectIdentity || client !== backend) throw new Error('Der aktive Pi-Prozess hat sich geändert. Versuche es erneut.');
+      if (busy || promptPending || stopping || questions.size) throw new Error('Warte, bis Pi fertig ist.');
+      if (identity?.folderId) checkActiveProject();
+      const reconnect = Boolean(project && !general && client);
+      if (reconnect) ({ sessionFile } = await client.request('get_state', {}, 5000));
+      if (quitting || client !== backend) return { cancelled: true };
+      if (identity?.folderId) checkActiveProject();
+      if (projectChange) saveProjectDecision(extensionTrustFile(), identity, decision);
+      else await changeNpmExtension({ node: nodeExecutable(), runtime, profile, workspace: app.getPath('userData'), action, source: pkg });
+      await projectPool.evictAll();
+      if (!reconnect || quitting) return {};
+    } finally { changing = false; }
+    try {
+      if (identity?.folderId) assertProjectLocation(identity, projects);
+      return { state: await openProject(project, { reload: true, sessionFile }) };
+    } catch (error) { return { warning: `Gespeichert, aber Pi konnte nicht neu geladen werden: ${error.message}` }; }
+  })();
+  extensionWork = work;
+  try { return await work; } finally { extensionWork = undefined; }
+}
+
 function handlers() {
+  handle('extensions-status', extensionStatus);
+  handle('extensions-package', (action, source) => {
+    if (!['install', 'remove'].includes(action)) throw new Error('Unbekannte Paketaktion.');
+    return updateExtensions({ action, source });
+  });
+  handle('extensions-trust', (projectId, decision) => updateExtensions({ action: 'trust', projectId, decision }));
   handle('close-window', () => { if (window && !window.isDestroyed()) window.close(); });
   handle('git-branch', () => { checkActiveProject(); return gitBranch(cwd); });
   handle('git-status', () => inspectGit(readGitStatus));
@@ -2037,6 +2114,11 @@ if (isSetup) {
       event.preventDefault();
       authFlow?.cancel();
       providerWork.then(() => app.quit(), () => app.quit());
+      return;
+    }
+    if (extensionWork) {
+      event.preventDefault();
+      extensionWork.then(() => app.quit(), () => app.quit());
       return;
     }
     if (invalidProjectStop) {
