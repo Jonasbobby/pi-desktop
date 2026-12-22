@@ -16,6 +16,7 @@ const { getChatOrganization, loadChatOrganization, removeChatOrganization, setCh
 const { getChatChecklists, setChatChecklistItem, removeChatChecklists } = require('./main/chat-checklists.cjs');
 const { getMessageFavorites, findMessageFavorite, removeMessageFavorite, removeMessageFavoritesForChat, saveMessageFavorite } = require('./main/message-favorites.cjs');
 const { assertProjectLocation, listedProjectIdentities, manualMoveFor, projectIdentities, projectIdentityById, prepareProjectMove, projectIdentityFor, ProjectMovedError, ProjectMoveOldPathBlockedError, ProjectUnavailableError, recentProjectPaths, startupProject, verifiedMove } = require('./main/project-identity.cjs');
+const { MIN_LOADED_PROJECTS, MAX_LOADED_PROJECTS, DEFAULT_IDLE_TIMEOUT_MS, ESTIMATED_PROJECT_MB, loadPerformanceSettings, savePerformanceSettings, measureProcessMemoryMb, estimateMemoryForCount, systemMemoryMb, createProjectPool } = require('./main/project-pool.cjs');
 const { relocateProject, copyChat } = require('./main/project-relocation.cjs');
 const { builtins, commandList, parseCommand, modelInfo: basicModelInfo, modelUsageInfo, findModel } = require('./commands.cjs');
 const { contextFiles, readContext, saveContext, projectContextDraft, createProjectContext, createGlobalContext } = require(path.join(extensionDir, 'context-files.cjs'));
@@ -59,6 +60,22 @@ const temporaryUnavailableCommands = new Set(['resume', 'name', 'fork', 'clone',
 let projects = [], lastProject, startup = projectArg(process.argv), promptPending = false, stopping = false;
 const questions = new Map();
 let authFlow, providerWork, invalidProjectStop, favoriteOperation = Promise.resolve();
+const stoppingBackends = new Set();
+const stoppingByProject = new Map();
+function stopClient(client, projectId) {
+  if (!client) return Promise.resolve();
+  const stop = Promise.resolve(client.stop());
+  stoppingBackends.add(stop);
+  stop.finally(() => stoppingBackends.delete(stop));
+  if (projectId) {
+    const prior = stoppingByProject.get(projectId);
+    const chained = prior ? prior.then(() => stop, () => stop) : stop;
+    stoppingByProject.set(projectId, chained);
+    chained.finally(() => { if (stoppingByProject.get(projectId) === chained) stoppingByProject.delete(projectId); });
+  }
+  return stop;
+}
+const projectPool = createProjectPool({ stopClient });
 const isSetup = process.argv.includes('--create-shortcuts');
 const json = (file, fallback) => {
   try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return fallback; }
@@ -83,6 +100,58 @@ const chatOrganizationFile = () => path.join(app.getPath('userData'), 'chat-orga
 const chatChecklistsFile = () => path.join(app.getPath('userData'), 'chat-checklists.json');
 const messageFavoritesFile = () => path.join(app.getPath('userData'), 'message-favorites.json');
 const subagentPolicyFile = () => path.join(app.getPath('userData'), 'subagent-models.json');
+const performanceSettingsFile = () => path.join(app.getPath('userData'), 'performance-settings.json');
+function projectDisplayLabel(directory, isGeneral, temporary = false) {
+  if (temporary) return 'Temporärer Chat';
+  if (isGeneral) return 'Allgemein';
+  return path.basename(directory || '') || directory || 'Projekt';
+}
+async function performanceStatus() {
+  const maxLoadedProjects = projectPool.maxLoaded();
+  const pooledRaw = projectPool.list();
+  const activePid = backend && !backend.ended ? (backend.child?.pid ?? null) : null;
+  const pids = [activePid, ...pooledRaw.map(entry => entry.pid)].filter(Boolean);
+  const measured = await measureProcessMemoryMb(pids);
+  const activeProject = backend && !backend.ended && projectIdentity ? {
+    projectId: projectIdentity.projectId,
+    label: projectDisplayLabel(cwd, general, isTemporary()),
+    cwd: general || isTemporary() ? null : cwd,
+    general,
+    temporary: isTemporary(),
+    memoryMb: activePid ? (measured.get(activePid) ?? null) : null,
+  } : null;
+  const pooledProjects = pooledRaw.map(entry => ({
+    projectId: entry.projectId,
+    label: projectDisplayLabel(entry.cwd, entry.general, false),
+    cwd: entry.general ? null : entry.cwd,
+    general: entry.general,
+    lastUsedAt: entry.lastUsedAt,
+    memoryMb: entry.pid ? (measured.get(entry.pid) ?? null) : null,
+  }));
+  const allLoaded = [...(activeProject ? [activeProject] : []), ...pooledProjects];
+  const measuredValues = allLoaded.map(item => item.memoryMb).filter(value => Number.isFinite(value) && value > 0);
+  const nonGeneralMeasured = allLoaded.filter(item => !item.general && !item.temporary).map(item => item.memoryMb).filter(value => Number.isFinite(value) && value > 0);
+  const averageSource = nonGeneralMeasured.length ? nonGeneralMeasured : measuredValues;
+  const measuredAverageMb = averageSource.length
+    ? Math.round(averageSource.reduce((sum, value) => sum + value, 0) / averageSource.length)
+    : null;
+  const totalMeasuredMb = measuredValues.length
+    ? measuredValues.reduce((sum, value) => sum + value, 0)
+    : null;
+  return {
+    maxLoadedProjects,
+    minLoadedProjects: MIN_LOADED_PROJECTS,
+    maxAllowedProjects: MAX_LOADED_PROJECTS,
+    idleTimeoutMinutes: Math.round(DEFAULT_IDLE_TIMEOUT_MS / 60000),
+    systemMemoryMb: systemMemoryMb(),
+    estimatedPerProjectMb: ESTIMATED_PROJECT_MB,
+    estimate: estimateMemoryForCount(maxLoadedProjects, { measuredAverageMb }),
+    measuredAverageMb,
+    totalMeasuredMb,
+    activeProject,
+    pooledProjects,
+  };
+}
 function readSubagentPolicy() {
   try { return parsePolicy(JSON.parse(fs.readFileSync(subagentPolicyFile(), 'utf8'))); }
   catch (error) {
@@ -221,7 +290,14 @@ function modelInfo(model) {
   return info;
 }
 async function availableModels(client) {
-  return (await client.request('get_available_models')).models.map(modelInfo).filter(Boolean);
+  const models = (await client.request('get_available_models')).models.map(modelInfo).filter(Boolean);
+  client.cachedModels = models;
+  return models;
+}
+async function availableCommandsFor(client) {
+  const { commands } = await client.request('get_commands');
+  client.cachedCommands = commands;
+  return commands;
 }
 async function thinkingProfile(client, state) {
   const [current, { levels }] = await Promise.all([state ?? client.request('get_state'), client.request('get_available_thinking_levels')]);
@@ -280,8 +356,10 @@ async function activateOllama(id) {
     if (response !== 1 || quitting || client !== backend) return null;
     checkActiveProject();
     saveRegistrations(piDirectory(), [local]);
+    void projectPool.evictAll();
     const result = await client.request('prompt', { message: `/${command}` });
     if (result?.disposition !== 'handled') throw new Error('Das Modell wurde eingerichtet. Bitte Pi Desktop neu starten.');
+    client.cachedModels = undefined;
     return { ...await switchModelAndReadThinking(client, 'ollama', id), models: await availableModels(client) };
   } finally { changing = false; }
 }
@@ -291,16 +369,63 @@ async function checkChatModel(client, images = []) {
   const local = await ollama.verifyModel(model, { project: !general, load: true });
   if (local && images.length && !local.images) throw new Error('Das lokale Modell unterstützt keine Bilder.');
 }
+const OLLAMA_MARKER = Buffer.from('"ollama"');
+async function sessionFileMentionsOllama(file) {
+  if (!file) return true;
+  let handle;
+  try {
+    handle = await fs.promises.open(file, 'r');
+    const { size } = await handle.stat();
+    if (size > 8 * 1024 * 1024) return true;
+    const chunkSize = 256 * 1024, overlap = OLLAMA_MARKER.length - 1;
+    const buffer = Buffer.allocUnsafe(chunkSize + overlap);
+    let offset = 0, carry = 0;
+    while (offset < size) {
+      const { bytesRead } = await handle.read(buffer, carry, chunkSize, offset);
+      if (!bytesRead) break;
+      const total = carry + bytesRead;
+      if (buffer.subarray(0, total).includes(OLLAMA_MARKER)) return true;
+      carry = Math.min(overlap, total);
+      buffer.copy(buffer, 0, total - carry, total);
+      offset += bytesRead;
+    }
+    return false;
+  } catch { return true; }
+  finally { await handle?.close().catch(() => {}); }
+}
 // Pi can pick an authenticated provider when the saved model has disappeared from its catalog.
+async function sessionFileStamp(file) {
+  if (!file) return null;
+  try {
+    const info = await fs.promises.stat(file);
+    return `${file}:${info.size}:${info.mtimeMs}`;
+  } catch { return null; }
+}
 async function checkRestoredModel(client, state, messages) {
-  if (client.checkedSession === state.sessionId) return;
+  client.checkedSessions ??= new Map();
+  const fileStamp = await sessionFileStamp(state.sessionFile);
+  client.lastSessionFile = state.sessionFile || null;
+  client.lastSessionStamp = fileStamp;
+  const cached = state.sessionId ? client.checkedSessions.get(state.sessionId) : undefined;
+  if (cached && cached.fileStamp === fileStamp && cached.modelKey === `${state.model?.provider || ''}/${state.model?.id || ''}`) {
+    client.checkedSession = state.sessionId;
+    client.modelBlocked = cached.blocked;
+    return;
+  }
   client.checkedSession = state.sessionId;
   client.modelBlocked = false;
-  if (state.model?.provider === 'ollama' && !ollama.isCloud(state.model.id)) return;
+  if (state.model?.provider === 'ollama' && !ollama.isCloud(state.model.id)) {
+    if (state.sessionId) client.checkedSessions.set(state.sessionId, { fileStamp, modelKey: `${state.model.provider}/${state.model.id}`, blocked: false });
+    return;
+  }
   const previous = messages.findLast(message => message.role === 'assistant');
-  const settings = json(path.join(piDirectory(), 'settings.json'), {});
-  let expected = previous ? { provider: previous.provider, id: previous.model } : { provider: settings.defaultProvider, id: settings.defaultModel };
-  if (messages.length) {
+  let expected;
+  if (previous) expected = { provider: previous.provider, id: previous.model };
+  else {
+    const settings = json(path.join(piDirectory(), 'settings.json'), {});
+    expected = { provider: settings.defaultProvider, id: settings.defaultModel };
+  }
+  if (messages.length && (previous?.provider === 'ollama' || await sessionFileMentionsOllama(state.sessionFile))) {
     const { entries, leafId } = await client.request('get_entries');
     const branch = new Map(entries.map(entry => [entry.id, entry]));
     for (let entry = branch.get(leafId); entry; entry = branch.get(entry.parentId)) {
@@ -309,6 +434,10 @@ async function checkRestoredModel(client, state, messages) {
     }
   }
   client.modelBlocked = expected.provider === 'ollama' && !ollama.isCloud(expected.id);
+  if (state.sessionId) {
+    client.checkedSessions.set(state.sessionId, { fileStamp, modelKey: `${state.model?.provider || ''}/${state.model?.id || ''}`, blocked: client.modelBlocked });
+    while (client.checkedSessions.size > 64) client.checkedSessions.delete(client.checkedSessions.keys().next().value);
+  }
 }
 function projectReference(identity) {
   const { projectId, legacyProjectPath } = identity;
@@ -332,11 +461,15 @@ function messagePlainText(content) {
   return typeof content === 'string' ? content :
     Array.isArray(content) ? content.filter(block => block?.type === 'text' && typeof block.text === 'string').map(block => block.text).join('\n\n') : '';
 }
-async function snapshot(client = backend, project = cwd, isGeneral = general, identity = projectIdentity, search) {
+async function snapshot(client = backend, project = cwd, isGeneral = general, identity = projectIdentity, search, { reuseCatalog = false } = {}) {
   if (!client) throw new Error('Bitte zuerst ein Projekt öffnen.');
   const stateRequest = client.request('get_state');
-  const [state, { messages }, models, { commands }, thinking] = await Promise.all([
-    stateRequest, client.request('get_messages'), availableModels(client), client.request('get_commands'), thinkingProfile(client, stateRequest),
+  const [state, { messages }, models, commands, thinking] = await Promise.all([
+    stateRequest,
+    client.request('get_messages'),
+    reuseCatalog && client.cachedModels ? Promise.resolve(client.cachedModels) : availableModels(client),
+    reuseCatalog && client.cachedCommands ? Promise.resolve(client.cachedCommands) : availableCommandsFor(client),
+    thinkingProfile(client, stateRequest),
   ]);
   await checkRestoredModel(client, state, messages);
   if (client.modelBlocked) state.model = undefined;
@@ -356,7 +489,15 @@ function sessionDir(identity = projectIdentity) {
   if (isTemporary(identity)) throw new Error('Temporäre Chats haben keinen Sitzungsordner.');
   return path.join(app.getPath('userData'), 'sessions', identity.sessionKey);
 }
-async function openProject(directory, { reload = false, sessionFile, keepExisting = false, expectedProjectId, expectedChatId, search } = {}) {
+function preloadProjectChats(packageDir, project, sessions, projectId) {
+  if (!sessions) return;
+  void chatIndex.list(packageDir, project, sessions).then(chats => {
+    if (!quitting && projectIdentity?.projectId === projectId) {
+      send({ type: 'project_chats_preview', projectId, chats });
+    }
+  }).catch(() => {});
+}
+async function openProject(directory, { reload = false, sessionFile, keepExisting = false, expectedProjectId, expectedChatId, search, reusePool = !reload && !keepExisting } = {}) {
   if (changing || busy || promptPending || stopping || questions.size || quitting) throw new Error('Bitte zuerst die laufende Aktion beenden.');
   changing = true;
   try {
@@ -371,11 +512,11 @@ async function openProject(directory, { reload = false, sessionFile, keepExistin
       throw new Error('Der gesuchte Chat ist nicht mehr verfügbar. Starte die Suche erneut.');
     }
     if (cwd === project && projectIdentity?.projectId === identity.projectId && backend && !reload) return null;
-    const { cli, root } = managedPi(agentDir);
-    let sessionArgs;
+    const { cli, root, packageDir } = managedPi(agentDir);
+    let sessionArgs, sessions;
     if (temporary) sessionArgs = ['--no-session'];
     else {
-      const sessions = sessionDir(identity);
+      sessions = sessionDir(identity);
       if (identity.previousLocations?.length) {
         if (!fs.lstatSync(sessions, { throwIfNoEntry: false })?.isDirectory()) {
           throw new Error('Der übernommene Sitzungsordner ist nicht verfügbar. Die Originalsitzungen wurden nicht gelöscht.');
@@ -386,16 +527,106 @@ async function openProject(directory, { reload = false, sessionFile, keepExistin
       else if (sessionFile && fs.existsSync(sessionFile)) sessionArgs.push('--session', sessionFile);
     }
     const previous = backend;
+    const previousProjectId = projectIdentity?.projectId;
+    const previousCwd = cwd;
+    const previousGeneral = general;
+    const previousIdentity = projectIdentity;
+    const canParkPrevious = Boolean(
+      !keepExisting && previous && !previous.ended && previousProjectId &&
+      previousProjectId !== identity.projectId && !isTemporary(previousIdentity) && projectPool.maxLoaded() > 1
+    );
+    let parkedPrevious = false;
+    function releasePrevious() {
+      if (!previous || parkedPrevious) return Promise.resolve();
+      parkedPrevious = true;
+      if (canParkPrevious) {
+        projectPool.park({
+          projectId: previousProjectId,
+          cwd: previousCwd,
+          general: previousGeneral,
+          identity: previousIdentity,
+          client: previous,
+        });
+        return Promise.resolve();
+      }
+      const stopPrevious = stopClient(previous, previousProjectId);
+      return previousProjectId === identity.projectId ? stopPrevious : Promise.resolve();
+    }
     await invalidProjectStop;
+    await stoppingByProject.get(identity.projectId);
     if (quitting) return null;
+
+    if (!temporary && !keepExisting && reusePool) {
+      const pooled = projectPool.take(identity.projectId);
+      if (pooled) {
+        if (pooled.cwd === project && !pooled.client.ended && Boolean(pooled.general) === isGeneral) {
+          try {
+            assertProjectLocation(identity, projects);
+            backend = pooled.client;
+            cwd = project;
+            projectIdentity = identity;
+            general = isGeneral;
+            await releasePrevious();
+            preloadProjectChats(packageDir, project, sessions, identity.projectId);
+            let targetSession = sessionFile;
+            if (!targetSession && pooled.client.lastSessionFile) {
+              const currentStamp = await sessionFileStamp(pooled.client.lastSessionFile);
+              if (currentStamp && currentStamp !== pooled.client.lastSessionStamp) {
+                targetSession = pooled.client.lastSessionFile;
+              }
+            }
+            if (targetSession) {
+              pooled.client.switchingTranscript = true;
+              try {
+                const switched = await pooled.client.request('switch_session', { sessionPath: targetSession }, 900000);
+                if (switched?.cancelled) throw new Error('Der Chatwechsel wurde abgebrochen.');
+              } finally { pooled.client.switchingTranscript = false; }
+            }
+            const state = await snapshot(pooled.client, project, isGeneral, identity, search, { reuseCatalog: true });
+            if (expectedChatId && state.sessionId !== expectedChatId) throw new Error('Pi hat den gesuchten Chat nicht geöffnet.');
+            assertProjectLocation(identity, projects);
+            if (pooled.client.ended) throw new Error('Pi wurde beendet.');
+            lastProject = currentProject();
+            const index = projects.findIndex(item => item.toLowerCase() === lastProject.toLowerCase());
+            if (index < 0) projects.push(lastProject);
+            else projects[index] = lastProject;
+            try { saveProjectList(projects); }
+            catch (error) { send({ type: 'notice', text: error.message }); }
+            return activateTranscript(pooled.client, { ...state, projects: projects.filter(item => item !== generalProject) });
+          } catch (error) {
+            if (backend === pooled.client) {
+              backend = undefined;
+              clearQuestions(pooled.client);
+            }
+            await stopClient(pooled.client, identity.projectId);
+            if (error instanceof ProjectMovedError || error instanceof ProjectUnavailableError) {
+              if (!parkedPrevious && previous && !previous.ended) {
+                backend = previous;
+                cwd = previousCwd;
+                projectIdentity = previousIdentity;
+                general = previousGeneral;
+              }
+              throw error;
+            }
+            if (quitting) return null;
+          }
+        } else {
+          await stopClient(pooled.client, identity.projectId);
+        }
+      }
+    } else if (!temporary) {
+      await projectPool.evict(identity.projectId);
+    }
+
     if (!keepExisting) {
       backend = undefined;
-      await previous?.stop();
+      await releasePrevious();
       if (quitting) return null;
       cwd = project;
       projectIdentity = identity;
       general = isGeneral;
       send({ type: 'opening', cwd, general, ...projectReference(identity) });
+      if (!temporary) preloadProjectChats(packageDir, project, sessions, identity.projectId);
     }
     assertProjectLocation(identity, projects);
     const generalArgs = isGeneral ? [
@@ -405,7 +636,10 @@ async function openProject(directory, { reload = false, sessionFile, keepExistin
     const guardArgs = identity.folderId ? ['--require', cwdGuard] : [];
     const client = new Rpc(nodeExecutable(), [...guardArgs, cli, '--mode', 'rpc', ...generalArgs, '--extension', bridge, ...sessionArgs], {
       cwd: project, env: { ...process.env, PI_MANAGED_INSTALL_ROOT: root, PI_DESKTOP_EXPECTED_FOLDER_ID: identity.folderId || '', PI_DESKTOP_GENERAL_WORKSPACE: isGeneral ? '1' : '', PI_DESKTOP_AGENT_TEMPLATES_FILE: agentTemplatesFile(), PI_DESKTOP_SUBAGENT_POLICY_FILE: isGeneral ? '' : subagentPolicyFile() },
-    }, event => eventFrom(client, event), reason => disconnectBackend(client, reason));
+    }, event => eventFrom(client, event), reason => {
+      projectPool.removeClient(client);
+      disconnectBackend(client, reason);
+    });
     if (!keepExisting) backend = client;
     let state;
     try {
@@ -418,17 +652,17 @@ async function openProject(directory, { reload = false, sessionFile, keepExistin
         backend = undefined;
         clearQuestions(client);
       }
-      await client.stop();
+      await stopClient(client, identity.projectId);
       throw error;
     }
     if (keepExisting) {
       // Publish the upgraded backend only when it can serve the same session.
-      if (quitting) { await client.stop(); return null; }
+      if (quitting) { await stopClient(client, identity.projectId); return null; }
       backend = client;
       cwd = project;
       projectIdentity = identity;
       general = isGeneral;
-      await previous?.stop();
+      await stopClient(previous, previousProjectId);
       if (backend !== client || client.ended) throw new Error('Pi wurde beim Start beendet.');
     }
     if (!temporary) {
@@ -466,8 +700,10 @@ async function openChat(id, search) {
   let sessionFile;
   changing = true;
   try {
-    const state = await client?.request('get_state');
-    if (state?.sessionId === id) return search ? await snapshot(client, cwd, general, projectIdentity, search) : null;
+    if (client && (!client.chatSessionId || client.chatSessionId === id)) {
+      const state = await client.request('get_state');
+      if (state?.sessionId === id) return search ? await snapshot(client, cwd, general, projectIdentity, search, { reuseCatalog: true }) : null;
+    }
     sessionFile = await chatIndex.resolve(managedPi(agentDir).packageDir, cwd, sessionDir(), id);
     if (client) {
       const { state: opened } = await switchTranscript(client, () => client.request('switch_session', { sessionPath: sessionFile }, 900000), search);
@@ -500,7 +736,7 @@ async function openChatTarget(projectId, id, search, { listedOnly = true, keepEx
     if (!current || current.directory !== source.directory || current.project !== source.project) throw new Error('Die Zuordnung hat sich geändert. Starte die Suche erneut.');
   } finally { changing = false; }
   const directory = source.projectId === generalProject ? generalProject : source.project;
-  return openProject(directory, { reload: true, sessionFile, expectedProjectId: projectId, expectedChatId: id, search, keepExisting });
+  return openProject(directory, { reload: true, sessionFile, expectedProjectId: projectId, expectedChatId: id, search, keepExisting, reusePool: !keepExisting });
 }
 async function openSearchHit(projectId, id, entryId, query) {
   const search = entryId !== undefined ? { entryId, query } : undefined;
@@ -557,10 +793,10 @@ async function toggleMessageFavorite(request) {
     return { favorite: true, entryId, ordinal, record };
   });
 }
-async function locateFavorite(location, record) {
-  if (!location) return null;
-  try { return await chatIndex.locateEntryInFile(managedPi(agentDir).packageDir, location.project, location.directory, record.chatId, record.entryId); }
-  catch { return null; }
+async function locateFavoritesInChat(location, chatId, entryIds) {
+  if (!location || !entryIds.length) return {};
+  try { return await chatIndex.locateEntriesInFile(managedPi(agentDir).packageDir, location.project, location.directory, chatId, entryIds) || {}; }
+  catch { return {}; }
 }
 // Remove only the legacy display override, and only after Pi has accepted the new name.
 function clearLegacyChatTitle(chatId) {
@@ -580,13 +816,14 @@ async function favoritesForChat(projectId, chatId) {
     favorite.projectId === projectId && favorite.chatId === chatId);
   if (!records.length) return [];
   const location = locationForProjectId(projectId);
-  const resolved = [];
-  for (const record of records) {
-    const located = await locateFavorite(location, record);
-    resolved.push({ ...record, ordinal: located?.ordinal ?? null, index: located?.index ?? null,
-      status: !located ? 'entry-unavailable' : located.checksum === record.checksum ? 'ready' : 'changed' });
-  }
-  return resolved;
+  const locatedByEntry = await locateFavoritesInChat(location, chatId, records.map(record => record.entryId));
+  return records.map(record => {
+    const located = locatedByEntry[record.entryId] ?? null;
+    return {
+      ...record, ordinal: located?.ordinal ?? null, index: located?.index ?? null,
+      status: !located ? 'entry-unavailable' : located.checksum === record.checksum ? 'ready' : 'changed',
+    };
+  });
 }
 async function resolvedMessageFavorites() {
   const records = getMessageFavorites(messageFavoritesFile());
@@ -614,6 +851,7 @@ async function resolvedMessageFavorites() {
         chatsById = new Map(chats.map(chat => [chat.id, organization[projectId]?.chats?.[chat.id]?.title || chat.name || '']));
       } catch { projectAvailable = false; }
     }
+    const availableByChat = new Map();
     for (const record of group) {
       const key = `${record.projectId}\u0000${record.chatId}\u0000${record.entryId}`;
       if (!projectAvailable) {
@@ -625,10 +863,19 @@ async function resolvedMessageFavorites() {
         byKey.set(key, { ...record, status: 'chat-unavailable', projectLabel: location.label, ordinal: null });
         continue;
       }
-      const located = await locateFavorite(location, record);
-      byKey.set(key, { ...record, projectLabel: location.label, chatName: chatName || record.chatName,
-        ordinal: located?.ordinal ?? null,
-        status: !located ? 'entry-unavailable' : located.checksum === record.checksum ? 'ready' : 'changed' });
+      if (!availableByChat.has(record.chatId)) availableByChat.set(record.chatId, []);
+      availableByChat.get(record.chatId).push({ record, key, chatName });
+    }
+    for (const [chatId, items] of availableByChat) {
+      const locatedByEntry = await locateFavoritesInChat(location, chatId, items.map(item => item.record.entryId));
+      for (const { record, key, chatName } of items) {
+        const located = locatedByEntry[record.entryId] ?? null;
+        byKey.set(key, {
+          ...record, projectLabel: location.label, chatName: chatName || record.chatName,
+          ordinal: located?.ordinal ?? null,
+          status: !located ? 'entry-unavailable' : located.checksum === record.checksum ? 'ready' : 'changed',
+        });
+      }
     }
   }
   return records.map(record => byKey.get(`${record.projectId}\u0000${record.chatId}\u0000${record.entryId}`));
@@ -661,12 +908,14 @@ async function relocateSelectedProject(identity, { manual = false, move, oldPath
       confirmLabel: manual ? 'Manuell verknüpfen' : 'Umzug übernehmen', cancelLabel: 'Abbrechen' });
     if (!confirmed || quitting) return null;
     verifiedMove(userData, move, { manual });
+    await projectPool.evict(identity.projectId);
     if (backend && projectIdentity?.projectId === identity.projectId) {
       const previous = backend;
       disconnectBackend(previous, manual ? 'Pi wird für die Projektverknüpfung getrennt.' : 'Pi wird für den Projektumzug getrennt.');
-      await previous.stop();
+      await stopClient(previous, identity.projectId);
     }
     await invalidProjectStop;
+    await stoppingByProject.get(identity.projectId);
     if (quitting) return null;
     const manager = await chatManager(managedPi(agentDir).packageDir);
     if (typeof manager.forkFrom !== 'function') throw new Error('Diese Pi-Version unterstützt die Übernahme von Chats nicht.');
@@ -715,7 +964,7 @@ function checkActiveProject() {
   catch (error) {
     if (client) {
       disconnectBackend(client, error.message);
-      invalidProjectStop = client.stop().finally(() => { invalidProjectStop = undefined; });
+      invalidProjectStop = stopClient(client, projectIdentity?.projectId).finally(() => { invalidProjectStop = undefined; });
     }
     throw error;
   }
@@ -738,7 +987,7 @@ async function switchTranscript(client, action, search) {
     const result = await action();
     if (result?.cancelled) return { result, state: null };
     switched = true;
-    const state = await snapshot(client, cwd, general, projectIdentity, search);
+    const state = await snapshot(client, cwd, general, projectIdentity, search, { reuseCatalog: true });
     if (client !== backend || client.ended) throw new Error('Der neue Chat ist nicht verfügbar.');
     checkActiveProject();
     return { result, state: activateTranscript(client, state) };
@@ -750,7 +999,7 @@ async function switchTranscript(client, action, search) {
       }
       if (switched) {
         disconnectBackend(client, 'Der Chatwechsel konnte nicht bestätigt werden. Öffne den gewünschten Chat erneut.');
-        await client.stop();
+        await stopClient(client, projectIdentity?.projectId);
       }
     }
     throw error;
@@ -773,7 +1022,10 @@ async function runBuiltin(client, name, args) {
     // Reserve the backend while obtaining the exact session; --continue could pick a different chat.
     changing = true;
     let state;
-    try { state = await client.request('get_state'); }
+    try {
+      state = await client.request('get_state');
+      await projectPool.evictAll();
+    }
     finally { changing = false; }
     return { state: await openProject(currentProject(), { reload: true, sessionFile: state.sessionFile }), text: 'Pi wurde neu geladen.' };
   }
@@ -1047,7 +1299,9 @@ async function doProviderAction(mode, providerId, method) {
     flow?.close();
     changing = false;
   }
-  if (!completed || !previous || quitting) return {};
+  if (!completed || quitting) return {};
+  await projectPool.evictAll();
+  if (!previous) return {};
   try { return { state: await openProject(currentProject(), { reload: true, sessionFile: previous.sessionFile }) }; }
   catch { return { warning: 'Anmeldung aktualisiert, aber der Chat konnte nicht neu geladen werden. Öffne das Projekt erneut.' }; }
 }
@@ -1070,7 +1324,10 @@ const runtimeUpdates = createRuntimeUpdates({
     return {
       readPreviousState: () => backend?.request('get_state'),
       release: () => { changing = false; },
-      reconnect: sessionFile => openProject(project, { reload: true, sessionFile, keepExisting: true }),
+      reconnect: async sessionFile => {
+        await projectPool.evictAll();
+        return openProject(project, { reload: true, sessionFile, keepExisting: true });
+      },
     };
   },
 });
@@ -1218,10 +1475,12 @@ function handlers() {
     const sameModel = saved && saved.provider === draft.provider && saved.modelId === draft.modelId && saved.thinkingLevel === draft.thinkingLevel;
     const catalog = sameModel ? null : await availableTemplateModels();
     const { id, templates } = saveAgentTemplate(file, draft, catalog);
+    void projectPool.evictAll();
     return { id, templates: templates.map(editableAgentTemplate) };
   });
   handle('agent-template-instructions', (id, revision, instructions) => {
     const result = saveAgentTemplateInstructions(agentTemplatesFile(), id, revision, instructions);
+    void projectPool.evictAll();
     return { id: result.id, templates: result.templates.map(editableAgentTemplate) };
   });
   handle('agent-template-delete', async id => {
@@ -1231,7 +1490,9 @@ function handlers() {
       try { await clearActiveTemplate(client); }
       finally { changing = false; }
     }
-    return deleteAgentTemplate(agentTemplatesFile(), id).map(editableAgentTemplate);
+    const remaining = deleteAgentTemplate(agentTemplatesFile(), id).map(editableAgentTemplate);
+    void projectPool.evictAll();
+    return remaining;
   });
   handle('agent-templates-summary', () => loadAgentTemplates(agentTemplatesFile()).map(summarizeTemplate));
   handle('agent-template-apply', applyAgentTemplate);
@@ -1240,6 +1501,18 @@ function handlers() {
     changing = true;
     try { await clearActiveTemplate(client); }
     finally { changing = false; }
+  });
+  handle('performance-settings-get', () => performanceStatus());
+  handle('performance-settings-save', async value => {
+    if (changing || quitting) throw new Error('Bitte warte, bis der laufende Projektwechsel abgeschlossen ist.');
+    const saved = savePerformanceSettings(performanceSettingsFile(), value);
+    await projectPool.setMaxLoaded(saved.maxLoadedProjects);
+    return performanceStatus();
+  });
+  handle('project-pool-clear', async () => {
+    if (changing || quitting) throw new Error('Bitte warte, bis der laufende Projektwechsel abgeschlossen ist.');
+    await projectPool.evictAll();
+    return performanceStatus();
   });
   handle('subagent-policy', readSubagentPolicy);
   handle('subagent-policy-save', value => {
@@ -1348,6 +1621,11 @@ function handlers() {
   handle('project-remove', directory => {
     if (typeof directory !== 'string' || directory === generalProject || !projects.includes(directory)) throw new Error('Unbekanntes Projekt.');
     if (directory === currentProject()) throw new Error('Das aktive Projekt kann nicht aus der Liste entfernt werden.');
+    const normalized = process.platform === 'win32' ? directory.toLowerCase() : directory;
+    for (const entry of projectPool.list()) {
+      const entryDir = entry.cwd && (process.platform === 'win32' ? entry.cwd.toLowerCase() : entry.cwd);
+      if (entryDir === normalized) void projectPool.evict(entry.projectId);
+    }
     return updateProjectOrder(projects.filter(item => item !== directory));
   });
   handle('pdf-text', data => pdfReader.extract(data));
@@ -1602,6 +1880,7 @@ function handlers() {
       } finally { changing = false; }
     }
     const saved = saveContext(file, revision, content);
+    if (saved.changed && file?.scope === 'global') void projectPool.evictAll();
     return { revision: saved.revision, ...(saved.changed && await reloadEditedContext(client)) };
   });
   handle('context-global-create', async content => {
@@ -1611,6 +1890,7 @@ function handlers() {
     const id = randomUUID();
     client.editableContext ??= new Map();
     client.editableContext.set(id, file);
+    void projectPool.evictAll();
     return { file: { id, ...file }, revision, ...await reloadEditedContext(client) };
   });
   handle('context-create', async (id, content) => {
@@ -1712,6 +1992,8 @@ if (isSetup) {
     const order = Array.isArray(saved) ? saved : saved?.order;
     projects = Array.isArray(order) ? order.filter(item => typeof item === 'string') : [];
     lastProject = projects.includes(saved?.lastProject) ? saved.lastProject : projects[0];
+    const perf = loadPerformanceSettings(performanceSettingsFile());
+    void projectPool.setMaxLoaded(perf.maxLoadedProjects);
     handlers();
     createWindow();
   });
@@ -1749,10 +2031,17 @@ if (isSetup) {
       invalidProjectStop.then(() => app.quit());
       return;
     }
-    if (!backend) return;
+    if (projectPool.size()) void projectPool.evictAll();
+    if (!backend && !stoppingBackends.size) return;
     event.preventDefault();
-    if (backend.stopping) return;
-    clearQuestions(backend);
-    backend.stop().finally(() => { readyToQuit = true; app.quit(); });
+    if (backend && !backend.stopping) {
+      clearQuestions(backend);
+      stopClient(backend, projectIdentity?.projectId);
+    }
+    if (!stoppingBackends.size) { readyToQuit = true; app.quit(); return; }
+    void Promise.allSettled([...stoppingBackends]).then(() => {
+      if (!stoppingBackends.size && (!backend || backend.ended)) readyToQuit = true;
+      app.quit();
+    });
   });
 }

@@ -66,8 +66,12 @@ const footerPanels = [[activityPanel, activityToggle], [queueChoice, sendButton]
 const settingsDialog = $('settings-dialog');
 const settingsPanels = {
   appearance: $('appearance-panel'), providers: $('provider-panel'), models: $('models-panel'), local: $('local-panel'),
-  favorites: $('favorites-panel'), templates: $('templates-panel'), subagents: $('subagents-panel'), runtime: $('runtime-panel'),
+  favorites: $('favorites-panel'), templates: $('templates-panel'), subagents: $('subagents-panel'),
+  performance: $('performance-panel'), runtime: $('runtime-panel'),
 };
+const chatDomCache = createChatDomCache({ maxEntries: 6, maxTotalMessages: 2500 });
+const chatCacheKey = (projectId, sessionId) => projectId && sessionId ? `${projectId}\0${sessionId}` : '';
+let chatListProjectId, activeChatDigest = null, activeChatMessageCount = 0, activeChatViews = new Map();
 let activeSettingsPanel = 'appearance', panelBeforeProvider = 'appearance', providerOpenedWithinSettings = false;
 function settingsPanelActive(name) { return settingsDialog.open && activeSettingsPanel === name; }
 const contextDialog = $('context'), contextSelect = $('context-file'), contextText = $('context-content');
@@ -1446,11 +1450,12 @@ function renderChats() {
 }
 async function refreshChats() {
   if (!ready || temporary) return;
-  const read = ++chatRead;
+  const read = ++chatRead, projectId = chatProject?.projectId;
   try {
     const state = await api.chats();
     if (!state || read !== chatRead) return;
     chatEntries = state.chats;
+    chatListProjectId = projectId;
     if (state.activeId === activeChat) { activeChatName = state.activeName; displayPath(); }
     chatListError = undefined;
   } catch {
@@ -1564,6 +1569,8 @@ async function deleteChat({ id, projectId }) {
   const slide = result.deleted && uiMotion.captureRows($('chat-list'), '.chat-row', row => row.dataset.chatId);
   if (result.deleted) {
     uiMotion.dismiss(document.querySelector(`.chat-row[data-chat-id="${CSS.escape(id)}"]`));
+    chatDomCache.delete(chatCacheKey(chatProject?.projectId, id));
+    if (activeChat === id) activeChatDigest = null;
     chatEntries = chatEntries.filter(item => item.id !== id);
     delete chatOrg.chats[id];
     chatPosition.remove({ ...chatProject, sessionId: id });
@@ -1590,6 +1597,7 @@ function setChatProject(state) {
     chatRead++;
     chatEntries = [];
     chatLoaded = false;
+    chatListProjectId = undefined;
     chatListError = renameTarget = undefined;
     chatSearch.value = '';
     scheduleChatSearch();
@@ -1600,6 +1608,7 @@ function setChatProject(state) {
     chatOrgRequest++;
     chatOrgProjectId = chatOrgTarget = undefined;
     chatOrg = { chats: {}, groups: [] };
+    if (projectId !== chatListProjectId) chatListProjectId = undefined;
     closeContextMenu();
     if ($('chat-group').open) $('chat-group').close();
   }
@@ -1883,6 +1892,43 @@ function finishPendingTools(status = 'Ohne Ergebnis', phase = 'interrupted') {
   }
   pendingTools.clear();
 }
+function captureActiveChatCache() {
+  if (temporary || busy || partial || historyLoad || !activeChat || !chatProject?.projectId || !activeChatDigest || !chat.childNodes.length) return;
+  const key = chatCacheKey(chatProject.projectId, activeChat);
+  if (!key) return;
+  // Detach active toolbar and search highlight before snapshotting DOM nodes.
+  clearSearchJump();
+  answerToolbar.hidden = true;
+  answerToolbar.remove();
+  chatDomCache.save({
+    key,
+    projectId: chatProject.projectId,
+    sessionId: activeChat,
+    digest: activeChatDigest,
+    messageCount: activeChatMessageCount,
+    nodes: [...chat.childNodes],
+    answerOrdinal,
+    lastModelKey,
+    anchorOccurrences: new Map(anchorOccurrences),
+    tools: new Map(tools),
+    messageViews: new Map(activeChatViews),
+  });
+}
+function restoreCachedChat(cached, load) {
+  answerOrdinal = cached.answerOrdinal;
+  lastModelKey = cached.lastModelKey;
+  anchorOccurrences.clear();
+  for (const [anchor, count] of cached.anchorOccurrences) anchorOccurrences.set(anchor, count);
+  tools.clear();
+  for (const [id, tool] of cached.tools) tools.set(id, tool);
+  activeChatViews = new Map(cached.messageViews);
+  chat.append(...cached.nodes);
+  $('empty').hidden = chat.childNodes.length > 0;
+  for (const code of chat.querySelectorAll('pre > code')) {
+    if (deferredSyntax.has(code)) historySyntaxObserver.observe(code);
+  }
+  if (Number.isInteger(load.searchIndex)) load.searchView = activeChatViews.get(load.searchIndex);
+}
 function resetChat() {
   turnAnswerLogo = turnOutcome = undefined;
   logoMotion.activity('idle');
@@ -1891,6 +1937,9 @@ function resetChat() {
   if (usageDialog.open) usageDialog.close();
   answerOrdinal = 0;
   lastModelKey = null;
+  activeChatDigest = null;
+  activeChatMessageCount = 0;
+  activeChatViews = new Map();
   favoriteOrdinals = new Set();
   checklistRead++;
   chatChecklistState = new Map();
@@ -1931,6 +1980,7 @@ function endHistoryLoad() {
 const yieldForHistory = () => globalThis.scheduler?.yield?.() ?? new Promise(resolve => setTimeout(resolve, 0));
 function renderSnapshotMessage(messages, index, load) {
   const view = showMessage(messages[index], false);
+  if (view) activeChatViews.set(index, view);
   if (index === load.searchIndex) load.searchView = view;
 }
 async function renderLargeHistory(messages, load) {
@@ -1967,8 +2017,12 @@ async function apply(state) {
   const generation = state.chatGeneration;
   if (Number.isSafeInteger(generation) && generation <= latestGeneration && generation !== displayedGeneration) return false;
   projects = state.projects || projects;
-  let buffered, load;
+  let buffered, load, sameProject = false, usedCache = false;
   if (state.cwd) {
+    const previousProjectId = chatProject?.projectId;
+    const previousTemporary = temporary;
+    sameProject = Boolean(previousProjectId && state.projectId && previousProjectId === state.projectId && !previousTemporary && !state.temporary);
+    captureActiveChatCache();
     const previousLoad = endHistoryLoad();
     buffered = previousLoad && previousLoad.generation === generation ? previousLoad.events : [];
     chatPosition.leave();
@@ -1993,17 +2047,34 @@ async function apply(state) {
     updateCommands();
     resetChat();
     load = { generation, events: buffered, searchIndex: state.searchJump?.index };
-    if (state.messages.length >= 160) {
+    const nextDigest = messagesDigest(state.messages);
+    const cached = !state.temporary && state.projectId && state.sessionId
+      ? chatDomCache.take(chatCacheKey(state.projectId, state.sessionId), nextDigest)
+      : null;
+    if (cached) {
+      restoreCachedChat(cached, load);
+      usedCache = true;
+    } else if (state.messages.length >= 160) {
       if (!await renderLargeHistory(state.messages, load) || historyLoad !== load) return false;
       endHistoryLoad();
       ready = true;
     } else state.messages.forEach((_message, index) => renderSnapshotMessage(state.messages, index, load));
+    activeChatDigest = state.busy ? null : nextDigest;
+    activeChatMessageCount = state.messages.length;
   }
   if (state.startupError) notice(state.startupError, true);
   displayPath();
   listProjects();
   renderChats();
-  if (state.cwd) { void refreshChats(); void refreshFavoriteIndexes(); void refreshChatChecklists(); }
+  if (state.cwd) {
+    const hasCurrentChat = !state.sessionSaved || chatEntries.some(entry => entry.id === state.sessionId);
+    const listCurrentForProject = chatLoaded && chatListProjectId === state.projectId;
+    if (!state.temporary && (!listCurrentForProject || !hasCurrentChat || (!sameProject && chatListProjectId !== state.projectId))) {
+      void refreshChats();
+    }
+    void refreshFavoriteIndexes();
+    void refreshChatChecklists();
+  }
   showStatus(busy ? 'Pi arbeitet …' : !ready ? 'Projekt auswählen' : activeChat ? 'Bereit' : 'Kein Chat geöffnet');
   if (!statusLogoStarted) {
     statusLogoStarted = true;
@@ -2011,7 +2082,7 @@ async function apply(state) {
   }
   if (state.cwd) {
     if (activeChat && !$('empty').hidden) logoMotion.play($('empty').querySelector('.logo'), 'unfold');
-    refreshGitBranch();
+    if (!sameProject || $('git-branch').hidden) refreshGitBranch();
     chatPosition.open(state);
     jumpToSearchHit(state.searchJump, load.searchView);
     chatScroller.activate();
@@ -2020,7 +2091,7 @@ async function apply(state) {
     pendingTranscript = pendingTranscript.filter(event => event.chatGeneration > latestGeneration);
     for (const event of matching) receiveEvent(event);
     for (const event of buffered) receiveEvent(event);
-    if (state.messages.length >= 160 && !chatFindBar.hidden && chatFindInput.value) applyChatFind('keep');
+    if ((usedCache || state.messages.length >= 160) && !chatFindBar.hidden && chatFindInput.value) applyChatFind('keep');
   }
   return true;
 }
@@ -2298,6 +2369,7 @@ function addAnswer(view, live) {
 }
 function showMessage(message, live = busy) {
   if (!message) return;
+  if (live) activeChatDigest = null;
   const { role, content } = message;
   if (role === 'assistant') {
     const view = takePartial();
@@ -2310,7 +2382,7 @@ function showMessage(message, live = busy) {
       if (view.markdown) {
         view.markdown.update(text, true);
         upgradeAnswerTerms(view.text);
-      } else markdown(view.text, text, { codeBlocks: true, deferSyntax: Boolean(historyLoad) });
+      } else markdown(view.text, text, { codeBlocks: true, deferSyntax: !live });
       if (images) view.text.append(images);
       if (text) {
         finishAnswerHeader(view, message, text, metadata);
@@ -3120,8 +3192,9 @@ const templateView = createAgentTemplatesPanel({ api, confirmAction, thinkingLab
 const subagentSettings = createSubagentSettings({
   api, mk, modelKey, getModels: () => models, openSettings, settingsPanelActive, settingsSwitchBlocked,
 });
+const performanceSettings = createPerformanceSettings({ api, mk });
 function settingsSwitchBlocked(panel) {
-  return subagentSettings.isSaving() || templateView.pending() || runtimeUpdateView.isInstalling()
+  return subagentSettings.isSaving() || performanceSettings.isSaving() || templateView.pending() || runtimeUpdateView.isInstalling()
     || (activeSettingsPanel === 'providers' && providerBusy && panel !== 'providers');
 }
 function selectSettingsPanel(panel, { focus = false } = {}) {
@@ -3144,6 +3217,7 @@ function selectSettingsPanel(panel, { focus = false } = {}) {
   if (panel === 'templates') templateView.open();
   if (panel === 'favorites') void refreshFavorites();
   if (panel === 'local') void localModels.refresh();
+  if (panel === 'performance') void performanceSettings.refresh();
   if (focus) settingsPanels[panel].focus({ preventScroll: true });
   return true;
 }
@@ -3151,6 +3225,7 @@ function openSettings(panel = activeSettingsPanel) {
   if (!settingsDialog.open) settingsDialog.showModal();
   if (panel === 'templates' && panel === activeSettingsPanel) templateView.open();
   if (panel === 'local' && panel === activeSettingsPanel) void localModels.refresh();
+  if (panel === 'performance' && panel === activeSettingsPanel) void performanceSettings.refresh();
   selectSettingsPanel(panel, { focus: true });
 }
 let pendingVisibleModels;
@@ -3364,11 +3439,11 @@ function closeProviderPanel() {
 $('settings-open').onclick = () => openSettings();
 $('settings-close').onclick = () => {
   if (providerBusy) closeProviderPanel();
-  else if (!subagentSettings.isSaving() && !templateView.pending() && !runtimeUpdateView.isInstalling()) settingsDialog.close();
+  else if (!subagentSettings.isSaving() && !performanceSettings.isSaving() && !templateView.pending() && !runtimeUpdateView.isInstalling()) settingsDialog.close();
 };
 settingsDialog.oncancel = event => {
   if (providerBusy) { event.preventDefault(); closeProviderPanel(); }
-  else if (subagentSettings.isSaving() || templateView.pending() || runtimeUpdateView.isInstalling()) event.preventDefault();
+  else if (subagentSettings.isSaving() || performanceSettings.isSaving() || templateView.pending() || runtimeUpdateView.isInstalling()) event.preventDefault();
 };
 settingsDialog.addEventListener('close', () => {
   templateView.closePicker();
@@ -3380,6 +3455,7 @@ $('theme-open').onclick = () => selectSettingsPanel('appearance');
 $('provider-open').onclick = () => { providerOpenedWithinSettings = true; openProviderPanel(); };
 $('templates-open').onclick = () => openSettings('templates');
 $('favorites-open').onclick = () => openSettings('favorites');
+$('performance-open').onclick = () => openSettings('performance');
 $('model-connect').onclick = () => { providerOpenedWithinSettings = false; openProviderPanel(); };
 $('runtime-open').onclick = () => { runtimeUpdateView.renderSettings(); selectSettingsPanel('runtime'); };
 $('provider-close').onclick = closeProviderPanel;
@@ -3770,6 +3846,7 @@ try { applyAppearance(localStorage.getItem('pi-desktop-appearance')); } catch { 
 systemDark.addEventListener('change', () => { if (appearance === 'system') applyAppearance('system'); });
 appearanceOptions.onchange = event => {
   applyAppearance(event.target.value);
+  chatDomCache.clear();
   try { localStorage.setItem('pi-desktop-appearance', appearance); } catch { /* Appearance still applies in this window. */ }
 };
 const fontFamilySelect = $('font-family'), fontSizeInput = $('font-size');
@@ -3955,11 +4032,13 @@ function receiveEvent(event) {
   }
   switch (event.type) {
     case 'opening': {
+      captureActiveChatCache();
       endHistoryLoad();
       chatPosition.leave();
       displayedGeneration = undefined;
       saveDraft();
       setChatProject(event);
+      void refreshChatOrganization();
       if (temporary || draftScope.temporary || (draftScope.project !== null && draftScope.project !== chatStorageScope(chatProject).project)) {
         selectChatDraft(event, true);
       }
@@ -3967,6 +4046,7 @@ function receiveEvent(event) {
       $('git-branch').hidden = true;
       chatRead++;
       chatEntries = [];
+      chatListProjectId = undefined;
       activeChat = activeChatName = chatListError = undefined;
       activeTemplate = null;
       chatLoaded = false;
@@ -3978,6 +4058,15 @@ function receiveEvent(event) {
       resetChat(); displayPath(); listProjects(); showStatus('Projekt wird geladen …');
       break;
     }
+    case 'project_chats_preview':
+      if (!temporary && event.projectId && event.projectId === chatProject?.projectId && Array.isArray(event.chats)) {
+        chatEntries = event.chats;
+        chatLoaded = true;
+        chatListProjectId = event.projectId;
+        chatListError = undefined;
+        renderChats();
+      }
+      break;
     case 'snapshot': void apply(event.state).catch(error => notice(error.message, true)); return;
     case 'disconnected':
       if (usageDialog.open) usageDialog.close();
@@ -3998,6 +4087,8 @@ function receiveEvent(event) {
       clearQuestionCards();
       chatRead++;
       chatEntries = [];
+      chatLoaded = false;
+      chatListProjectId = undefined;
       activeChat = activeChatName = undefined;
       renderChats();
       finishPendingTools();
@@ -4026,6 +4117,7 @@ function receiveEvent(event) {
       break;
     case 'agent_start':
       turnAnswerLogo = turnOutcome = undefined;
+      activeChatDigest = null;
       busy = true;
       streamThinking.clear();
       setLiveActivity('Pi arbeitet …');

@@ -98,6 +98,8 @@ async function verify() {
   assert.equal(await run("return CSS.highlights.get('chat-search-jump').size;"), 0);
   await setQuery('späte volltextstelle');
   await waitForHit();
+  // Revisiting a cached chat restores instantaneously; clear the DOM cache to exercise cold batch interruption.
+  await run('chatDomCache.clear();');
   const startedBatch = run(`return new Promise(resolve => {
     const check = () => { if ($('chat').getAttribute('aria-busy') === 'true') { observer.disconnect(); clearTimeout(deadline); resolve(true); } };
     const observer = new MutationObserver(check);

@@ -42,7 +42,9 @@
   <script defer src="renderer/git-commit-preview.js"></script>
   <script defer src="renderer/git-push-preview.js"></script>
   <script defer src="renderer/git-changes.js"></script>
+  <script defer src="renderer/chat-cache.js"></script>
   <script defer src="renderer/subagent-settings.js"></script>
+  <script defer src="renderer/performance-settings.js"></script>
   <script defer src="renderer.js"></script>
 </head>
 <body>
@@ -319,6 +321,7 @@
           <button id="favorites-open" class="secondary settings-nav-button" type="button" data-settings-panel="favorites" aria-controls="favorites-panel"><span>Favoriten</span></button>
           <button id="templates-open" class="secondary settings-nav-button" type="button" data-settings-panel="templates" aria-controls="templates-panel"><span>Agentenvorlagen</span></button>
           <button id="subagents-open" class="secondary settings-nav-button" type="button" data-settings-panel="subagents" aria-controls="subagents-panel"><span>Subagenten</span></button>
+          <button id="performance-open" class="secondary settings-nav-button" type="button" data-settings-panel="performance" aria-controls="performance-panel"><span>Leistung</span></button>
           <button id="runtime-open" class="secondary settings-nav-button" type="button" data-settings-panel="runtime" aria-controls="runtime-panel"><span>Pi-Laufzeit</span></button>
         </nav>
         <div class="settings-content">
@@ -449,6 +452,42 @@
               <button id="subagents-discard" class="secondary" type="button" disabled>Verwerfen</button>
               <button id="subagents-save" class="primary" type="button" disabled>Speichern</button>
             </div>
+          </section>
+          <section id="performance-panel" class="settings-panel" data-settings-panel="performance" aria-labelledby="performance-title" tabindex="-1" hidden>
+            <h3 id="performance-title" class="settings-panel-title">Leistung</h3>
+            <p class="usage-note">Halte kürzlich genutzte Projekte im Hintergrund bereit, damit Projektwechsel nicht jedes Mal einen Kaltstart von Pi auslösen.</p>
+            <div class="performance-card">
+              <div class="performance-control-head">
+                <label for="performance-max-projects">Gleichzeitig geladene Projekte</label>
+                <output id="performance-max-value" for="performance-max-projects">3 Projekte</output>
+              </div>
+              <div class="performance-slider-row">
+                <input id="performance-max-projects" type="range" min="1" max="6" step="1" value="3" aria-describedby="performance-mode-summary performance-ram-value">
+                <div class="performance-ticks" aria-hidden="true"><span>1</span><span>2</span><span>3</span><span>4</span><span>5</span><span>6</span></div>
+              </div>
+              <p id="performance-mode-summary" class="usage-note"></p>
+              <div class="performance-ram-box">
+                <div class="performance-ram-head">
+                  <span class="performance-ram-label">Geschätzter Arbeitsspeicher (RAM)</span>
+                  <span id="performance-ram-value" class="performance-ram-value">ca. 330 – 660 MB</span>
+                </div>
+                <div class="performance-ram-meter" aria-hidden="true"><div id="performance-ram-fill" class="performance-ram-fill"></div></div>
+                <p id="performance-ram-detail" class="usage-note"></p>
+              </div>
+            </div>
+            <div class="performance-card">
+              <div class="performance-section-head">
+                <h4>Aktuell im Speicher</h4>
+                <span id="performance-live-total" class="usage-note"></span>
+              </div>
+              <div id="performance-loaded-list" class="performance-loaded-list" role="list" aria-label="Aktuell geladene Projekte"></div>
+              <div class="actions">
+                <button id="performance-refresh" class="secondary" type="button">Aktualisieren</button>
+                <button id="performance-clear-pool" class="secondary" type="button" disabled>Hintergrund-Projekte entladen</button>
+              </div>
+            </div>
+            <p id="performance-idle-note" class="usage-note">Inaktive Hintergrund-Projekte werden nach 15 Minuten automatisch entladen. Projekte mit MCP-Servern oder großen Erweiterungen können zusätzlich Arbeitsspeicher nutzen.</p>
+            <p id="performance-status" class="usage-note" role="status" aria-live="polite"></p>
           </section>
           <section id="runtime-panel" class="settings-panel" data-settings-panel="runtime" aria-labelledby="runtime-title" tabindex="-1" hidden>
             <h3 id="runtime-title" class="settings-panel-title">Pi-Laufzeit</h3>

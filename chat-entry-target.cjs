@@ -55,10 +55,24 @@ function locateChatEntry(projectionProvider, entries, leafId, entryId) {
   return messages?.find(message => message.entryId === entryId) ?? null;
 }
 
+function locateChatEntries(projectionProvider, entries, leafId, entryIds) {
+  if (!Array.isArray(entryIds) || !entryIds.length) return {};
+  const wanted = new Set(entryIds.filter(validId));
+  if (!wanted.size) return {};
+  const messages = projectedMessages(projectionProvider, entries, leafId);
+  const found = {};
+  if (messages) {
+    for (const message of messages) {
+      if (wanted.has(message.entryId)) found[message.entryId] = message;
+    }
+  }
+  return found;
+}
+
 function locateChatEntryByOrdinal(projectionProvider, entries, leafId, ordinal) {
   if (!Number.isInteger(ordinal) || ordinal < 0) return null;
   const messages = projectedMessages(projectionProvider, entries, leafId);
   return messages?.find(message => message.ordinal === ordinal) ?? null;
 }
 
-module.exports = { locateChatEntry, locateChatEntryByOrdinal, chatMessageChecksum };
+module.exports = { locateChatEntry, locateChatEntries, locateChatEntryByOrdinal, chatMessageChecksum };

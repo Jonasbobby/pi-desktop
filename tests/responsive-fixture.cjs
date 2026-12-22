@@ -150,6 +150,42 @@ contextBridge.exposeInMainWorld('pi', {
     }
     return { disposition: text === '/session' ? 'handled' : 'started' };
   },
+  'performance-settings-get': async () => ({
+    maxLoadedProjects: 3,
+    minLoadedProjects: 1,
+    maxAllowedProjects: 6,
+    idleTimeoutMinutes: 15,
+    systemMemoryMb: 16384,
+    estimatedPerProjectMb: { low: 110, typical: 150, high: 220, general: 70 },
+    measuredAverageMb: 140,
+    activeProject: { projectId: 'fixture-main', label: 'main', cwd: state.cwd, general: false, temporary: false, memoryMb: 140 },
+    pooledProjects: [{ projectId: 'fixture-bg', label: 'project-0', cwd: 'C:/layout-fixture/project-0', general: false, memoryMb: 135, lastUsedAt: Date.now() - 60000 }],
+    totalMeasuredMb: 275,
+  }),
+  'performance-settings-save': async ({ maxLoadedProjects }) => ({
+    maxLoadedProjects,
+    minLoadedProjects: 1,
+    maxAllowedProjects: 6,
+    idleTimeoutMinutes: 15,
+    systemMemoryMb: 16384,
+    estimatedPerProjectMb: { low: 110, typical: 150, high: 220, general: 70 },
+    measuredAverageMb: 140,
+    activeProject: { projectId: 'fixture-main', label: 'main', cwd: state.cwd, general: false, temporary: false, memoryMb: 140 },
+    pooledProjects: maxLoadedProjects > 1 ? [{ projectId: 'fixture-bg', label: 'project-0', cwd: 'C:/layout-fixture/project-0', general: false, memoryMb: 135, lastUsedAt: Date.now() - 60000 }] : [],
+    totalMeasuredMb: maxLoadedProjects > 1 ? 275 : 140,
+  }),
+  'project-pool-clear': async () => ({
+    maxLoadedProjects: 3,
+    minLoadedProjects: 1,
+    maxAllowedProjects: 6,
+    idleTimeoutMinutes: 15,
+    systemMemoryMb: 16384,
+    estimatedPerProjectMb: { low: 110, typical: 150, high: 220, general: 70 },
+    measuredAverageMb: 140,
+    activeProject: { projectId: 'fixture-main', label: 'main', cwd: state.cwd, general: false, temporary: false, memoryMb: 140 },
+    pooledProjects: [],
+    totalMeasuredMb: 140,
+  }),
   onEvent: listener => { onEvent = listener; }
 });
 contextBridge.exposeInMainWorld('emitTestEvent', event => onEvent(event));

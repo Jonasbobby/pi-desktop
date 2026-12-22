@@ -716,6 +716,37 @@ app.whenReady().then(async () => {
     assert.ok(removed, 'favorite removal did not refresh the list');
   }
   assert.deepEqual(await inPage(`
+    $('performance-open').click();
+    return [$('settings-dialog').open, $('performance-panel').hidden, document.querySelectorAll('.settings-panel:not([hidden])').length];
+  `), [true, false, 1], 'settings can open the performance panel');
+  {
+    let loaded = false;
+    for (let attempt = 0; attempt < 100 && !loaded; attempt++) {
+      loaded = await inPage("return $('performance-loaded-list').querySelectorAll('.performance-project-row').length === 2;");
+      if (!loaded) await new Promise(resolve => setTimeout(resolve, 25));
+    }
+    assert.ok(loaded, 'performance panel did not load active and pooled projects');
+  }
+  assert.deepEqual(await inPage(`
+    const initialLive = $('performance-live-total').textContent;
+    const slider = $('performance-max-projects');
+    slider.value = '5';
+    slider.dispatchEvent(new Event('input'));
+    const liveLabel = $('performance-max-value').textContent;
+    const liveRam = $('performance-ram-value').textContent;
+    slider.dispatchEvent(new Event('change'));
+    return [initialLive.includes('275 MB'), liveLabel, liveRam.includes('550 MB')];
+  `), [true, '5 Projekte', true], 'performance slider updates RAM estimate live');
+  {
+    let cleared = false;
+    await inPage("$('performance-clear-pool').click();");
+    for (let attempt = 0; attempt < 100 && !cleared; attempt++) {
+      cleared = await inPage("return $('performance-loaded-list').querySelectorAll('.performance-project-row').length === 1 && $('performance-clear-pool').disabled;");
+      if (!cleared) await new Promise(resolve => setTimeout(resolve, 25));
+    }
+    assert.ok(cleared, 'clearing background projects updates the loaded process list');
+  }
+  assert.deepEqual(await inPage(`
     $('appearance-open')?.click(); $('theme-open').click();
     return [$('settings-dialog').open, $('appearance-panel').hidden];
   `), [true, false]);

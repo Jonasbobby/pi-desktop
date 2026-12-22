@@ -1,11 +1,27 @@
-const { readdir, open } = require('node:fs/promises');
+const { readdir, open, stat } = require('node:fs/promises');
 const { join } = require('node:path');
 const { pathToFileURL } = require('node:url');
 const { Worker, parentPort, isMainThread } = require('node:worker_threads');
 const { chatManager, listDesktopChats, resolveDesktopChat } = require('./chat-sessions.cjs');
-const { locateChatEntry, locateChatEntryByOrdinal } = require('./chat-entry-target.cjs');
+const { locateChatEntry, locateChatEntries, locateChatEntryByOrdinal } = require('./chat-entry-target.cjs');
 
 const MAX_JOURNAL_BYTES = 64 * 1024 * 1024;
+const MAX_LIST_CACHE = 64;
+
+async function directorySignature(directory, names) {
+  const jsonls = names.filter(name => name.endsWith('.jsonl')).sort();
+  if (!jsonls.length) return '';
+  const stats = await Promise.all(jsonls.map(async name => {
+    try {
+      const info = await stat(join(directory, name));
+      return `${name}:${info.size}:${info.mtimeMs}`;
+    } catch {
+      return `${name}:missing`;
+    }
+  }));
+  return stats.join('\n');
+}
+
 async function readJournalEntries(file) {
   const handle = await open(file, 'r');
   try {
@@ -31,11 +47,31 @@ async function readJournalEntries(file) {
 // Importing the managed Pi SDK and parsing session journals must not run on
 // Electron's main thread, especially on the first launch with a cold disk cache.
 if (!isMainThread) {
-  let runtime, manager;
-  parentPort.on('message', async ({ request, action, packageDir, project, directory, id, name, entries, leafId, entryId }) => {
+  let runtime, manager, projectionRuntime, projectionModule;
+  const pathCache = new Map();
+  const listCache = new Map();
+  async function getProjection(packageDir) {
+    if (!projectionModule || projectionRuntime !== packageDir) {
+      projectionRuntime = packageDir;
+      const loading = import(pathToFileURL(join(packageDir, 'dist', 'index.js')).href)
+        .then(mod => mod.buildSessionProjection);
+      projectionModule = loading;
+      return loading.catch(error => {
+        if (projectionModule === loading) projectionModule = undefined;
+        throw error;
+      });
+    }
+    return projectionModule;
+  }
+  function rememberList(key, signature, chats) {
+    listCache.delete(key);
+    listCache.set(key, { signature, chats });
+    while (listCache.size > MAX_LIST_CACHE) listCache.delete(listCache.keys().next().value);
+  }
+  parentPort.on('message', async ({ request, action, packageDir, project, directory, id, name, entries, leafId, entryId, entryIds, signature }) => {
     try {
       if (action === 'locateEntry' || action === 'locateEntryByOrdinal') {
-        const { buildSessionProjection } = await import(pathToFileURL(join(packageDir, 'dist', 'index.js')).href);
+        const buildSessionProjection = await getProjection(packageDir);
         const value = action === 'locateEntry'
           ? locateChatEntry(buildSessionProjection, entries, leafId, entryId)
           : locateChatEntryByOrdinal(buildSessionProjection, entries, leafId, entryId);
@@ -45,28 +81,51 @@ if (!isMainThread) {
       if (runtime !== packageDir || !manager) {
         runtime = packageDir;
         manager = chatManager(packageDir);
+        listCache.clear();
       }
       const loading = manager;
       const sdk = await loading.catch(error => { if (manager === loading) manager = undefined; throw error; });
       let value;
       if (action === 'locateEntryInFile') {
         try {
-          const file = resolveDesktopChat(sdk, project, directory, id);
+          const file = resolveDesktopChat(sdk, project, directory, id, pathCache);
           const entries = await readJournalEntries(file);
           const leafId = entries?.at(-1)?.id;
           if (!entries?.length || typeof leafId !== 'string') value = null;
           else {
-            const { buildSessionProjection } = await import(pathToFileURL(join(packageDir, 'dist', 'index.js')).href);
+            const buildSessionProjection = await getProjection(packageDir);
             value = locateChatEntry(buildSessionProjection, entries, leafId, entryId);
           }
         } catch { value = null; }
-      }
-      else if (action === 'list') value = await listDesktopChats(sdk, project, directory);
-      else {
-        const file = resolveDesktopChat(sdk, project, directory, id);
+      } else if (action === 'locateEntriesInFile') {
+        try {
+          const file = resolveDesktopChat(sdk, project, directory, id, pathCache);
+          const entries = await readJournalEntries(file);
+          const leafId = entries?.at(-1)?.id;
+          if (!entries?.length || typeof leafId !== 'string') value = {};
+          else {
+            const buildSessionProjection = await getProjection(packageDir);
+            value = locateChatEntries(buildSessionProjection, entries, leafId, entryIds);
+          }
+        } catch { value = {}; }
+      } else if (action === 'list') {
+        const cacheKey = `${project}\0${directory}`;
+        const cached = signature ? listCache.get(cacheKey) : undefined;
+        if (cached && cached.signature === signature) {
+          listCache.delete(cacheKey);
+          listCache.set(cacheKey, cached);
+          value = cached.chats;
+        } else {
+          value = await listDesktopChats(sdk, project, directory, pathCache);
+          if (signature) rememberList(cacheKey, signature, value);
+        }
+      } else {
+        const file = resolveDesktopChat(sdk, project, directory, id, pathCache);
         if (action === 'resolve') value = file;
-        else if (action === 'rename') sdk.open(file, directory).appendSessionInfo(name);
-        else throw new Error('Unbekannte Chataktion.');
+        else if (action === 'rename') {
+          sdk.open(file, directory).appendSessionInfo(name);
+          listCache.delete(`${project}\0${directory}`);
+        } else throw new Error('Unbekannte Chataktion.');
       }
       parentPort.postMessage({ request, value });
     } catch (error) { parentPort.postMessage({ request, error: error.message }); }
@@ -112,13 +171,15 @@ function createChatIndex(entry = __filename) {
         throw error;
       });
       if (!names.some(name => name.endsWith('.jsonl'))) return [];
-      return send('list', packageDir, { project, directory });
+      const signature = await directorySignature(directory, names);
+      return send('list', packageDir, { project, directory, signature });
     },
     resolve: (packageDir, project, directory, id) => send('resolve', packageDir, { project, directory, id }),
     rename: (packageDir, project, directory, id, name) => send('rename', packageDir, { project, directory, id, name }),
     locateEntry: (packageDir, entries, leafId, entryId) => send('locateEntry', packageDir, { entries, leafId, entryId }),
     locateEntryByOrdinal: (packageDir, entries, leafId, ordinal) => send('locateEntryByOrdinal', packageDir, { entries, leafId, entryId: ordinal }),
     locateEntryInFile: (packageDir, project, directory, id, entryId) => send('locateEntryInFile', packageDir, { project, directory, id, entryId }),
+    locateEntriesInFile: (packageDir, project, directory, id, entryIds) => send('locateEntriesInFile', packageDir, { project, directory, id, entryIds }),
     close() {
       closed = true;
       const current = worker;
