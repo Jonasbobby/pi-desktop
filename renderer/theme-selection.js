@@ -1,5 +1,5 @@
 const themeAccentValues = ['purple', 'blue', 'teal', 'green', 'gold', 'orange', 'red', 'pink', 'white'];
-const themeFontFamilies = ['design', 'system', 'manrope', 'serif', 'mono'];
+const themeFontFamilies = ['design', 'manrope', 'serif', 'mono'];
 
 const themeCompanions = {
   none: { name: 'Pi-Logo' },

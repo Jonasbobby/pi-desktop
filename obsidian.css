@@ -93,14 +93,14 @@
   .navigation-search:has([hidden]) > svg { display: none; }
   #chat-search {
     min-height: 35px; padding: 5px 9px 5px 35px; font-size: max(12px, .87rem);
-    border: 1px solid var(--glass-edge); background: light-dark(#ffffff65, #12122038); border-radius: 7px;
+    border: 1px solid var(--glass-edge); background: light-dark(#ffffff9e, #12122088); border-radius: 7px;
   }
-  #chat-search::placeholder { color: var(--muted); opacity: 1; }
+  #chat-search::placeholder { color: color-mix(in srgb, var(--text) 40%, var(--muted)); opacity: 1; }
   #projects, #chat-search-results { margin-inline: -3px; padding: 2px 3px; min-height: 0; scrollbar-width: thin; }
   #projects :focus-visible { outline-offset: -2px; }
   #chat-search-results > #open { float: right; }
   .project-tools { margin: 18px 4px 3px 10px; display: flex; align-items: center; justify-content: space-between; }
-  #projects-heading { margin: 0; font: 650 max(10.5px, .7rem)/1.4 var(--effective-ui-font); letter-spacing: 1.55px; }
+  #projects-heading { margin: 0; font: 650 max(12px, .8rem)/1.4 var(--effective-ui-font); letter-spacing: .1em; }
   #open { width: 27px; height: 26px; display: grid; place-items: center; padding: 0; }
   .project-group { margin: 0; }
   .project-row { flex-direction: row-reverse; gap: 0; }
@@ -127,7 +127,7 @@
   .chat-row:has([aria-current])::before {
     content: ''; position: absolute; left: -11px; width: 3px; height: 22px; background: var(--accent); border-radius: 2px;
   }
-  .chat-row-more { width: 24px; height: 25px; font-size: 15px; }
+  .chat-row-more { width: 30px; height: 30px; font-size: 15px; }
   .navigation-footer {
     display: block; margin-top: 8px; border: 1px solid var(--glass-edge); border-radius: 10px;
     padding: 4px; background: color-mix(in srgb, var(--panel) 54%, transparent);
@@ -214,7 +214,7 @@
   .own-message > .label { display: none; }
   .chat article.assistant {
     position: relative; margin-bottom: 22px; padding: 0; border: 0; background: transparent;
-    &:has(> .answer-head[tabindex]) { padding-bottom: 32px; }
+    &:has(> .answer-head[tabindex]) { padding-bottom: 38px; }
   }
   .chat article.assistant:last-child, .chat article.own-message:last-child { margin-bottom: 0; }
   .chat article.search-jump-target { outline: 1px solid var(--accent); outline-offset: 3px; }
@@ -235,16 +235,16 @@
   .model-change-notice { display: flex; align-items: center; gap: 8px; margin-left: 4px; font: 12px/1.2 Consolas, monospace; }
   .model-description { padding-left: 11px; border-left: 1px solid var(--line); overflow: hidden; text-overflow: ellipsis; }
   /* Keep the shared toolbar inside its focus group, without reflow when it moves between answers. */
-  .answer-toolbar { inset: auto auto 0 calc(var(--answer-indent) - 4px); gap: 7px; }
+  .answer-toolbar { inset: auto auto 0 calc(var(--answer-indent) - 8px); gap: 4px; }
   .answer-action, .code-copy-button {
-    width: 24px; height: 24px; color: var(--muted); background: transparent; border-color: transparent;
+    width: 32px; height: 32px; color: var(--muted); background: transparent; border-color: transparent;
     &:not(:disabled):hover { background: var(--hover); color: var(--text); }
   }
   .answer-favorite[aria-pressed="true"] { color: var(--accent); }
   .answer-favorite { font-size: 18px; }
   .answer-more { font-size: 16px; }
   .code-block { border-radius: 9px; box-shadow: 0 1px #ffffff0d; }
-  .code-block-header { padding: 3px 10px 3px 14px; background: linear-gradient(100deg, #ffffff0d, transparent 80%); }
+  .code-block-header { padding: 2px 6px 2px 14px; background: linear-gradient(100deg, #ffffff0d, transparent 80%); }
   .code-block-language { color: var(--text); }
   .code-block pre { padding-block: 9px; font-size: max(12px, calc(1rem - 1px)); line-height: 1.55; }
   .code-block pre > code { padding-inline: 14px; }

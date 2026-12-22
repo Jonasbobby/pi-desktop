@@ -63,10 +63,10 @@ let lastActiveWorkspace;
 const activityToggle = $('activity-toggle'), activityPanel = $('activity-panel');
 const queueChoice = $('queue-choice'), sendButton = $('send'), stopChoice = $('stop-choice'), stopButton = $('stop');
 const footerPanels = [[activityPanel, activityToggle], [queueChoice, sendButton], [stopChoice, stopButton]];
-const settingsDialog = $('settings-dialog');
+const settingsDialog = $('settings-dialog'), settingsSectionSelect = $('settings-section-select');
 const settingsPanels = {
-  appearance: $('appearance-panel'), providers: $('provider-panel'), models: $('models-panel'), local: $('local-panel'),
-  favorites: $('favorites-panel'), templates: $('templates-panel'), subagents: $('subagents-panel'),
+  appearance: $('appearance-panel'), favorites: $('favorites-panel'), providers: $('provider-panel'),
+  models: $('models-panel'), local: $('local-panel'), templates: $('templates-panel'), subagents: $('subagents-panel'),
   performance: $('performance-panel'), extensions: $('extensions-panel'), runtime: $('runtime-panel'),
 };
 const chatDomCache = createChatDomCache({ maxEntries: 6, maxTotalMessages: 2500 });
@@ -3214,7 +3214,10 @@ function settingsSwitchBlocked(panel) {
 }
 function selectSettingsPanel(panel, { focus = false } = {}) {
   if (!settingsPanels[panel]) return false;
-  if (panel === activeSettingsPanel) return true;
+  if (panel === activeSettingsPanel) {
+    if (settingsSectionSelect) settingsSectionSelect.value = panel;
+    return true;
+  }
   if (settingsSwitchBlocked(panel)) return false;
   if (panel === 'providers') panelBeforeProvider = activeSettingsPanel;
   if (activeSettingsPanel === 'providers' && !providerBusy) { providerPicker.close(); clearAuthPanel(); }
@@ -3226,9 +3229,12 @@ function selectSettingsPanel(panel, { focus = false } = {}) {
   for (const [name, node] of Object.entries(settingsPanels)) node.hidden = name !== panel;
   if (settingsDialog.open) uiMotion.reveal(settingsPanels[panel], forward ? '14px 0' : '-14px 0');
   for (const button of settingsDialog.querySelectorAll('.settings-nav-button')) {
-    if (button.dataset.settingsPanel === panel) button.setAttribute('aria-current', 'true');
-    else button.removeAttribute('aria-current');
+    if (button.dataset.settingsPanel === panel) {
+      button.setAttribute('aria-current', 'true');
+      if (button.offsetParent) button.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    } else button.removeAttribute('aria-current');
   }
+  if (settingsSectionSelect) settingsSectionSelect.value = panel;
   if (panel === 'templates') templateView.open();
   if (panel === 'favorites') void refreshFavorites();
   if (panel === 'local') void localModels.refresh();
@@ -3236,6 +3242,19 @@ function selectSettingsPanel(panel, { focus = false } = {}) {
   if (panel === 'extensions') void extensionSettings.refresh();
   if (focus) settingsPanels[panel].focus({ preventScroll: true });
   return true;
+}
+if (settingsSectionSelect) {
+  settingsSectionSelect.onchange = () => {
+    const target = settingsSectionSelect.value;
+    if (settingsSwitchBlocked(target)) {
+      settingsSectionSelect.value = activeSettingsPanel;
+      return;
+    }
+    const button = settingsDialog.querySelector(`.settings-nav-button[data-settings-panel="${target}"]`);
+    if (button) button.click();
+    else selectSettingsPanel(target, { focus: true });
+    settingsSectionSelect.value = activeSettingsPanel;
+  };
 }
 function openSettings(panel = activeSettingsPanel) {
   if (!settingsDialog.open) settingsDialog.showModal();

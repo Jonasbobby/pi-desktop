@@ -748,23 +748,34 @@ app.whenReady().then(async () => {
   }
   await inPage(`$('extensions-open').click();`);
   assert.deepEqual(await inPage(`
-    return [$('extensions-panel').hidden, $('extensions-project-state').textContent, $('extensions-project-path').textContent];
-  `), [false, 'Pi-Standard', 'C:/layout-fixture/main']);
+    return [$('extensions-panel').hidden, $('extensions-project-state').textContent, $('extensions-project-path').textContent,
+      $('settings-section-select').value, getComputedStyle(document.querySelector('.settings-section-bar')).display,
+      getComputedStyle(document.querySelector('.settings-nav')).display];
+  `), [false, 'Pi-Standard', 'C:/layout-fixture/main', 'extensions', 'flex', 'none']);
   await inPage(`
     $('extensions-package-input').value = 'pi-context-prune@3.3.0';
     $('extensions-package-form').requestSubmit();
   `);
-  assert.match(await inPage(`return $('extensions-package-list').textContent;`), /npm:pi-context-prune@3\.3\.0/);
+  assert.deepEqual(await inPage(`
+    return [/npm:pi-context-prune@3\\.3\\.0/.test($('extensions-package-list').textContent),
+      !$('extensions-package-status').hidden && $('extensions-package-status').textContent,
+      $('extensions-trust-status').hidden];
+  `), [true, 'Globales Paket installiert.', true]);
   await inPage(`$('extensions-trust-allow').click();`);
-  assert.equal(await inPage(`return $('extensions-project-state').textContent;`), 'Freigegeben');
+  assert.deepEqual(await inPage(`
+    return [$('extensions-project-state').textContent,
+      !$('extensions-trust-status').hidden && $('extensions-trust-status').textContent,
+      $('extensions-package-status').hidden];
+  `), ['Freigegeben', 'Projekt freigegeben.', true]);
   await inPage(`$('extensions-trust-block').click();`);
   assert.equal(await inPage(`return $('extensions-project-state').textContent;`), 'Blockiert');
   await inPage(`$('extensions-package-list').querySelector('button').click();`);
   assert.equal(await inPage(`return $('extensions-package-list').childElementCount;`), 0);
   assert.deepEqual(await inPage(`
-    $('appearance-open')?.click(); $('theme-open').click();
-    return [$('settings-dialog').open, $('appearance-panel').hidden];
-  `), [true, false]);
+    $('settings-section-select').value = 'appearance';
+    $('settings-section-select').dispatchEvent(new Event('change'));
+    return [$('settings-dialog').open, $('appearance-panel').hidden, $('settings-section-select').value];
+  `), [true, false, 'appearance']);
   assert.deepEqual(await inPage(`
     $('settings-open').click(); $('runtime-open').click();
     return [$('runtime-version').textContent, $('runtime-status').textContent, $('pi-update').hidden, testRuntime.counts()];

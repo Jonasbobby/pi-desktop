@@ -328,18 +328,48 @@
         <h2 id="settings-title">Einstellungen</h2>
         <button id="settings-close" class="secondary icon-button" type="button" aria-label="Einstellungen schließen" title="Einstellungen schließen"><span aria-hidden="true">×</span></button>
       </div>
+      <div class="settings-section-bar">
+        <label for="settings-section-select">Bereich</label>
+        <select id="settings-section-select" aria-label="Einstellungsbereich wählen">
+          <optgroup label="Darstellung &amp; Inhalte">
+            <option value="appearance">Themes</option>
+            <option value="favorites">Favoriten</option>
+          </optgroup>
+          <optgroup label="Modelle &amp; Agenten">
+            <option value="providers">Modellanbieter</option>
+            <option value="models">Modelle im Chat</option>
+            <option value="local">Lokale KI</option>
+            <option value="templates">Agentenvorlagen</option>
+            <option value="subagents">Subagenten</option>
+          </optgroup>
+          <optgroup label="System">
+            <option value="performance">Leistung</option>
+            <option value="extensions">Erweiterungen</option>
+            <option value="runtime">Updates &amp; Laufzeit</option>
+          </optgroup>
+        </select>
+      </div>
       <div class="settings-layout">
         <nav class="settings-nav" aria-label="Einstellungsbereiche">
-          <button id="theme-open" class="secondary settings-nav-button" type="button" data-settings-panel="appearance" aria-controls="appearance-panel" aria-current="true"><span>Themes</span><span id="theme-current">Lila</span></button>
-          <button id="provider-open" class="secondary settings-nav-button" type="button" data-settings-panel="providers" aria-controls="provider-panel"><span>Modellanbieter</span></button>
-          <button id="models-open" class="secondary settings-nav-button" type="button" data-settings-panel="models" aria-controls="models-panel"><span>Modelle im Chat</span></button>
-          <button id="local-open" class="secondary settings-nav-button" type="button" data-settings-panel="local" aria-controls="local-panel"><span>Lokale KI</span></button>
-          <button id="favorites-open" class="secondary settings-nav-button" type="button" data-settings-panel="favorites" aria-controls="favorites-panel"><span>Favoriten</span></button>
-          <button id="templates-open" class="secondary settings-nav-button" type="button" data-settings-panel="templates" aria-controls="templates-panel"><span>Agentenvorlagen</span></button>
-          <button id="subagents-open" class="secondary settings-nav-button" type="button" data-settings-panel="subagents" aria-controls="subagents-panel"><span>Subagenten</span></button>
-          <button id="performance-open" class="secondary settings-nav-button" type="button" data-settings-panel="performance" aria-controls="performance-panel"><span>Leistung</span></button>
-          <button id="extensions-open" class="secondary settings-nav-button" type="button" data-settings-panel="extensions" aria-controls="extensions-panel"><span>Erweiterungen</span></button>
-          <button id="runtime-open" class="secondary settings-nav-button" type="button" data-settings-panel="runtime" aria-controls="runtime-panel"><span>Updates &amp; Laufzeit</span></button>
+          <div class="settings-nav-group" role="group" aria-labelledby="settings-group-ui">
+            <span id="settings-group-ui" class="settings-nav-heading">Darstellung &amp; Inhalte</span>
+            <button id="theme-open" class="secondary settings-nav-button" type="button" data-settings-panel="appearance" aria-controls="appearance-panel" aria-current="true"><span>Themes</span><span id="theme-current">Lila</span></button>
+            <button id="favorites-open" class="secondary settings-nav-button" type="button" data-settings-panel="favorites" aria-controls="favorites-panel"><span>Favoriten</span></button>
+          </div>
+          <div class="settings-nav-group" role="group" aria-labelledby="settings-group-models">
+            <span id="settings-group-models" class="settings-nav-heading">Modelle &amp; Agenten</span>
+            <button id="provider-open" class="secondary settings-nav-button" type="button" data-settings-panel="providers" aria-controls="provider-panel"><span>Modellanbieter</span></button>
+            <button id="models-open" class="secondary settings-nav-button" type="button" data-settings-panel="models" aria-controls="models-panel"><span>Modelle im Chat</span></button>
+            <button id="local-open" class="secondary settings-nav-button" type="button" data-settings-panel="local" aria-controls="local-panel"><span>Lokale KI</span></button>
+            <button id="templates-open" class="secondary settings-nav-button" type="button" data-settings-panel="templates" aria-controls="templates-panel"><span>Agentenvorlagen</span></button>
+            <button id="subagents-open" class="secondary settings-nav-button" type="button" data-settings-panel="subagents" aria-controls="subagents-panel"><span>Subagenten</span></button>
+          </div>
+          <div class="settings-nav-group" role="group" aria-labelledby="settings-group-system">
+            <span id="settings-group-system" class="settings-nav-heading">System</span>
+            <button id="performance-open" class="secondary settings-nav-button" type="button" data-settings-panel="performance" aria-controls="performance-panel"><span>Leistung</span></button>
+            <button id="extensions-open" class="secondary settings-nav-button" type="button" data-settings-panel="extensions" aria-controls="extensions-panel"><span>Erweiterungen</span></button>
+            <button id="runtime-open" class="secondary settings-nav-button" type="button" data-settings-panel="runtime" aria-controls="runtime-panel"><span>Updates &amp; Laufzeit</span></button>
+          </div>
         </nav>
         <div class="settings-content">
           <section id="appearance-panel" class="settings-panel" data-settings-panel="appearance" aria-labelledby="theme-title" tabindex="-1">
@@ -351,10 +381,6 @@
                 <label><input type="radio" name="appearance" value="light"> Hell</label>
                 <label><input type="radio" name="appearance" value="system"> Systemstandard</label>
               </div>
-            </fieldset>
-            <fieldset class="appearance-options">
-              <legend>Logo &amp; Begleiter</legend>
-              <div id="breed-options" class="breed-grid"></div>
             </fieldset>
             <div class="theme-accent-group">
               <h4 class="theme-section-title theme-accents-title"><span id="color-title">Farbpaar</span><span id="current-pair" class="current-pair" aria-hidden="true"><span id="pair-main"></span><span id="pair-secondary"></span></span></h4>
@@ -368,13 +394,16 @@
               </div>
               <div id="accent-options" class="theme-grid" role="radiogroup" aria-label="Standard-Farbpaar"></div>
             </div>
+            <fieldset class="appearance-options">
+              <legend>Logo &amp; Begleiter</legend>
+              <div id="breed-options" class="breed-grid"></div>
+            </fieldset>
             <fieldset class="font-options">
               <legend>Schrift</legend>
               <div class="font-controls">
                 <label>Schriftart
                   <select id="font-family">
-                    <option value="design">Obsidian-Glas (Segoe UI)</option>
-                    <option value="system">Systemschrift</option>
+                    <option value="design">Standard (Segoe UI)</option>
                     <option value="manrope">Manrope</option>
                     <option value="serif">Serifenschrift</option>
                     <option value="mono">Monospace</option>
@@ -533,6 +562,8 @@
                   <button id="extensions-refresh" class="secondary" type="button">Aktualisieren</button>
                 </div>
               </form>
+              <p id="extensions-package-status" class="usage-note extensions-feedback" role="status" aria-live="polite" hidden></p>
+              <p id="extensions-package-error" class="attachment-error extensions-feedback" role="alert" hidden></p>
               <p id="extensions-packages-count" class="usage-note"></p>
               <div id="extensions-package-list" class="performance-loaded-list" role="list" aria-label="Installierte globale npm-Pakete"></div>
             </div>
@@ -541,15 +572,18 @@
                 <h4 id="extensions-project-title">Aktuelles Projekt</h4>
                 <span id="extensions-project-state" class="subagent-badge" hidden></span>
               </div>
-              <p id="extensions-project-path" class="usage-note"></p>
-              <p id="extensions-trust-note" class="usage-note">Ohne Entscheidung gelten die Einstellungen deines Pi-Profils. Eine Freigabe erlaubt auch projektlokale Pi-Einstellungen, MCP-Server und anderen Erweiterungscode.</p>
-              <div id="extensions-project-actions" class="actions" hidden>
-                <button id="extensions-trust-allow" class="secondary" type="button" aria-describedby="extensions-trust-note">Freigeben</button>
-                <button id="extensions-trust-block" class="danger" type="button" aria-describedby="extensions-trust-note">Blockieren</button>
+              <div id="extensions-project-folder" class="extensions-project-folder">
+                <span class="extensions-project-label">Projektordner</span>
+                <span id="extensions-project-path" class="extensions-project-path"></span>
               </div>
+              <p id="extensions-trust-note" class="usage-note">Ohne Entscheidung gelten die Einstellungen deines Pi-Profils. Eine Freigabe erlaubt für diesen Ordner projektlokale Erweiterungen, Pi-Einstellungen und MCP-Server mit deinen Benutzerrechten; Blockieren verhindert deren Laden.</p>
+              <div id="extensions-project-actions" class="actions" hidden>
+                <button id="extensions-trust-allow" class="secondary" type="button" aria-describedby="extensions-project-path extensions-trust-note">Freigeben</button>
+                <button id="extensions-trust-block" class="danger" type="button" aria-describedby="extensions-project-path extensions-trust-note">Blockieren</button>
+              </div>
+              <p id="extensions-trust-status" class="usage-note extensions-feedback" role="status" aria-live="polite" hidden></p>
+              <p id="extensions-trust-error" class="attachment-error extensions-feedback" role="alert" hidden></p>
             </div>
-            <p id="extensions-status" class="usage-note" role="status" aria-live="polite"></p>
-            <p id="extensions-error" class="attachment-error" role="alert" hidden></p>
           </section>
           <section id="runtime-panel" class="settings-panel" data-settings-panel="runtime" aria-labelledby="runtime-title" tabindex="-1" hidden>
             <h3 id="runtime-title" class="settings-panel-title">Updates &amp; Laufzeit</h3>

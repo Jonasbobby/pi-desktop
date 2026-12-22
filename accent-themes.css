@@ -1,5 +1,4 @@
 :root[data-font-family="design"] { --effective-ui-font: var(--ui-font); }
-:root[data-font-family="system"] { --effective-ui-font: 'Segoe UI', system-ui, sans-serif; }
 :root[data-font-family="manrope"] { --effective-ui-font: 'Manrope Variable', 'Segoe UI', sans-serif; }
 :root[data-font-family="serif"] { --effective-ui-font: Georgia, 'Times New Roman', serif; }
 :root[data-font-family="mono"] { --effective-ui-font: Consolas, 'Cascadia Mono', monospace; }

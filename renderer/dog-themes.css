@@ -136,7 +136,7 @@
 @media (forced-colors: none) {
   :root[data-design="obsidian"][data-dog-theme] {
     #chat-search {
-      background: light-dark(#ffffff65, color-mix(in srgb, var(--code) 45%, transparent));
+      background: light-dark(#ffffff9e, color-mix(in srgb, var(--code) 72%, transparent));
     }
 
     .top {

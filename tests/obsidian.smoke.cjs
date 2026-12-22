@@ -117,12 +117,18 @@ app.whenReady().then(async () => {
   assert.deepEqual(await run(`
     const content = document.querySelector('.settings-content');
     const cards = [...$('accent-options').children];
-    $('accent-options').scrollIntoView({ block: 'center', behavior: 'instant' });
+    const order = [rect($('appearance-options')).top, rect($('accent-options')).top, rect($('breed-options')).top, rect($('font-family')).top];
+    const ordered = order[0] < order[1] && order[1] < order[2] && order[2] < order[3];
+    const fontValues = [...$('font-family').options].map(option => option.value);
     const gridFits = rect($('accent-options')).top >= rect(content).top && rect($('accent-options')).bottom <= rect(content).bottom;
     $('font-size').scrollIntoView({ block: 'nearest', behavior: 'instant' });
-    return [cards.length, new Set(cards.map(card => rect(card).top)).size, gridFits,
-      cards.every(card => card.scrollWidth === card.clientWidth), rect($('font-size')).bottom <= rect(content).bottom + 1];
-  `), [9, 3, true, true, true], 'all nine previews fit together in three rows and the font controls are reachable');
+    const copy = rect($('answer-copy')), codeCopy = rect(document.querySelector('.code-copy-button'));
+    const headingSize = Number.parseFloat(getComputedStyle($('projects-heading')).fontSize);
+    return [cards.length, new Set(cards.map(card => rect(card).top)).size, gridFits, ordered, fontValues,
+      cards.every(card => card.scrollWidth === card.clientWidth), rect($('font-size')).bottom <= rect(content).bottom + 1,
+      Math.round(copy.width), Math.round(copy.height), Math.round(codeCopy.width), Math.round(codeCopy.height), headingSize >= 12];
+  `), [9, 3, true, true, ['design', 'manrope', 'serif', 'mono'], true, true, 32, 32, 32, 32, true],
+  'color pairs come before companions, fit immediately in three rows, font options are distinct, and action targets are 32x32');
   assert.deepEqual(await run(`
     pick('dog-breed', 'husky');
     return [root.dataset.dogTheme, $('theme-current').textContent, $('accent-options').hidden,
@@ -208,6 +214,10 @@ app.whenReady().then(async () => {
   assert.deepEqual(await run(`return [root.dataset.accent, localStorage.getItem('pi-desktop-accent'),
     document.querySelector('[name="desktop-accent"]:checked').value, testWindowAccent(), root.dataset.fontFamily, root.dataset.fontSize];`),
   ['purple', 'purple', 'purple', 'purple', 'mono', '18'], 'retired design color falls back to purple without changing fonts');
+  await run(`localStorage.setItem('pi-desktop-font-family', 'system');`);
+  await load();
+  assert.deepEqual(await run(`return [root.dataset.fontFamily, $('font-family').value, localStorage.getItem('pi-desktop-font-family')];`),
+  ['design', 'design', 'design'], 'retired system font alias falls back to design');
   assert.deepEqual(await run(`return [document.querySelector('[name="dog-breed"]:checked').value,
     document.querySelector('[name="dog-color-mode"]:checked').value, root.hasAttribute('data-dog-theme')];`), ['none', 'breed', false]);
   assert.deepEqual(errors, []);
