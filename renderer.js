@@ -701,7 +701,6 @@ async function refreshFavorites() {
 function notice(text, error = false) {
   add(mk('article', error ? 'notice error' : 'notice', String(text)));
 }
-const appVersion = `v${require('../package.json').version}`;
 let currentStatus = 'Projekt auswählen';
 let turnAnswerLogo, turnOutcome, statusLogoStarted = false;
 let liveActivityLabel = '', liveActivityKey = '', liveActivitySince = 0, liveStatusTimer;
@@ -726,8 +725,6 @@ function renderStatus() {
   if (status.textContent !== text) status.textContent = text;
   if (status.dataset.state !== state) status.dataset.state = state;
   status.title = text;
-  const versionEl = $('app-version-footer');
-  if (versionEl && versionEl.textContent !== appVersion) versionEl.textContent = appVersion;
   if (state !== 'running') logoMotion.activity(state);
   else if (choices.size || activeQuestion || liveActivityKey.startsWith('retry:')) logoMotion.activity('waiting');
   else if (liveActivityKey === 'thinking' && !pendingTools.size && !activeSubagents.size) logoMotion.activity('thinking');
