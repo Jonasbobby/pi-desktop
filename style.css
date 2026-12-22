@@ -537,8 +537,8 @@ textarea, input, select { font: inherit; color: inherit; border: 1px solid var(-
 .picker-detail, .picker-empty { color: var(--muted); font-size: 12px; }
 .picker-empty { margin: 8px; }
 .picker-badge { flex: none; border: 1px solid var(--tint-line); border-radius: 999px; padding: 2px 6px; color: var(--tint-text); font-size: 11px; }
-.primary { background: var(--accent); color: var(--on-accent); font-weight: 750; }
-.primary:not(:disabled):hover { background: var(--accent-hover); }
+.primary { background-color: var(--accent); color: var(--on-accent); font-weight: 750; }
+.primary:not(:disabled):hover { background-color: var(--accent-hover); }
 dialog { width: min(460px, 90vw); border-radius: var(--panel-radius); background: var(--panel); border: 1px solid var(--tint-line); color: var(--text); padding: 20px; overflow-wrap: anywhere; }
 dialog::backdrop { background: var(--backdrop); }
 dialog h2 { font-size: 18px; margin-top: 0; }

@@ -1658,7 +1658,7 @@ function titleBarOverlayOptions(appearance) {
   return {
     color: '#00000000',
     symbolColor: appearance === 'light' ? '#282433' : '#eeedf4',
-    height: 40,
+    height: 47,
   };
 }
 function createWindow() {
