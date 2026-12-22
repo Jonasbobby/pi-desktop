@@ -43,7 +43,9 @@ files:
   - LICENSE
   - main.cjs
   - main/updates.cjs
+  - main/app-updater.cjs
   - main/project-identity.cjs
+  - main/project-pool.cjs
   - main/chat-organization.cjs
   - main/chat-checklists.cjs
   - main/chat-image.cjs
@@ -59,7 +61,9 @@ files:
   - preload.cjs
   - renderer.js
   - renderer/updates.js
+  - renderer/app-updates.js
   - renderer/local-models.js
+  - renderer/chat-cache.js
   - renderer/chat-reference.js
   - renderer/chat-media.js
   - renderer/agent-templates.js
@@ -81,6 +85,7 @@ files:
   - renderer/motion.js
   - renderer/motion.css
   - renderer/chart-motion.css
+  - renderer/performance-settings.js
   - renderer/subagent-settings.js
   - renderer/tool-output.js
   - renderer/tool-progress.js
@@ -109,6 +114,10 @@ files:
   - chat-fulltext.cjs
   - chat-entry-target.cjs
   - '!node_modules/@highlightjs/cdn-assets/{es,languages,styles}/**'
+publish:
+  - provider: github
+    owner: Jonasbobby
+    repo: pi-desktop
 win:
   icon: pi.ico
   target:

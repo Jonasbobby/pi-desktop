@@ -961,6 +961,7 @@ function sync() {
   const unavailable = locked || Boolean(historyLoad) || busy || sending || stopping;
   $('open').disabled = unavailable;
   runtimeUpdateView.syncControls(unavailable || Boolean(attachmentLoad));
+  appUpdateView.syncControls();
   for (const button of $('projects').querySelectorAll('button')) {
     button.disabled = unavailable || (!ready && Boolean(button.closest('.project-chats')));
   }
@@ -2110,6 +2111,10 @@ async function runChange(action, fromNavigation = false) {
 const runtimeUpdateView = createRuntimeUpdateView({
   api, apply, onChange: sync,
   setLocked(value) { locked = value; },
+});
+const appUpdateView = createAppUpdateView({
+  api,
+  isBusy: () => locked || Boolean(historyLoad) || busy || sending || stopping,
 });
 const subagentList = $('active-subagent-list');
 const activeSubagents = new Set();
@@ -3457,7 +3462,7 @@ $('templates-open').onclick = () => openSettings('templates');
 $('favorites-open').onclick = () => openSettings('favorites');
 $('performance-open').onclick = () => openSettings('performance');
 $('model-connect').onclick = () => { providerOpenedWithinSettings = false; openProviderPanel(); };
-$('runtime-open').onclick = () => { runtimeUpdateView.renderSettings(); selectSettingsPanel('runtime'); };
+$('runtime-open').onclick = () => { appUpdateView.renderSettings(); runtimeUpdateView.renderSettings(); selectSettingsPanel('runtime'); };
 $('provider-close').onclick = closeProviderPanel;
 async function chooseChatTemplate(choice) {
   if (!ready || !activeChat || locked || historyLoad || busy || sending || stopping) return;
@@ -4198,6 +4203,7 @@ function receiveEvent(event) {
       scheduleHistorySyntax();
       break;
     }
+    case 'app_update': appUpdateView.receive(event); break;
     case 'limits_updated': recordQuota(event.provider, event.report); void refreshUsage(); break;
     case 'session_info_changed': void refreshChats(); break;
     case 'template_changed':
@@ -4310,3 +4316,4 @@ sync();
 runChange(() => api.init());
 void refreshTemplateChoices();
 void runtimeUpdateView.check();
+void appUpdateView.check();

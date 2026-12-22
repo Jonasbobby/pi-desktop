@@ -27,6 +27,7 @@
   <script defer src="renderer/agent-templates.js"></script>
   <script defer src="composer-drafts.js"></script>
   <script defer src="renderer/updates.js"></script>
+  <script defer src="renderer/app-updates.js"></script>
   <script defer src="renderer/chat-position.js"></script>
   <script defer src="renderer/chat-scroll.js"></script>
   <script defer src="renderer/markdown-stream.js"></script>
@@ -164,6 +165,17 @@
       <div class="pi-update-actions">
         <button id="pi-update-later" class="secondary" type="button">Später</button>
         <button id="pi-update-install" class="primary" type="button">Aktualisieren</button>
+      </div>
+    </section>
+    <section id="app-update" class="pi-update" aria-labelledby="app-update-title" hidden>
+      <div>
+        <h2 id="app-update-title">Pi-Desktop-Update verfügbar</h2>
+        <p id="app-update-status" role="status"></p>
+        <progress id="app-update-progress" class="app-update-progress" max="100" value="0" hidden></progress>
+      </div>
+      <div class="pi-update-actions">
+        <button id="app-update-later" class="secondary" type="button">Später</button>
+        <button id="app-update-action" class="primary" type="button">Herunterladen</button>
       </div>
     </section>
     <div class="work-row">
@@ -325,7 +337,7 @@
           <button id="templates-open" class="secondary settings-nav-button" type="button" data-settings-panel="templates" aria-controls="templates-panel"><span>Agentenvorlagen</span></button>
           <button id="subagents-open" class="secondary settings-nav-button" type="button" data-settings-panel="subagents" aria-controls="subagents-panel"><span>Subagenten</span></button>
           <button id="performance-open" class="secondary settings-nav-button" type="button" data-settings-panel="performance" aria-controls="performance-panel"><span>Leistung</span></button>
-          <button id="runtime-open" class="secondary settings-nav-button" type="button" data-settings-panel="runtime" aria-controls="runtime-panel"><span>Pi-Laufzeit</span></button>
+          <button id="runtime-open" class="secondary settings-nav-button" type="button" data-settings-panel="runtime" aria-controls="runtime-panel"><span>Updates &amp; Laufzeit</span></button>
         </nav>
         <div class="settings-content">
           <section id="appearance-panel" class="settings-panel" data-settings-panel="appearance" aria-labelledby="theme-title" tabindex="-1">
@@ -505,13 +517,27 @@
             <p id="performance-status" class="usage-note" role="status" aria-live="polite"></p>
           </section>
           <section id="runtime-panel" class="settings-panel" data-settings-panel="runtime" aria-labelledby="runtime-title" tabindex="-1" hidden>
-            <h3 id="runtime-title" class="settings-panel-title">Pi-Laufzeit</h3>
-            <p id="runtime-version" class="usage-note" hidden></p>
-            <p id="runtime-status" role="status">Noch nicht geprüft.</p>
-            <p class="usage-note">Die Prüfung betrifft nur die Pi-Laufzeit, nicht Pi Desktop. Installiert wird erst nach Klick auf „Aktualisieren“.</p>
-            <div class="actions">
-              <button id="runtime-check" class="secondary" type="button">Erneut prüfen</button>
-              <button id="runtime-install" class="primary" type="button" hidden>Aktualisieren</button>
+            <h3 id="runtime-title" class="settings-panel-title">Updates &amp; Laufzeit</h3>
+            <div class="update-section">
+              <h4>Pi Desktop</h4>
+              <p id="app-version" class="usage-note" hidden></p>
+              <p id="app-update-settings-status" role="status">Noch nicht geprüft.</p>
+              <progress id="app-update-settings-progress" class="app-update-progress" max="100" value="0" hidden></progress>
+              <p class="usage-note">Prüft gegen GitHub Releases. Heruntergeladene Updates werden auf Wunsch sofort per Neustart oder automatisch beim nächsten Schließen installiert.</p>
+              <div class="actions">
+                <button id="app-update-check" class="secondary" type="button">Auf Updates prüfen</button>
+                <button id="app-update-settings-action" class="primary" type="button" hidden>Herunterladen</button>
+              </div>
+            </div>
+            <div class="update-section">
+              <h4>Pi-Laufzeit</h4>
+              <p id="runtime-version" class="usage-note" hidden></p>
+              <p id="runtime-status" role="status">Noch nicht geprüft.</p>
+              <p class="usage-note">Die Prüfung betrifft nur die Pi-Laufzeit, nicht Pi Desktop. Installiert wird erst nach Klick auf „Aktualisieren“.</p>
+              <div class="actions">
+                <button id="runtime-check" class="secondary" type="button">Erneut prüfen</button>
+                <button id="runtime-install" class="primary" type="button" hidden>Aktualisieren</button>
+              </div>
             </div>
           </section>
         </div>

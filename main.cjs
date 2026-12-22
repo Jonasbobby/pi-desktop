@@ -9,6 +9,7 @@ const extensionDir = app.isPackaged ? path.join(process.resourcesPath, 'pi-exten
 const unpackedApp = app.isPackaged ? path.join(process.resourcesPath, 'app.asar.unpacked') : __dirname;
 const { Rpc, managedPi } = require(path.join(extensionDir, 'rpc.cjs'));
 const { createRuntimeUpdates } = require('./main/updates.cjs');
+const { createAppUpdater } = require('./main/app-updater.cjs');
 const ollama = require(path.join(extensionDir, 'main', 'ollama.cjs'));
 const { registration, saveRegistrations } = require(path.join(extensionDir, 'main', 'ollama-config.cjs'));
 const { loadAgentTemplates, saveAgentTemplate, saveAgentTemplateInstructions, deleteAgentTemplate, agentTemplateRevision, editableAgentTemplate, assertAgentTemplateRevision } = require(path.join(extensionDir, 'main', 'agent-templates.cjs'));
@@ -1331,6 +1332,14 @@ const runtimeUpdates = createRuntimeUpdates({
     };
   },
 });
+const appUpdater = createAppUpdater({
+  currentVersion: app.getVersion(),
+  isPackaged: app.isPackaged,
+  isOnline: () => net.isOnline(),
+  isQuitting: () => quitting,
+  canInstall: () => !busy && !changing && !promptPending && !stopping && !questions.size,
+  onStatus: state => send({ type: 'app_update', ...state }),
+});
 function gitBranch(directory) {
   return new Promise(resolve => {
     if (!directory || general) return resolve(null);
@@ -1429,6 +1438,10 @@ function handlers() {
   handle('git-push-confirm', pushProjectBranch);
   handle('pi-update-check', runtimeUpdates.check);
   handle('pi-update-install', runtimeUpdates.install);
+  handle('app-update-state', appUpdater.getState);
+  handle('app-update-check', appUpdater.check);
+  handle('app-update-download', appUpdater.download);
+  handle('app-update-install', appUpdater.install);
   handle('copy-code', text => {
     if (typeof text !== 'string' || text.length > 2_000_000) throw new Error('Der Codeblock ist zu groß oder ungültig.');
     clipboard.writeText(text);

@@ -1,10 +1,13 @@
 name: Windows installer
 
 on:
+  push:
+    tags:
+      - 'v*'
   workflow_dispatch:
     inputs:
       release_tag:
-        description: 'Existing version tag to package (e.g. v1.4.0)'
+        description: 'Existing version tag to package (e.g. v1.79.0)'
         required: true
         type: string
 
@@ -19,28 +22,39 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
-          ref: refs/tags/${{ inputs.release_tag }}
+          ref: ${{ github.event_name == 'workflow_dispatch' && format('refs/tags/{0}', inputs.release_tag) || github.ref }}
           persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: '24'
           cache: npm
       - run: npm ci
-      - name: Build unsigned x64 installer
+      - name: Build unsigned x64 installer and updater metadata
         run: npm run dist:win
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
-      - name: Publish installer on the tag
+      - name: Publish installer and updater files on GitHub Release
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
-          RELEASE_TAG: ${{ inputs.release_tag }}
+          RELEASE_TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.release_tag || github.ref_name }}
         run: |
           $version = node -p "require('./package.json').version"
           $tag = $env:RELEASE_TAG
-          if ($tag -ne "v$version") { throw 'The tag does not match package.json.' }
-          $file = "dist/Pi-Desktop-Setup-$version-x64.exe"
-          if (!(Test-Path $file)) { throw 'Installer is missing.' }
-          $checksum = (Get-FileHash $file -Algorithm SHA256).Hash.ToLower()
-          "$checksum  $(Split-Path $file -Leaf)" | Set-Content -Encoding ascii "$file.sha256"
-          gh release create $tag $file "$file.sha256" --verify-tag --title "Pi Desktop $tag" --generate-notes
+          if ($tag -ne "v$version") { throw "Tag '$tag' does not match package.json version '$version'." }
+          $exe = "dist/Pi-Desktop-Setup-$version-x64.exe"
+          $blockmap = "$exe.blockmap"
+          $latest = "dist/latest.yml"
+          foreach ($required in @($exe, $blockmap, $latest)) {
+            if (!(Test-Path $required)) { throw "Required release file is missing: $required" }
+          }
+          $checksum = (Get-FileHash $exe -Algorithm SHA256).Hash.ToLower()
+          $shaFile = "$exe.sha256"
+          "$checksum  $(Split-Path $exe -Leaf)" | Set-Content -Encoding ascii $shaFile
+          $assets = @($exe, $blockmap, $latest, $shaFile)
+          gh release view $tag *> $null
+          if ($LASTEXITCODE -eq 0) {
+            gh release upload $tag @assets --clobber
+          } else {
+            gh release create $tag @assets --verify-tag --title "Pi Desktop $tag" --generate-notes
+          }
