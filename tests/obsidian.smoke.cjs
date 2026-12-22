@@ -23,6 +23,7 @@ app.whenReady().then(async () => {
     const $ = id => document.getElementById(id), root = document.documentElement;
     const choose = value => document.querySelector('input[name="desktop-accent"][value="' + value + '"]').click();
     const logo = () => getComputedStyle(document.querySelector('.brand .logo')).backgroundImage;
+    const pick = (name, value) => document.querySelector('input[name="' + name + '"][value="' + value + '"]').click();
     const visible = node => Boolean(node.getClientRects().length);
     const rect = node => node.getBoundingClientRect();
     const reply = () => $('chat').lastElementChild;
@@ -116,9 +117,30 @@ app.whenReady().then(async () => {
   assert.deepEqual(await run(`
     const content = document.querySelector('.settings-content');
     const cards = [...$('accent-options').children];
-    return [cards.length, new Set(cards.map(card => rect(card).top)).size,
-      content.scrollHeight - content.clientHeight, cards.every(card => card.scrollWidth === card.clientWidth)];
-  `), [9, 3, 0, true], 'all nine code previews fit in three rows at normal size');
+    $('accent-options').scrollIntoView({ block: 'center', behavior: 'instant' });
+    const gridFits = rect($('accent-options')).top >= rect(content).top && rect($('accent-options')).bottom <= rect(content).bottom;
+    $('font-size').scrollIntoView({ block: 'nearest', behavior: 'instant' });
+    return [cards.length, new Set(cards.map(card => rect(card).top)).size, gridFits,
+      cards.every(card => card.scrollWidth === card.clientWidth), rect($('font-size')).bottom <= rect(content).bottom + 1];
+  `), [9, 3, true, true, true], 'all nine previews fit together in three rows and the font controls are reachable');
+  assert.deepEqual(await run(`
+    pick('dog-breed', 'husky');
+    return [root.dataset.dogTheme, $('theme-current').textContent, $('accent-options').hidden,
+      $('breed-palette').hidden, $('dog-colors').hidden, $('breed-options').children.length];
+  `), ['husky', 'Husky', true, false, false, 7]);
+  await load();
+  assert.deepEqual(await run(`
+    const saved = [root.dataset.dogTheme, root.dataset.accent, $('theme-current').textContent];
+    pick('dog-color-mode', 'standard');
+    return [...saved, root.hasAttribute('data-dog-theme'), $('accent-options').hidden, $('theme-current').textContent,
+      document.querySelector('.brand .logo').dataset.dog, logo() === getComputedStyle(document.querySelector('.answer-head .logo')).backgroundImage];
+  `), ['husky', 'green', 'Husky', false, false, 'Grün · Husky', 'husky', true], 'the dog palette does not overwrite the standard accent');
+  await load();
+  assert.deepEqual(await run(`
+    const saved = [$('theme-current').textContent, root.hasAttribute('data-dog-theme')];
+    pick('dog-breed', 'none');
+    return [...saved, $('theme-current').textContent, $('dog-colors').hidden, logo().includes('409853'), document.querySelectorAll('.logo[data-dog]').length];
+  `), ['Grün · Husky', false, 'Grün', true, true, 0], 'restoring the Pi logo removes the dog without changing the saved color');
   await run(`localStorage.setItem('pi-desktop-design', 'terminal');`);
   await load();
   assert.equal(await run(`return localStorage.getItem('pi-desktop-design');`), null);
@@ -170,12 +192,24 @@ app.whenReady().then(async () => {
       $('context-open').parentElement.className, !$('appearance-toggle'),
       $('navigation-toggle').parentElement.className, root.dataset.fontFamily, root.dataset.fontSize];
   `), [true, true, 'Entwurf', true, true, 'navigation-footer', true, 'top', 'mono', '18']);
-  await run(`localStorage.setItem('pi-desktop-accent', 'design');
+  assert.deepEqual(await run(`
+    $('settings-open').click(); $('theme-open').click();
+    pick('dog-breed', 'blacklab');
+    const fits = () => document.querySelector('.settings-content').scrollWidth <= document.querySelector('.settings-content').clientWidth;
+    const standardFits = fits();
+    pick('dog-color-mode', 'breed');
+    return [standardFits, fits(), [...$('breed-options').children].every(card => card.scrollWidth <= card.clientWidth)];
+  `), [true, true, true], 'both companion modes fit a narrow dialog with larger text');
+  await run(`localStorage.setItem('pi-desktop-dog-breed', 'unknown');
+    localStorage.setItem('pi-desktop-dog-colors', 'unknown');
+    localStorage.setItem('pi-desktop-accent', 'design');
     localStorage.setItem('pi-desktop-theme', 'blue');`);
   await load();
   assert.deepEqual(await run(`return [root.dataset.accent, localStorage.getItem('pi-desktop-accent'),
     document.querySelector('[name="desktop-accent"]:checked').value, testWindowAccent(), root.dataset.fontFamily, root.dataset.fontSize];`),
   ['purple', 'purple', 'purple', 'purple', 'mono', '18'], 'retired design color falls back to purple without changing fonts');
+  assert.deepEqual(await run(`return [document.querySelector('[name="dog-breed"]:checked').value,
+    document.querySelector('[name="dog-color-mode"]:checked').value, root.hasAttribute('data-dog-theme')];`), ['none', 'breed', false]);
   assert.deepEqual(errors, []);
   console.log('Obsidian-Glas: navigation, chat, actions, code, composer, quotas, migration, reload and zoom passed');
   app.exit(0);

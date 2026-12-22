@@ -1,0 +1,81 @@
+/* Coordinates are in the shared 120 × 120 SVG viewBox. */
+.logo[data-dog] {
+  --dog-spring: cubic-bezier(.22, 1.35, .38, 1);
+  .dh-head { transform-origin: 60px 64px; }
+  .dh-ear-l { transform-origin: 36px 38px; }
+  .dh-ear-r { transform-origin: 84px 38px; }
+  .dh-snout { transform-origin: 60px 76px; }
+  .dh-eyes-open { transform-origin: 60px 58px; }
+  .dh-eyes-happy, .dh-blep, .dh-sparkle { opacity: 0; }
+  .dh-sparkle { transform-origin: 60px 60px; }
+}
+:root[data-design="obsidian"] .logo[data-dog] .dh-blep {
+  transform-box: view-box;
+  transform-origin: 60px 85px;
+  transform: scaleY(.4);
+}
+
+@media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
+  /* The Pi scan and breathing effects are replaced by the dog's own movement. */
+  :root[data-design="obsidian"] .empty .logo[data-dog]:not([data-motion]),
+  :root[data-design="obsidian"] #status-logo[data-dog][data-activity="ready"]:not([data-motion]) { animation: none; }
+  :root[data-design="obsidian"] #status-logo[data-dog][data-activity="working"]:not([data-motion])::after { content: none; }
+
+  .logo[data-dog] {
+    .dh-head, .dh-ear-l, .dh-ear-r { transition: transform 240ms var(--dog-spring); }
+    .dh-eyes-happy { transition: opacity 150ms; }
+    .dh-blep { transition: opacity 160ms, transform 220ms var(--dog-spring); }
+    &:not([data-motion="success"]) .dh-eyes-open { animation: dhBlink 5.2s infinite; }
+    &:not([data-motion]):is(:not([data-activity]), [data-activity="idle"], [data-activity="ready"]) .dh-head {
+      animation: dhIdleBreathe 4.2s ease-in-out infinite;
+    }
+    &[data-motion="unfold"] {
+      .dh-head { animation: dhUnfold 520ms var(--dog-spring) both; }
+      .dh-ear-l { animation: dhEarPopL 560ms var(--dog-spring) both; }
+      .dh-ear-r { animation: dhEarPopR 560ms var(--dog-spring) both; }
+    }
+    &[data-motion="thinking"] {
+      .dh-head { animation: dhThinkTilt 2.4s ease-in-out infinite; }
+      .dh-ear-l { transform: rotate(-9deg) translateY(-2px); }
+      .dh-ear-r { transform: rotate(4deg); }
+    }
+    &[data-activity="working"]:not([data-motion]) {
+      .dh-head { animation: dhWorkBob .72s ease-in-out infinite; }
+      .dh-snout { animation: dhSniff .46s ease-in-out infinite; }
+      .dh-ear-l { animation: dhWorkEarL .72s ease-in-out infinite; }
+      .dh-ear-r { animation: dhWorkEarR .72s ease-in-out infinite; }
+    }
+    &[data-activity="waiting"]:not([data-motion]) {
+      .dh-head { transform: translateY(-2px) rotate(-3deg); }
+      .dh-ear-l { animation: dhWaitTwitch 1.9s ease-in-out infinite; }
+      .dh-ear-r { animation: dhWaitTwitchR 1.9s ease-in-out .35s infinite; }
+    }
+    &[data-motion="success"] {
+      .dh-head { animation: dhSuccessHop .6s var(--dog-spring) 2 alternate; }
+      .dh-eyes-open { opacity: 0; }
+      .dh-eyes-happy, .dh-blep { opacity: 1; }
+      .dh-sparkle { animation: dhSparkle 1.2s ease-in-out; }
+    }
+    &[data-motion="error"], &[data-activity="error"]:not([data-motion]) {
+      .dh-head { transform: translateY(3px) rotate(9deg); }
+      .dh-ear-l { transform: rotate(-22deg) translateY(5px); }
+      .dh-ear-r { transform: rotate(22deg) translateY(5px); }
+    }
+  }
+  :root[data-design="obsidian"] .logo[data-dog][data-motion="success"] .dh-blep { transform: scaleY(1); }
+}
+
+@keyframes dhBlink { 0%, 46%, 50%, 100% { transform: scaleY(1); } 48% { transform: scaleY(.08); } }
+@keyframes dhIdleBreathe { 50% { transform: translateY(-1.4px) scale(1.012); } }
+@keyframes dhUnfold { 0% { opacity: 0; transform: scale(.65) translateY(8px); } 65% { opacity: 1; transform: scale(1.06) translateY(-2px); } }
+@keyframes dhEarPopL { 0% { transform: rotate(-24deg); } 70% { transform: rotate(8deg); } }
+@keyframes dhEarPopR { 0% { transform: rotate(24deg); } 70% { transform: rotate(-8deg); } }
+@keyframes dhThinkTilt { 0%, 100% { transform: rotate(-7deg); } 50% { transform: rotate(5deg) translateY(-2px); } }
+@keyframes dhWorkBob { 0%, 100% { transform: rotate(-2deg); } 50% { transform: translateY(-3.5px) rotate(2.5deg); } }
+@keyframes dhSniff { 50% { transform: translateY(-2px) scale(1.04); } }
+@keyframes dhWorkEarL { 0%, 100% { transform: rotate(-4deg); } 50% { transform: rotate(8deg); } }
+@keyframes dhWorkEarR { 0%, 100% { transform: rotate(4deg); } 50% { transform: rotate(-8deg); } }
+@keyframes dhWaitTwitch { 0%, 72%, 100% { transform: rotate(0); } 80% { transform: rotate(-12deg); } 88% { transform: rotate(4deg); } }
+@keyframes dhWaitTwitchR { 0%, 76%, 100% { transform: rotate(0); } 84% { transform: rotate(10deg); } 92% { transform: rotate(-3deg); } }
+@keyframes dhSuccessHop { from { transform: rotate(-3deg); } to { transform: translateY(-4px) rotate(3deg); } }
+@keyframes dhSparkle { 0%, 100% { opacity: .35; transform: scale(.88); } 50% { opacity: 1; transform: scale(1.1); } }

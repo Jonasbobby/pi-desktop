@@ -1,8 +1,10 @@
-// Keep historical answers as a single background image. Only moving folds need SVG nodes.
+// Only moving logos need inline SVG. Historical answers inherit a shared background image.
 const logoMotion = (() => {
   const status = document.getElementById('status-logo');
   const reduced = matchMedia('(prefers-reduced-motion: reduce), (forced-colors: active)');
   const active = new Map();
+  const liveMarks = new Set(document.querySelectorAll('.brand .logo, #empty .logo, #status-logo'));
+  let breed = 'none';
   const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
   svg.setAttribute('viewBox', '0 0 64 64');
   foldedLogo.layers.forEach((polygons, layer) => {
@@ -19,8 +21,35 @@ const logoMotion = (() => {
     if (!effect) return;
     active.delete(mark);
     for (const animation of effect.animations) animation.cancel();
-    mark.querySelector('svg')?.remove();
+    clearTimeout(effect.timer);
+    if (!mark.dataset.dog || !liveMarks.has(mark)) removeArt(mark);
     delete mark.dataset.motion;
+  }
+
+  function removeArt(mark) {
+    mark.querySelector('svg')?.remove();
+    delete mark.dataset.dog;
+  }
+
+  function addDog(mark) {
+    if (mark.dataset.dog === breed) return;
+    mark.insertAdjacentHTML('beforeend', dogLogo.svg(breed));
+    mark.dataset.dog = breed;
+  }
+
+  function resetLogos() {
+    for (const mark of active.keys()) clear(mark);
+    for (const mark of liveMarks) {
+      removeArt(mark);
+      if (!reduced.matches && breed !== 'none') addDog(mark);
+    }
+    if (status.dataset.activity === 'thinking') play(status, 'thinking');
+  }
+
+  function setBreed(value) {
+    if (value === breed) return;
+    breed = value;
+    resetLogos();
   }
 
   function play(mark, effect) {
@@ -29,6 +58,17 @@ const logoMotion = (() => {
     const current = { animations: [], snapAfter: false };
     active.set(mark, current);
     mark.dataset.motion = effect;
+    function complete() {
+      if (active.get(mark) !== current) return;
+      clear(mark);
+      if (current.snapAfter) play(mark, 'success');
+    }
+    if (breed !== 'none') {
+      addDog(mark);
+      // Ongoing work follows data-activity; only one-shot expressions need a deadline.
+      if (effect !== 'thinking') current.timer = setTimeout(complete, effect === 'unfold' ? 560 : 1200);
+      return;
+    }
     function move(node, frames, duration, options) {
       current.animations.push(node.animate(frames, { duration, easing: 'ease-in-out', ...options }));
     }
@@ -60,11 +100,7 @@ const logoMotion = (() => {
       }
     }
     // A very fast response can finish before the introductory fold has opened.
-    Promise.allSettled(current.animations.map(a => a.finished)).then(() => {
-      if (active.get(mark) !== current) return;
-      clear(mark);
-      if (current.snapAfter) play(mark, 'success');
-    });
+    Promise.allSettled(current.animations.map(a => a.finished)).then(complete);
   }
 
   function finish(mark, outcome) {
@@ -78,11 +114,7 @@ const logoMotion = (() => {
     status.dataset.activity = state;
     if (state === 'thinking') play(status, 'thinking');
   }
-  reduced.addEventListener('change', () => {
-    if (reduced.matches) {
-      for (const mark of active.keys()) clear(mark);
-    } else if (status.dataset.activity === 'thinking') play(status, 'thinking');
-  });
+  reduced.addEventListener('change', resetLogos);
 
   // One delegated listener also covers old answers without per-message handlers.
   document.addEventListener('pointermove', event => {
@@ -93,5 +125,5 @@ const logoMotion = (() => {
     mark.style.setProperty('--tilt-x', `${-21 * y}deg`);
     mark.style.setProperty('--tilt-y', `${25 * x}deg`);
   });
-  return { play, finish, activity, status };
+  return { play, finish, activity, status, setBreed };
 })();

@@ -74,6 +74,9 @@ files:
   - renderer/git-push-preview.js
   - renderer/markdown-stream.js
   - renderer/stream-activity.js
+  - renderer/dog-logo.js
+  - renderer/dog-logo.css
+  - renderer/dog-themes.css
   - renderer/logo-motion.js
   - renderer/motion.js
   - renderer/motion.css

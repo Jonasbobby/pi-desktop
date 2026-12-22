@@ -3880,12 +3880,70 @@ const pairNames = {
   green: ['Blattgrün', 'Rosé'], gold: ['Gold', 'Amethyst'], orange: ['Pfirsich', 'Vergissmeinnicht'],
   red: ['Scharlach', 'Vanille'], pink: ['Kirschblüte', 'Blauregen'], white: ['Porzellan', 'Polarblau'],
 };
+let dogBreed = 'none', dogColorMode = 'breed';
+try {
+  const savedBreed = localStorage.getItem('pi-desktop-dog-breed');
+  if (Object.hasOwn(themeCompanions, savedBreed)) dogBreed = savedBreed;
+  if (localStorage.getItem('pi-desktop-dog-colors') === 'standard') dogColorMode = 'standard';
+} catch { /* Keep the original Pi logo when storage is unavailable. */ }
+
+function applyCompanion() {
+  const root = document.documentElement;
+  const companion = themeCompanions[dogBreed];
+  const hasDog = dogBreed !== 'none';
+  const usePalette = hasDog && dogColorMode === 'breed';
+  if (usePalette) root.dataset.dogTheme = dogBreed;
+  else delete root.dataset.dogTheme;
+  if (hasDog) root.style.setProperty('--dog-image', dogLogo.image(dogBreed));
+  else root.style.removeProperty('--dog-image');
+  logoMotion.setBreed(dogBreed);
+  $('color-title').textContent = hasDog ? 'Farbschema' : 'Farbpaar';
+  $('dog-colors').hidden = !hasDog;
+  $('breed-palette').hidden = !usePalette;
+  $('breed-colors').textContent = usePalette ? companion.colors : '';
+  $('accent-options').hidden = $('current-pair').hidden = usePalette;
+  const accent = accentNames[root.dataset.accent];
+  $('theme-current').textContent = !hasDog ? accent : usePalette ? companion.short : `${accent} · ${companion.short}`;
+}
+
+for (const [id, companion] of Object.entries(themeCompanions)) {
+  const card = mk('label', 'breed-card');
+  const radio = mk('input', 'theme-option');
+  radio.type = 'radio';
+  radio.name = 'dog-breed';
+  radio.value = id;
+  radio.checked = dogBreed === id;
+  const avatar = mk('span', 'breed-avatar');
+  if (id !== 'none') avatar.style.backgroundImage = dogLogo.image(id);
+  card.append(radio, avatar, mk('span', 'breed-name', companion.name));
+  if (id === 'none') card.append(mk('span', 'breed-default', 'Ohne Hund'));
+  else {
+    const dots = mk('span', 'breed-dots');
+    dots.dataset.dogTheme = id;
+    dots.setAttribute('aria-hidden', 'true');
+    dots.append(mk('span'), mk('span'), mk('span'));
+    card.append(dots);
+  }
+  $('breed-options').append(card);
+}
+$('dog-colors').querySelector(`[value="${dogColorMode}"]`).checked = true;
+$('breed-options').onchange = event => {
+  dogBreed = event.target.value;
+  applyCompanion();
+  try { localStorage.setItem('pi-desktop-dog-breed', dogBreed); } catch { /* Session only. */ }
+};
+$('dog-colors').onchange = event => {
+  dogColorMode = event.target.value;
+  applyCompanion();
+  try { localStorage.setItem('pi-desktop-dog-colors', dogColorMode); } catch { /* Session only. */ }
+};
+
 function applyAccent(value) {
   const root = document.documentElement;
   root.dataset.accent = value;
-  root.style.setProperty('--pi-logo', foldedLogo.image(value));
+  root.style.setProperty('--folded-logo', foldedLogo.image(value));
   foldedLogo.palettes[value].forEach((color, i) => root.style.setProperty(`--pi-layer-${i}`, color));
-  $('theme-current').textContent = accentNames[value];
+  applyCompanion();
   $('pair-main').textContent = pairNames[value][0];
   $('pair-secondary').textContent = pairNames[value][1];
   api['window-icon'](value).catch(() => { /* The static app icon is still available. */ });
@@ -3902,7 +3960,7 @@ try {
 for (const value of themeAccentValues) {
   const label = mk('label', 'theme-card'), radio = mk('input', 'theme-option');
   label.dataset.accent = value;
-  label.style.setProperty('--pi-logo', foldedLogo.image(value));
+  label.style.setProperty('--folded-logo', foldedLogo.image(value));
   radio.type = 'radio';
   radio.name = 'desktop-accent';
   radio.value = value;

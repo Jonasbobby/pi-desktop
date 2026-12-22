@@ -18,7 +18,7 @@ app.whenReady().then(async () => {
     partition: 'theme-combinations', sandbox: true, contextIsolation: true, backgroundThrottling: false
   } });
   await window.loadFile(join(__dirname, '..', 'index.html'));
-  const result = await window.webContents.executeJavaScript(`(() => {
+  const result = await window.webContents.executeJavaScript(`(async () => {
     const root = document.documentElement;
     const accents = [...document.querySelectorAll('input[name="desktop-accent"]')];
     const logos = new Set();
@@ -73,6 +73,22 @@ app.whenReady().then(async () => {
     document.getElementById('quota-used').append(quota);
     const failures = [], minimums = { text: 99, muted: 99, tintText: 99, onAccent: 99, accentPanel: 99,
       mainCode: 99, detailCode: 99, detailPanel: 99 };
+    function checkContrast(appearance, accent) {
+      const pairs = {
+        mainCode: probe('var(--accent)', 'var(--code)'), detailCode: probe('var(--detail)', 'var(--code)'),
+        detailPanel: probe('var(--detail)', 'var(--panel)'), text: probe('var(--text)', 'var(--base)'),
+        muted: probe('var(--muted)', 'var(--base)'), tintText: probe('var(--tint-text)', 'var(--tint)'),
+        onAccent: probe('var(--on-accent)', 'var(--accent)'), accentPanel: probe('var(--accent)', 'var(--panel)'),
+      };
+      for (const [name, [fg, bg]] of Object.entries(pairs)) {
+        const value = contrast(fg, bg);
+        minimums[name] = Math.min(minimums[name], value);
+        const threshold = name === 'accentPanel' ? 3 : 4.5;
+        if (value < threshold) failures.push({ appearance, accent, name, value: Math.round(value * 100) / 100 });
+      }
+    }
+    const dogs = [...document.querySelectorAll('input[name="dog-breed"]')];
+    const dogImages = new Set(), palettes = new Set();
     for (const appearance of ['light', 'dark']) {
       document.querySelector('input[name="appearance"][value="' + appearance + '"]').click();
       for (const input of accents) {
@@ -96,24 +112,33 @@ app.whenReady().then(async () => {
           if (hex(bubble) + ' ' + hex(dot) !== expected[option.value][mode]
             || card.querySelectorAll('.theme-preview-code span').length !== 3) failures.push({ appearance, accent, card: option.value });
         }
-        const pairs = {
-          mainCode: probe('var(--accent)', 'var(--code)'),
-          detailCode: probe('var(--detail)', 'var(--code)'),
-          detailPanel: probe('var(--detail)', 'var(--panel)'),
-          text: probe('var(--text)', 'var(--base)'),
-          muted: probe('var(--muted)', 'var(--base)'),
-          tintText: probe('var(--tint-text)', 'var(--tint)'),
-          onAccent: probe('var(--on-accent)', 'var(--accent)'),
-          accentPanel: probe('var(--accent)', 'var(--panel)'),
-        };
-        for (const [name, [fg, bg]] of Object.entries(pairs)) {
-          const value = contrast(fg, bg);
-          minimums[name] = Math.min(minimums[name], value);
-          const threshold = name === 'accentPanel' ? 3 : 4.5;
-          if (value < threshold) failures.push({ appearance, accent, name, value: Math.round(value * 100) / 100 });
-        }
+        checkContrast(appearance, accent);
       }
+      for (const dog of dogs.slice(1)) {
+        dog.click();
+        const image = style('.brand .logo').backgroundImage;
+        const picture = new Image();
+        picture.src = image.slice(5, -2);
+        await picture.decode();
+        dogImages.add(image);
+        palettes.add(probe('var(--accent)', 'var(--detail)').join(' '));
+        if (root.dataset.dogTheme !== dog.value || style('#empty .logo').backgroundImage !== image
+          || style('#status-logo').backgroundImage !== image || image !== getComputedStyle(dog.nextElementSibling).backgroundImage)
+          failures.push({ appearance, breed: dog.value });
+        checkContrast(appearance, dog.value);
+        document.querySelector('[name="dog-color-mode"][value="standard"]').click();
+        for (const input of accents) {
+          input.click();
+          const pair = probe('var(--accent)', 'var(--detail)').map(hex).join(' ');
+          if (pair !== expected[input.value][appearance === 'dark' ? 0 : 1] || style('.brand .logo').backgroundImage !== image
+            || style('.theme-preview-sidebar', '::before').backgroundImage !== image)
+            failures.push({ appearance, breed: dog.value, accent: input.value });
+        }
+        document.querySelector('[name="dog-color-mode"][value="breed"]').click();
+      }
+      dogs[0].click();
     }
+    if (dogImages.size !== 6 || palettes.size !== 12) failures.push({ images: dogImages.size, palettes: palettes.size });
     return { design: root.dataset.design, designOptions: document.querySelectorAll('input[name="desktop-design"]').length,
       accents: accents.map(input => input.value), logos: logos.size, minimums, failures };
   })()`);
@@ -123,6 +148,6 @@ app.whenReady().then(async () => {
   assert.equal(result.logos, 9);
   assert.deepEqual(result.failures, [], JSON.stringify(result.failures.slice(0, 8)));
   const { mainCode, detailCode, detailPanel } = result.minimums;
-  console.log(`Obsidian: ${result.logos} pairs × 2 appearances; minimum code and detail contrast ${Math.min(mainCode, detailCode, detailPanel).toFixed(2)}:1`);
+  console.log(`Obsidian: ${result.logos} pairs, 6 breeds, 2 appearances; minimum code and detail contrast ${Math.min(mainCode, detailCode, detailPanel).toFixed(2)}:1`);
   app.exit(0);
 }).catch(error => { console.error(error); app.exit(1); }).finally(() => clearTimeout(deadline));

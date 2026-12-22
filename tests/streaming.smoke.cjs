@@ -973,8 +973,26 @@ app.whenReady().then(async () => {
     emitTestEvent({ type: 'agent_settled', aborted: true });
     return results;
   `), ['test-gleam', 'none'], 'test light sweep needs a real passing summary and a successful tool result');
+  assert.deepEqual(await run(`
+    document.querySelector('[name="dog-breed"][value="aussie"]').click();
+    const footer = $('status-logo');
+    const motion = selector => getComputedStyle(footer.querySelector(selector)).animationName;
+    const idle = motion('.dh-eyes-open');
+    const staticHistory = !transcript.querySelector('.answer-head .logo svg');
+    emitTestEvent({ type: 'agent_start' });
+    const working = motion('.dh-snout');
+    emitTestEvent({ type: 'message_update', assistantMessageEvent: { type: 'thinking_start' } });
+    const thinking = motion('.dh-head');
+    const ids = [...document.querySelectorAll('.logo svg [id]')].map(node => node.id);
+    emitTestEvent({ type: 'message_end', message: { role: 'assistant', content: 'Hundetest' } });
+    emitTestEvent({ type: 'agent_settled', aborted: false });
+    return [idle, staticHistory, working, thinking, ids.length > 0 && ids.length === new Set(ids).size,
+      transcript.lastElementChild.querySelector('.logo').dataset.motion, motion('.dh-head')];
+  `), ['dhBlink', true, 'dhSniff', 'dhThinkTilt', true, 'unfold', 'dhSuccessHop'], 'dog logos animate live activity but not history');
+  await until(`return transcript.lastElementChild.querySelector('.logo').dataset.motion === 'success';`, 'the dog missed a fast success');
+  await until(`return !transcript.querySelector('.answer-head .logo svg');`, 'a completed answer retained its animated dog');
   await motionPreference('reduce');
-  await until(`return !document.querySelector('.logo[data-motion]');`, 'reduced motion did not stop ongoing effects');
+  await until(`return !document.querySelector('.logo[data-motion], .logo[data-dog]');`, 'reduced motion did not switch to static images');
   assert.deepEqual(await run(`
     emitTestEvent({ type: 'agent_start' });
     emitTestEvent({ type: 'message_update', assistantMessageEvent: { type: 'thinking_start' } });
@@ -982,7 +1000,11 @@ app.whenReady().then(async () => {
     emitTestEvent({ type: 'message_end', message: { role: 'assistant', content: 'Ohne Animation' } });
     emitTestEvent({ type: 'agent_settled', aborted: false });
     return [wave, document.querySelectorAll('.logo svg').length, getComputedStyle($('status-logo')).animationName];
-  `), [0, 0, 'none'], 'reduced motion keeps the logos still');
+  `), [0, 0, 'none'], 'reduced motion keeps dog logos still');
+  assert.equal(await run(`
+    document.querySelector('[name="dog-breed"][value="none"]').click();
+    return document.querySelectorAll('.logo svg').length;
+  `), 0, 'returning to Pi respects reduced motion');
   assert.equal(await run(`
     emitTestEvent({ type: 'agent_start' });
     emitTestEvent({ type: 'message_end', message: { role: 'assistant', content: ${JSON.stringify(chartReply)} } });

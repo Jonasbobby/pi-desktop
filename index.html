@@ -11,6 +11,8 @@
   <link rel="stylesheet" href="accent-themes.css">
   <link rel="stylesheet" href="renderer/motion.css">
   <link rel="stylesheet" href="renderer/chart-motion.css">
+  <link rel="stylesheet" href="renderer/dog-logo.css">
+  <link rel="stylesheet" href="renderer/dog-themes.css">
   <script defer src="renderer/motion.js"></script>
   <script defer src="node_modules/marked/lib/marked.umd.js"></script>
   <script defer src="node_modules/dompurify/dist/purify.min.js"></script>
@@ -32,6 +34,7 @@
   <script defer src="renderer/tool-progress.js"></script>
   <script defer src="renderer/stream-activity.js"></script>
   <script defer src="folded-logo.js"></script>
+  <script defer src="renderer/dog-logo.js"></script>
   <script defer src="renderer/logo-motion.js"></script>
   <script defer src="renderer/theme-selection.js"></script>
   <script defer src="renderer/local-models.js"></script>
@@ -314,7 +317,7 @@
       </div>
       <div class="settings-layout">
         <nav class="settings-nav" aria-label="Einstellungsbereiche">
-          <button id="theme-open" class="secondary settings-nav-button" type="button" data-settings-panel="appearance" aria-controls="appearance-panel" aria-current="true"><span>Darstellung</span><span id="theme-current">Lila</span></button>
+          <button id="theme-open" class="secondary settings-nav-button" type="button" data-settings-panel="appearance" aria-controls="appearance-panel" aria-current="true"><span>Themes</span><span id="theme-current">Lila</span></button>
           <button id="provider-open" class="secondary settings-nav-button" type="button" data-settings-panel="providers" aria-controls="provider-panel"><span>Modellanbieter</span></button>
           <button id="models-open" class="secondary settings-nav-button" type="button" data-settings-panel="models" aria-controls="models-panel"><span>Modelle im Chat</span></button>
           <button id="local-open" class="secondary settings-nav-button" type="button" data-settings-panel="local" aria-controls="local-panel"><span>Lokale KI</span></button>
@@ -326,7 +329,7 @@
         </nav>
         <div class="settings-content">
           <section id="appearance-panel" class="settings-panel" data-settings-panel="appearance" aria-labelledby="theme-title" tabindex="-1">
-            <h3 id="theme-title" class="settings-panel-title">Darstellung</h3>
+            <h3 id="theme-title" class="settings-panel-title">Themes</h3>
             <fieldset id="appearance-options" class="appearance-options">
               <legend>Helligkeit</legend>
               <div class="appearance-segments">
@@ -335,6 +338,22 @@
                 <label><input type="radio" name="appearance" value="system"> Systemstandard</label>
               </div>
             </fieldset>
+            <fieldset class="appearance-options">
+              <legend>Logo &amp; Begleiter</legend>
+              <div id="breed-options" class="breed-grid"></div>
+            </fieldset>
+            <div class="theme-accent-group">
+              <h4 class="theme-section-title theme-accents-title"><span id="color-title">Farbpaar</span><span id="current-pair" class="current-pair" aria-hidden="true"><span id="pair-main"></span><span id="pair-secondary"></span></span></h4>
+              <div id="dog-colors" class="appearance-segments" role="radiogroup" aria-labelledby="color-title" hidden>
+                <label><input type="radio" name="dog-color-mode" value="breed"> Passend zum Hund</label>
+                <label><input type="radio" name="dog-color-mode" value="standard"> Standard-Farbpaar nutzen</label>
+              </div>
+              <div id="breed-palette" role="status" hidden>
+                <span id="breed-colors"></span>
+                <span class="breed-dots" aria-hidden="true"><span></span><span></span><span></span></span>
+              </div>
+              <div id="accent-options" class="theme-grid" role="radiogroup" aria-label="Standard-Farbpaar"></div>
+            </div>
             <fieldset class="font-options">
               <legend>Schrift</legend>
               <div class="font-controls">
@@ -356,10 +375,6 @@
               </div>
               <p class="usage-note">Code bleibt in Monospace. Größere Schrift zeigt weniger Zeilen im Chat.</p>
             </fieldset>
-            <div role="radiogroup" aria-label="Farbpaar" class="theme-accent-group">
-              <h4 class="theme-section-title theme-accents-title">Farbpaar<span class="current-pair" aria-hidden="true"><span id="pair-main"></span><span id="pair-secondary"></span></span></h4>
-              <div id="accent-options" class="theme-grid"></div>
-            </div>
           </section>
           <section id="provider-panel" class="settings-panel" data-settings-panel="providers" aria-labelledby="provider-title" tabindex="-1" hidden>
             <h3 id="provider-title" class="settings-panel-title">Modellanbieter</h3>

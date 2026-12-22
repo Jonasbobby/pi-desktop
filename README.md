@@ -55,7 +55,7 @@ Bitte Pi zum Beispiel um ein **interaktives Balken- oder Liniendiagramm** mit de
 
 ## Modelle, Screenshots und Darstellung
 
-Die Einstellungen öffnen ein großes, in der Größe anpassbares Fenster. Links wählst du Darstellung, Anbieter, Modelle, Agentenvorlagen, Subagenten oder Pi-Laufzeit aus; der Inhalt erscheint rechts. In kleinen Fenstern steht die Auswahl oben.
+Die Einstellungen öffnen ein großes, in der Größe anpassbares Fenster. Links wählst du Themes, Anbieter, Modelle, Agentenvorlagen, Subagenten oder Pi-Laufzeit aus; der Inhalt erscheint rechts. In kleinen Fenstern steht die Auswahl oben.
 
 Unter **⚙ Einstellungen → Modellanbieter** oder mit `/login [anbieter]` verwaltest du Anmeldungen im Pi-Anbieterkatalog. In der Anbieterliste kannst du nach Namen oder ID suchen. Je nach Anbieter öffnest du die Anmeldung im Browser oder gibst einen API-Schlüssel in ein separates, maskiertes Feld ein. Die App verwendet Pis lokale Anmeldedaten; Schlüssel und Browser-Codes erscheinen nicht im Chat. `/logout` entfernt eine lokal gespeicherte Anmeldung, nicht die Berechtigung beim Anbieter oder Variablen in Windows. Anbieter ohne interaktive Anmeldung und zusätzliche Endpunkte werden weiter über Pis Konfiguration eingerichtet. Anbieter, die erst durch Projekt-Erweiterungen registriert werden, sind von diesem Anmeldefenster nicht abgedeckt.
 
@@ -63,9 +63,11 @@ Die durchsuchbare Auswahl in der Eingabefläche zeigt das aktive Modell und die 
 
 Mit **+**, **Strg+V** oder per **Drag-and-drop in den Chat** kannst du bis zu vier Bilder (PNG, JPEG oder WebP mit je höchstens 5 MB) anhängen. Die Vorschau zeigt, was beim Senden an ein bildfähiges Modell übertragen und im Chat gespeichert wird. Fehler zu Anhängen stehen direkt an der Eingabe, auch wenn du weiter oben im Chat liest.
 
-**Obsidian-Glas** ist die Oberfläche von Pi Desktop. Unter **Einstellungen → Darstellung → Farbpaar** zeigen neun Miniaturen die Haupt- und Sekundärfarbe im Chat mit Codeblock. Die Hauptfarbe bestimmt unter anderem die Schaltflächen und das gefaltete π in der App und im Fenstersymbol. Die Sekundärfarbe hebt Funktionen im Code, das Git-Symbol, den Bereit-Punkt und die Nutzungsbalken hervor. Beide Farbtöne passen sich an Hell und Dunkel an. Die Symbole auf dem Desktop und im Startmenü bleiben lila. Eine bereits gewählte Farbfamilie bleibt ausgewählt. Für die frühere Option „Designfarbe“ verwendet Pi Desktop Lila.
+Unter **Einstellungen → Themes → Logo & Begleiter** ist das Pi-Logo voreingestellt. Optional kannst du Golden Retriever, Australian Shepherd, Mops, Shiba Inu, Husky oder Schwarzen Labrador wählen. Der Hund erscheint in der Seitenleiste, im leeren Chat, bei Antworten und im Status. **Passend zum Hund** aktiviert seine Farbpalette. Mit **Standard-Farbpaar nutzen** behältst du den Hund und wählst die gewohnten Farben. Die Auswahl **Pi-Logo** stellt das ursprüngliche Logo und dein letztes Standard-Farbpaar wieder her.
 
-Unter **Einstellungen → Darstellung → Helligkeit** wechselst du zwischen Hell und Dunkel. Mit **Systemstandard** folgt die App der Windows-Einstellung. Schriftart und Schriftgröße (13 bis 18 px) kannst du unabhängig davon ändern. Code bleibt in Monospace. Die Einstellungen bleiben beim Neustart erhalten.
+**Obsidian-Glas** ist die Oberfläche von Pi Desktop. Unter **Einstellungen → Themes → Farbpaar** zeigen neun Miniaturen die Haupt- und Sekundärfarbe im Chat mit Codeblock. Die Hauptfarbe bestimmt unter anderem die Schaltflächen und das gefaltete π in der App und im Fenstersymbol. Die Sekundärfarbe hebt Funktionen im Code, das Git-Symbol, den Bereit-Punkt und die Nutzungsbalken hervor. Beide Farbtöne passen sich an Hell und Dunkel an. Die Symbole auf dem Desktop und im Startmenü bleiben lila. Eine bereits gewählte Farbfamilie bleibt ausgewählt. Für die frühere Option „Designfarbe“ verwendet Pi Desktop Lila.
+
+Unter **Einstellungen → Themes → Helligkeit** wechselst du zwischen Hell und Dunkel. Mit **Systemstandard** folgt die App der Windows-Einstellung. Schriftart und Schriftgröße (13 bis 18 px) kannst du unabhängig davon ändern. Code bleibt in Monospace. Die Einstellungen bleiben beim Neustart erhalten.
 
 Eigene Nachrichten stehen rechts, Pi-Antworten links. Kopieren, Favoriten und Details findest du unter der Antwort. Im Eingabefeld stehen Anhänge, Modell und Denkstufe nebeneinander. Der Pfeil sendet die Nachricht oder öffnet bei laufender Antwort die Warteschlange.
 
